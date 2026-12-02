@@ -156,22 +156,24 @@ namespace NosCore.GameObject.Services.LoginService
                                 serverId = server.ServerId;
                             }
 
-                            // Color=0：唔畫頻道負載綠／黃／紅點；CharacterCount=0：隱藏「S1(3)」角色數。
-                            // connectedAccount／characterDao 暫留（DI／日後若要恢復顯示）。
+                            // Color=0：唔畫負載色點；CharacterCount=0：隱藏角色數。
+                            // WorldCount 唔可以係 0（歐服會令地區欄多個空位綠點）；ServerId=0 時顯示用 1。
+                            // connectedAccount／characterDao 暫留 DI。
                             _ = connectedAccount;
                             _ = characterDao;
+                            var worldGroup = serverId == 0 ? 1 : serverId;
                             subpacket.Add(new NsTeStSubPacket
                             {
                                 Host = server.DisplayHost ?? server.Host,
                                 Port = server.DisplayPort ?? server.Port,
                                 Color = 0,
-                                WorldCount = serverId,
+                                WorldCount = worldGroup,
                                 WorldId = i,
                                 Name = server.Name,
                             });
 
-                            nstest.ServerCharacters[serverId].WorldId = i;
-                            nstest.ServerCharacters[serverId].CharacterCount = 0;
+                            nstest.ServerCharacters[worldGroup].WorldId = i;
+                            nstest.ServerCharacters[worldGroup].CharacterCount = 0;
 
                             i++;
                         }
@@ -260,9 +262,10 @@ namespace NosCore.GameObject.Services.LoginService
                     serverId = server.ServerId;
                 }
 
-                // 同 NsTeST：color 0＝唔顯示頻道負載綠點。
+                // 同 NsTeST：color 0＝唔顯示負載綠點；ServerId 0 顯示群組用 1。
                 _ = connectedAccount;
                 _ = server.ConnectedAccountLimit;
+                var worldGroup = serverId == 0 ? 1 : serverId;
                 var name = HkChannelName(server.Name);
                 builder.Append(' ');
                 builder.Append(server.DisplayHost ?? server.Host);
@@ -271,7 +274,7 @@ namespace NosCore.GameObject.Services.LoginService
                 builder.Append(':');
                 builder.Append(0);
                 builder.Append(':');
-                builder.Append(serverId);
+                builder.Append(worldGroup);
                 builder.Append('.');
                 builder.Append(channel);
                 builder.Append('.');

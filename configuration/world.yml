@@ -2,7 +2,7 @@ MasterCommunication:
   Password: ${MASTER_PASSWORD,NosCorePassword}
   Host: ${MASTER_HOST,http://localhost}
   Port: ${MASTER_PORT,5000}
-ServerName: ${SERVER_NAME,S1}
+ServerName: ${SERVER_NAME,十字步之夢}
 Host: ${HOST,127.0.0.1}
 Port: ${WORLD_PORT,1337}
 # 朋友進遊戲時客戶端會連這個位址。這是這台電腦的 Tailscale 位址，本機也能連。
