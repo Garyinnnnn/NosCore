@@ -71,6 +71,15 @@ namespace NosCore.PacketHandlers.Tests.Shops
         }
 
         [TestMethod]
+        public async Task NrunWithMapVisualTypeInvokesHandler()
+        {
+            await new Spec("Nrun with Map visual type (動作目錄／時空門競技場) invokes the matching handler")
+                .WhenAsync(ExecutingNrunPacketWithMapType)
+                .Then(HandlerShouldBeCalled)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
         public async Task NrunWithUnknownVisualTypeDoesNotInvokeHandler()
         {
             await new Spec("Nrun with unknown visual type does not invoke the handler")
@@ -249,6 +258,9 @@ namespace NosCore.PacketHandlers.Tests.Shops
 
         private Task ExecutingNrunPacketWithNullType() => _nrunPacketHandler.ExecuteAsync(
             new NrunPacket { Runner = NrunRunnerType.ChangeClass, VisualType = null, VisualId = 0, Type = 0 }, _session);
+
+        private Task ExecutingNrunPacketWithMapType() => _nrunPacketHandler.ExecuteAsync(
+            new NrunPacket { Runner = NrunRunnerType.ChangeClass, VisualType = VisualType.Map, VisualId = 1, Type = 0 }, _session);
 
         private Task ExecutingNrunPacketWithUnknownType() => _nrunPacketHandler.ExecuteAsync(
             new NrunPacket { Runner = NrunRunnerType.ChangeClass, VisualType = VisualType.Object, VisualId = 1, Type = 0 }, _session);

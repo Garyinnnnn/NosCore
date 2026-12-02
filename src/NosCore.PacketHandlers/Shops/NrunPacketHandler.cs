@@ -68,6 +68,8 @@ namespace NosCore.PacketHandlers.Shops
                     target = character.MapInstance.FindMonster(s => s.VisualId == packet.VisualId);
                     break;
                 case null:
+                // 動作目錄（時空門競技場等）常送 VisualType.Map=0；無 NPC 要求時唔當錯誤。
+                case VisualType.Map:
                     target = null;
                     break;
                 default:
