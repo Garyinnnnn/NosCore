@@ -240,7 +240,6 @@ namespace NosCore.GameObject.Services.MapChangeService
                 var accountLanguage = character.AccountLanguage;
                 var invisible = character.Invisible;
                 var arrivedAt = clock.GetCurrentInstant();
-                var authority = character.Authority;
 
                 await session.SendPacketAsync(character.GenerateCInfo(gameLanguageLocalizer));
                 await session.SendPacketAsync(character.GenerateCMode());
@@ -302,9 +301,7 @@ namespace NosCore.GameObject.Services.MapChangeService
 
                 IEnumerable<IPacket> DescribeTo(PlayerComponentBundle otherCharacter)
                 {
-                    var prefix = otherCharacter.Authority == AuthorityType.Moderator
-                        ? $"[{gameLanguageLocalizer[LanguageKey.SUPPORT, otherCharacter.AccountLanguage]}]"
-                        : string.Empty;
+                    var prefix = otherCharacter.AuthorityNamePrefix(gameLanguageLocalizer, otherCharacter.AccountLanguage);
                     yield return otherCharacter.GenerateIn(prefix);
                     yield return otherCharacter.GenerateGidx();
 
@@ -347,9 +344,7 @@ namespace NosCore.GameObject.Services.MapChangeService
                 if (channelId != null)
                 {
                     // A hidden player still arrives, flagged so the others do not draw them until they are revealed.
-                    var prefix = authority == AuthorityType.Moderator
-                        ? $"[{gameLanguageLocalizer[LanguageKey.SUPPORT, accountLanguage]}]"
-                        : string.Empty;
+                    var prefix = character.AuthorityNamePrefix(gameLanguageLocalizer, accountLanguage);
                     await newMapInstance.SendPacketAsync(character.GenerateIn(prefix), new EveryoneBut(channelId));
                     if (!invisible)
                     {

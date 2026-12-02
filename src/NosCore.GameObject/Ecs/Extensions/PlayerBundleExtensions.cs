@@ -23,6 +23,7 @@ using NosCore.GameObject.Networking.ClientSession;
 using NosCore.GameObject.Services.BattleService;
 using NosCore.GameObject.Services.BroadcastService;
 using NosCore.GameObject.Services.EquipmentService;
+using NosCore.GameObject.Services.ExperienceService;
 using NosCore.GameObject.Services.FamilyService;
 using NosCore.GameObject.Services.GroupService;
 using NosCore.GameObject.Services.InventoryService;
@@ -271,10 +272,7 @@ public static class PlayerBundleExtensions
         await player.SendPacketAsync(player.GenerateLev(experienceService, jobExperienceService, heroExperienceService, spExperienceService, skillPointService));
 
         var visualId = player.VisualId;
-        var authority = player.Authority;
-        var supportPrefix = authority == AuthorityType.Moderator
-            ? localizer[LanguageKey.SUPPORT, player.AccountLanguage] : string.Empty;
-        var inPacket = player.GenerateIn(supportPrefix);
+        var inPacket = player.GenerateIn(player.AuthorityNamePrefix(localizer, player.AccountLanguage));
         var eff6 = player.GenerateEff(6);
         var eff198 = player.GenerateEff(198);
 
@@ -315,16 +313,38 @@ public static class PlayerBundleExtensions
         });
     }
 
+    // 名牌前綴：Moderator → [SUPPORT]；GameMaster+ → [GM]。
+    // 港服曾靠 utf8text GradOnPlain 加 [GM]（並洗白紫名）；停用該呼叫後改由伺服器送前綴，紫名仍靠 Authority。
+    public static string AuthorityNamePrefix(this PlayerComponentBundle player,
+        IGameLanguageLocalizer localizer, RegionType language)
+    {
+        if (player.Authority >= AuthorityType.GameMaster)
+        {
+            return "[GM]";
+        }
+
+        if (player.Authority == AuthorityType.Moderator)
+        {
+            return $"[{localizer[LanguageKey.SUPPORT, language]}]";
+        }
+
+        return string.Empty;
+    }
+
     /// <summary>
     /// Builds the player's map appearance packet, including faction and visible equipment.
     /// </summary>
     public static InPacket GenerateIn(this PlayerComponentBundle player, string prefix)
     {
+        // 多數呼叫傳空字串；GameMaster+ 仍要自動帶 [GM]，唔好靠客戶端 GradOnPlain。
+        var namePrefix = string.IsNullOrEmpty(prefix) && player.Authority >= AuthorityType.GameMaster
+            ? "[GM]"
+            : prefix;
         var fairy = player.InventoryService.LoadBySlotAndType(EquipmentType.Fairy, NoscorePocketType.Wear)?.ItemInstance as WearableInstance;
         return new InPacket
         {
             VisualType = VisualType.Player,
-            Name = prefix + player.Name,
+            Name = namePrefix + player.Name,
             VisualId = player.VisualId,
             PositionX = player.PositionX,
             PositionY = player.PositionY,
@@ -424,13 +444,13 @@ public static class PlayerBundleExtensions
             JobLevelXp = sp == null ? player.JobLevelXp : sp.Xp ?? 0,
             XpLoad = experienceService.GetExperience(player.Level),
             JobXpLoad = sp == null
-                ? jobExperienceService.GetJobExperience(player.Class, player.JobLevel)
+                ? OfficialLevelCaps.JobExperience(jobExperienceService, player.Class, player.JobLevel)
                 : spExperienceService.GetSpExperience(sp.SpLevel, isSecondarySp: false),
             Reputation = player.Reputation,
             SkillCp = player.RemainingSkillPoints(skillPointService),
             HeroXp = player.HeroLevelXp,
             HeroLevel = player.HeroLevel,
-            HeroXpLoad = player.HeroLevel == 0 ? 0 : heroExperienceService.GetHeroExperience(player.HeroLevel)
+            HeroXpLoad = OfficialLevelCaps.AwakeningExperience(heroExperienceService, player.HeroLevel)
         };
     }
 
@@ -572,8 +592,7 @@ public static class PlayerBundleExtensions
     {
         return new CInfoPacket
         {
-            Name = player.Authority == AuthorityType.Moderator
-                ? $"[{localizer[LanguageKey.SUPPORT, player.AccountLanguage]}]" + player.Name : player.Name,
+            Name = player.AuthorityNamePrefix(localizer, player.AccountLanguage) + player.Name,
             Unknown1 = null,
             GroupId = -1,
             FamilyId = (int)(player.Family?.FamilyId ?? -1),
