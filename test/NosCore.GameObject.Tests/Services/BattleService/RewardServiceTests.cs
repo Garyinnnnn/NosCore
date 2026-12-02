@@ -320,14 +320,28 @@ namespace NosCore.GameObject.Tests.Services.BattleService
         }
 
         [TestMethod]
-        public async Task AMonsterThirtyLevelsBelowTheKillerDropsNoGold()
+        public async Task AMonsterThirtyLevelsBelowTheKillerDropsNoGoldWhenGoldDropRateUsesLevelPenalty()
         {
+            // RateGoldDrop < 100 先走等級懲罰閘；MageNos 100% 會略過。
+            World.WorldConfiguration.Value.RateGoldDrop = 50;
             _first.Character.Level = 40;
             _second.Character.Level = 40;
 
             await _service.DistributeAsync(_monster, _first.Character, Damage(1, 1));
 
             Assert.IsFalse(_map.GetMapItemBundles().Any(i => i.VNum == GoldVNum));
+        }
+
+        [TestMethod]
+        public async Task MageNosFullGoldDropRateStillDropsGoldOnOverlevelKills()
+        {
+            World.WorldConfiguration.Value.RateGoldDrop = 100;
+            _first.Character.Level = 40;
+            _second.Character.Level = 40;
+
+            await _service.DistributeAsync(_monster, _first.Character, Damage(1, 1));
+
+            Assert.IsTrue(_map.GetMapItemBundles().Any(i => i.VNum == GoldVNum));
         }
 
         [TestMethod]

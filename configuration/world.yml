@@ -16,18 +16,9 @@ StartInMaintenance: false
 # Glacernon, the ship sails there, and it stays out of the channel list. Without one, every
 # channel hosts Glacernon itself.
 Act4Channel: ${ACT4_CHANNEL,false}
-# 歐服客戶端用伺服器編號除以 4 選語言檔。0 英文、4 德文、8 法文、12 義大利、16 波蘭、20 西班牙、24 俄文、28 捷克、32 土耳其、36 中文。
-#0-3 English / International
-#4-7 German
-#8-11 French
-#12-15 Italian
-#16-19 Polish
-#20-23 Spanish
-#24-27 Russian
-#28-31 Czech
-#32-35 Turkish
-#36-39 Chinese
-ServerId: ${SERVER_ID,0}
+# 歐服客戶端用 ServerId÷4 選語言／地區。本服只留一個：0＝英國／國際區（選服畫面揀「英國」）。
+# （若要改去中文區改成 36；唔好同時開多個 ServerId。）
+ServerId: 0
 # The notice board the client shows on entering the game: at most ten lines, in the server's language.
 # 留空＝不送 bn 公告，避免洩漏核心名稱給玩家。
 NoticeBoard: []

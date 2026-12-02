@@ -452,17 +452,26 @@ public sealed class RewardService(
 
         var rates = worldConfiguration.Value;
         var (minGold, maxGold) = monsterGoldService.GetGoldDrop(mob.Level);
-        var goldAmount = (int)(random.Next(minGold, maxGold + 1) * (long)rates.RateGold);
-        // RateGoldDrop＝百分比（MageNos GoldDrop 100%）；再乘等級懲罰機率。
-        if (topDamageDealer is { } owner)
+        var penalty = topDamageDealer is { } owner
+            ? levelPenaltyService.GetGoldPenalty(owner.Level, mob.Level)
+            : 1.0;
+        // MageNos GoldDrop 100%＝每擊都試掉金，略過等級差閘；<100 時先乘等級懲罰再擲。
+        if (rates.RateGoldDrop >= 100)
         {
-            var chance = rates.RateGoldDrop * levelPenaltyService.GetGoldPenalty(owner.Level, mob.Level);
-            if (random.Next(0, 100) >= chance)
+            if (random.Next(0, 100) >= rates.RateGoldDrop)
             {
                 return;
             }
+
+            penalty = 1.0;
+        }
+        else if (penalty <= 0 || random.Next(0, 100) >= rates.RateGoldDrop * penalty)
+        {
+            return;
         }
 
+        // 用 long 計，避免 RateGold 放大後 (int) 溢位變 ≤0。
+        var goldAmount = (long)(random.Next(minGold, maxGold + 1) * (double)rates.RateGold * penalty);
         if (goldAmount <= 0 || itemCatalog.GetItemWithEffect(ItemEffectType.Gold) is not { } gold) return;
 
         if (mapInstance.IsAct4)
@@ -477,7 +486,7 @@ public sealed class RewardService(
 
         if (topDamageDealer is { } hunter)
         {
-            goldAmount = (int)(goldAmount * (1 + GoldBonusPercent(hunter) / 100d));
+            goldAmount = (long)(goldAmount * (1 + GoldBonusPercent(hunter) / 100d));
         }
 
         try
