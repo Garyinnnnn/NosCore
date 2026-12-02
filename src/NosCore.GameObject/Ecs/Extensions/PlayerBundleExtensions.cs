@@ -313,16 +313,12 @@ public static class PlayerBundleExtensions
         });
     }
 
-    // 名牌前綴：Moderator → [SUPPORT]；GameMaster+ → [GM]。
-    // 港服曾靠 utf8text GradOnPlain 加 [GM]（並洗白紫名）；停用該呼叫後改由伺服器送前綴，紫名仍靠 Authority。
+    // 名牌前綴只處理 Moderator → [SUPPORT]。
+    // GameMaster 嘅 [GM] 文字由客戶端 utf8text 名牌鏈路加；伺服器再送會變成 [GM][GM]。
+    // 紫名繼續靠 c_info／in 嘅 Authority，唔好喺 Name 重複加前綴。
     public static string AuthorityNamePrefix(this PlayerComponentBundle player,
         IGameLanguageLocalizer localizer, RegionType language)
     {
-        if (player.Authority >= AuthorityType.GameMaster)
-        {
-            return "[GM]";
-        }
-
         if (player.Authority == AuthorityType.Moderator)
         {
             return $"[{localizer[LanguageKey.SUPPORT, language]}]";
@@ -336,15 +332,11 @@ public static class PlayerBundleExtensions
     /// </summary>
     public static InPacket GenerateIn(this PlayerComponentBundle player, string prefix)
     {
-        // 多數呼叫傳空字串；GameMaster+ 仍要自動帶 [GM]，唔好靠客戶端 GradOnPlain。
-        var namePrefix = string.IsNullOrEmpty(prefix) && player.Authority >= AuthorityType.GameMaster
-            ? "[GM]"
-            : prefix;
         var fairy = player.InventoryService.LoadBySlotAndType(EquipmentType.Fairy, NoscorePocketType.Wear)?.ItemInstance as WearableInstance;
         return new InPacket
         {
             VisualType = VisualType.Player,
-            Name = namePrefix + player.Name,
+            Name = prefix + player.Name,
             VisualId = player.VisualId,
             PositionX = player.PositionX,
             PositionY = player.PositionY,
@@ -592,6 +584,7 @@ public static class PlayerBundleExtensions
     {
         return new CInfoPacket
         {
+            // GM 唔喺呢度加 [GM]：客戶端 utf8text 會自行加，伺服器加就會雙重顯示。
             Name = player.AuthorityNamePrefix(localizer, player.AccountLanguage) + player.Name,
             Unknown1 = null,
             GroupId = -1,
