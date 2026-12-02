@@ -7,7 +7,9 @@
 using NosCore.Data.CommandPackets;
 using NosCore.Data.Enumerations.I18N;
 using NosCore.GameObject.Ecs;
+using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Infastructure;
+using NosCore.GameObject.InterChannelCommunication.Hubs.AuthHub;
 using NosCore.GameObject.Services.MapInstanceGenerationService;
 using NosCore.Networking.SessionRef;
 using NosCore.Packets.Attributes;
@@ -26,7 +28,7 @@ using NosCore.Core.Observability;
 
 namespace NosCore.GameObject.Networking.ClientSession;
 
-public class WorldPacketHandlingStrategy(ILogger<WorldPacketHandlingStrategy> logger, ILogLanguageLocalizer<LogLanguageKey> logLanguage, ISessionRefHolder sessionRefHolder)
+public class WorldPacketHandlingStrategy(ILogger<WorldPacketHandlingStrategy> logger, ILogLanguageLocalizer<LogLanguageKey> logLanguage, ISessionRefHolder sessionRefHolder, IAuthHub authHub)
     : IPacketHandlingStrategy
 {
     public async Task HandlePacketAsync(IPacket packet, ClientSession session, bool isFromNetwork)
@@ -63,6 +65,13 @@ public class WorldPacketHandlingStrategy(ILogger<WorldPacketHandlingStrategy> lo
         if (handler == null)
         {
             logger.LogWarning(logLanguage[LogLanguageKey.HANDLER_NOT_FOUND], packetHeader);
+            // 港版打了 $ 開頭但對不上任何指令時，原本只記日誌，畫面上像指令消失。
+            if (packetHeader?.StartsWith('$') == true && session.HasSelectedCharacter)
+            {
+                await session.SendPacketAsync(session.Character.GenerateSay(
+                    "沒有這個指令。輸入 $Help 查看清單。", SayColorType.Yellow));
+            }
+
             Refused("no_handler");
             return;
         }
@@ -81,6 +90,12 @@ public class WorldPacketHandlingStrategy(ILogger<WorldPacketHandlingStrategy> lo
 
         if (!ValidateAuthority(session, attr))
         {
+            if (attr is CommandPacketHeaderAttribute && session.HasSelectedCharacter)
+            {
+                await session.SendPacketAsync(session.Character.GenerateSay(
+                    "這個指令需要更高的 GM 權限。", SayColorType.Yellow));
+            }
+
             Refused("authority");
             return;
         }
@@ -122,17 +137,43 @@ public class WorldPacketHandlingStrategy(ILogger<WorldPacketHandlingStrategy> lo
     // The client never sends 65535: once its counter reaches it, the next packet goes out as 0.
     private static ushort NextKeepAlive(ushort last) => last >= ushort.MaxValue - 1 ? (ushort)0 : (ushort)(last + 1);
 
-    private Task<bool> HandleInitialConnectionAsync(IPacket packet, ClientSession session)
+    private async Task<bool> HandleInitialConnectionAsync(IPacket packet, ClientSession session)
     {
         if (session.WaitForPacketsAmount.HasValue || session.LastKeepAliveIdentity != null)
         {
-            return Task.FromResult(false);
+            return false;
         }
 
         session.SessionId = sessionRefHolder[session.SessionKey].SessionId;
         logger.LogDebug(logLanguage[LogLanguageKey.CLIENT_ARRIVED], session.SessionId);
+        var accountName = await authHub.FindReadyAccountAsync(session.SessionId);
+        if (!string.IsNullOrEmpty(accountName))
+        {
+            // 港版送完金鑰就停下來等人物清單，不會再送帳號和密碼。
+            session.WaitForPacketsAmount = null;
+            if (packet.KeepAliveId is { } keepAlive)
+            {
+                // 下一包是選角。記住所見的存活序號，否則它會被當成另一條新連線。
+                session.LastKeepAliveIdentity = keepAlive;
+            }
+
+            await session.HandlePacketsAsync(new[]
+            {
+                new EntryPointPacket { Name = accountName, Password = "thisisgfmode" }
+            });
+            return true;
+        }
+
+        // 港版第一包帶 KeepAlive＋金鑰；對唔上就斷線，唔好再等密碼（否則會誤報 Wrong Password）。
+        if (packet.KeepAliveId.HasValue)
+        {
+            logger.LogError(logLanguage[LogLanguageKey.AUTH_ERROR], session.SessionId);
+            await session.DisconnectAsync();
+            return true;
+        }
+
         session.WaitForPacketsAmount = 2;
-        return Task.FromResult(true);
+        return true;
     }
 
     private Task<IPacket?> HandleEntryPointSequenceAsync(IPacket packet, ClientSession session)

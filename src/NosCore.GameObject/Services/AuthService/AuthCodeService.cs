@@ -14,9 +14,8 @@ namespace NosCore.GameObject.Services.AuthService
     {
         public static readonly Duration AuthCodeLifetime = Duration.FromMinutes(2);
 
-        // The client puts no timer on its channel list, so this has to outlast a player who
-        // leaves the list open for a while.
-        public static readonly Duration ReadyForAuthLifetime = Duration.FromMinutes(10);
+        // 港版選服畫面冇倒數；朋友可能停一陣先撳頻道。10 分鐘太短會變 Wrong Password。
+        public static readonly Duration ReadyForAuthLifetime = Duration.FromMinutes(30);
 
         public static readonly Duration ChannelChangeLifetime = Duration.FromSeconds(15);
 
@@ -49,6 +48,21 @@ namespace NosCore.GameObject.Services.AuthService
             return TryConsume(_readyForAuth, accountName, sessionId)
                 ? new WorldEntryGrant(true)
                 : null;
+        }
+
+        // 港版進世界只帶金鑰，帳號在登入時已經登記。用金鑰找回帳號，人物清單才送得出去。
+        public string? FindReadyAccount(long sessionId)
+        {
+            RemoveExpired(_readyForAuth);
+            foreach (var entry in _readyForAuth)
+            {
+                if (entry.Value.Value == sessionId && !IsExpired(entry.Value.ExpiresAt))
+                {
+                    return entry.Key;
+                }
+            }
+
+            return null;
         }
 
         public void MarkReadyForChannelChange(string accountName, long channelId, bool mfaValidated)

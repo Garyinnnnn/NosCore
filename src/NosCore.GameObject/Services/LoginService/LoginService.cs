@@ -120,6 +120,13 @@ namespace NosCore.GameObject.Services.LoginService
 
                         if (useHkChannelList)
                         {
+                            // SessionId=0 唔能當世界金鑰，否則 FindReadyAccount 對唔上／多人撞 0。
+                            if (clientSession.SessionId == 0)
+                            {
+                                await FailAsync(clientSession, LoginFailType.CantConnect, useHkChannelList);
+                                return;
+                            }
+
                             // 港版選完人物送 DAC，裡面沒有密碼。先把這次金鑰登記在主伺服器，世界才能認這個人。
                             var ticket = Guid.NewGuid().ToString();
                             await authHttpClient.StoreAuthCodeAsync(ticket, acc.Name);
