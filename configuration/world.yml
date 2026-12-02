@@ -6,9 +6,9 @@ MasterCommunication:
 ServerName: ${SERVER_NAME,S1}
 Host: ${HOST,127.0.0.1}
 Port: ${WORLD_PORT,1337}
-# 朋友進遊戲時客戶端會連這個位址。這是這台電腦的 Tailscale 位址，本機也能連。
-# 只給同一 Wi-Fi 的朋友時，改成 192.168.68.7。
-DisplayHost: 100.119.7.17
+# 客戶端選服後會連這個位址。本機玩用 127.0.0.1。
+# 同 Wi-Fi 朋友改成 192.168.68.7；Tailscale 朋友用 tailscale ip -4（要已登入）。
+DisplayHost: 127.0.0.1
 DisplayPort: ${WORLD_PORT,1337}
 ConnectedAccountLimit: 100
 SceneOnCreate: false
