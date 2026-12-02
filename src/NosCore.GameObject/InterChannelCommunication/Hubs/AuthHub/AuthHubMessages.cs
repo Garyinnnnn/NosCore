@@ -10,6 +10,8 @@ public record GetAwaitingConnectionRequest(string? Name, string? Token, int Sess
 
 public record RedeemWorldEntryRequest(string AccountName, int SessionId) : IMasterRequest;
 
+public record FindReadyAccountRequest(int SessionId) : IMasterRequest;
+
 public record SetAwaitingChannelChangeRequest(string AccountName, long ChannelId, bool MfaValidated) : IMasterRequest;
 
 public record RedeemChannelChangeRequest(string ChannelKey, string AccountName) : IMasterRequest;

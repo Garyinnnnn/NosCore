@@ -18,6 +18,9 @@ namespace NosCore.GameObject.InterChannelCommunication.Hubs.AuthHub
         public Task<WorldEntryGrant?> RedeemWorldEntryAsync(string accountName, int sessionId) =>
             bus.RequestAsync<WorldEntryGrant?>(new RedeemWorldEntryRequest(accountName, sessionId));
 
+        public Task<string?> FindReadyAccountAsync(int sessionId) =>
+            bus.RequestAsync<string?>(new FindReadyAccountRequest(sessionId));
+
         public Task SetAwaitingChannelChangeAsync(string accountName, long channelId, bool mfaValidated) =>
             bus.SendToMasterAsync(new SetAwaitingChannelChangeRequest(accountName, channelId, mfaValidated));
 

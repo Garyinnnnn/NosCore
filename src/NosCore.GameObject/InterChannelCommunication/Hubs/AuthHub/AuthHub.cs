@@ -37,6 +37,11 @@ namespace NosCore.GameObject.InterChannelCommunication.Hubs.AuthHub
             return Task.FromResult(authCodeService.ConsumeReadyForAuth(accountName, sessionId));
         }
 
+        public Task<string?> FindReadyAccountAsync(int sessionId)
+        {
+            return Task.FromResult(authCodeService.FindReadyAccount(sessionId));
+        }
+
         public Task SetAwaitingChannelChangeAsync(string accountName, long channelId, bool mfaValidated)
         {
             authCodeService.MarkReadyForChannelChange(accountName, channelId, mfaValidated);
@@ -104,6 +109,9 @@ namespace NosCore.GameObject.InterChannelCommunication.Hubs.AuthHub
 
         public static async Task<Reply<WorldEntryGrant?>> Handle(RedeemWorldEntryRequest request, AuthHub hub) =>
             new(await hub.RedeemWorldEntryAsync(request.AccountName, request.SessionId));
+
+        public static async Task<Reply<string?>> Handle(FindReadyAccountRequest request, AuthHub hub) =>
+            new(await hub.FindReadyAccountAsync(request.SessionId));
 
         public static Task Handle(SetAwaitingChannelChangeRequest request, AuthHub hub) =>
             hub.SetAwaitingChannelChangeAsync(request.AccountName, request.ChannelId, request.MfaValidated);

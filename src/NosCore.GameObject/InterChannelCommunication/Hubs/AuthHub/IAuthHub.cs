@@ -15,6 +15,8 @@ public interface IAuthHub
 
     Task<WorldEntryGrant?> RedeemWorldEntryAsync(string accountName, int sessionId);
 
+    Task<string?> FindReadyAccountAsync(int sessionId);
+
     Task SetAwaitingChannelChangeAsync(string accountName, long channelId, bool mfaValidated);
 
     Task<WorldEntryGrant?> RedeemChannelChangeAsync(string accountName);

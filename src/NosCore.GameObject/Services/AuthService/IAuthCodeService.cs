@@ -13,6 +13,7 @@ namespace NosCore.GameObject.Services.AuthService
 
         void MarkReadyForAuth(string accountName, long sessionId);
         WorldEntryGrant? ConsumeReadyForAuth(string accountName, long sessionId);
+        string? FindReadyAccount(long sessionId);
 
         void MarkReadyForChannelChange(string accountName, long channelId, bool mfaValidated);
         WorldEntryGrant? ConsumeChannelChange(string accountName, long channelId);
