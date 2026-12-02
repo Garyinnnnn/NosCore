@@ -71,11 +71,13 @@ public sealed class MovementService(IHeuristic distanceCalculator, ILogger<Movem
             return WalkResult.Refused;
         }
 
-        if (distance > character.Speed / 2)
+        // 同 WalkAllowance.Burst：單包最多 Speed/2+1 格；用 /2 會誤拒正常 click-move → tp 閃現。
+        var maxStep = character.Speed / 2 + 1;
+        if (distance > maxStep)
         {
             logger.LogWarning(
                 logLanguage[LogLanguageKey.WALK_DROPPED_DISTANCE],
-                distance, character.Speed / 2, character.VisualId,
+                distance, maxStep, character.VisualId,
                 character.PositionX, character.PositionY, x, y, speed);
             return WalkResult.Refused;
         }

@@ -17,7 +17,8 @@ public static class WalkAllowance
     // Clocks on both ends drift and packets arrive in clumps.
     private const double RateTolerance = 4D / 3;
 
-    private const double LatencyMilliseconds = 500;
+    // 港版／本機常見 walk 封包會喺同一兩個 tick 內連送多步；500ms 太緊會拒步再 tp → 行路閃現。
+    private const double LatencyMilliseconds = 2000;
 
     public static double Cost(int cells, byte speed) =>
         cells == 0 ? 0 : speed == 0 ? double.PositiveInfinity : cells * MillisecondsPerCellAtSpeedOne / speed;
