@@ -2,10 +2,12 @@ MasterCommunication:
   Password: ${MASTER_PASSWORD,NosCorePassword}
   Host: ${MASTER_HOST,http://localhost}
   Port: ${MASTER_PORT,5000}
-ServerName: S1-NosCore
+ServerName: ${SERVER_NAME,S1}
 Host: ${HOST,127.0.0.1}
 Port: ${WORLD_PORT,1337}
-DisplayHost: 127.0.0.1
+# 朋友進遊戲時客戶端會連這個位址。這是這台電腦的 Tailscale 位址，本機也能連。
+# 只給同一 Wi-Fi 的朋友時，改成 192.168.68.7。
+DisplayHost: 100.119.7.17
 DisplayPort: ${WORLD_PORT,1337}
 ConnectedAccountLimit: 100
 SceneOnCreate: false
@@ -14,17 +16,21 @@ StartInMaintenance: false
 # Glacernon, the ship sails there, and it stays out of the channel list. Without one, every
 # channel hosts Glacernon itself.
 Act4Channel: ${ACT4_CHANNEL,false}
+# 歐服客戶端用伺服器編號除以 4 選語言檔。0 英文、4 德文、8 法文、12 義大利、16 波蘭、20 西班牙、24 俄文、28 捷克、32 土耳其、36 中文。
 #0-3 English / International
 #4-7 German
 #8-11 French
 #12-15 Italian
 #16-19 Polish
 #20-23 Spanish
-ServerId: 0
+#24-27 Russian
+#28-31 Czech
+#32-35 Turkish
+#36-39 Chinese
+ServerId: ${SERVER_ID,0}
 # The notice board the client shows on entering the game: at most ten lines, in the server's language.
-NoticeBoard:
-  - Powered by NosCore
-  - "GitHub: https://github.com/NosCoreIO/NosCore/"
+# 留空＝不送 bn 公告，避免洩漏核心名稱給玩家。
+NoticeBoard: []
 WebApi:
   Host: ${WEBAPI_HOST,http://localhost}
   Port: 5001
@@ -46,6 +52,19 @@ MaxGoldAmount: 1000000000
 MaxBankGoldAmount: 100000000000
 MaxSpPoints: 10000
 MaxAdditionalSpPoints: 1000000
+# MageNos Rate Settings（對齊營運面板數值；改完要重啟 World）
+RateXp: 20
+RateHeroXp: 20
+RateFairyXp: 25
+PartnerSpXp: 2
+RateReputation: 40
+RateDrop: 20
+RateGold: 20
+RateGoldDrop: 100
+QuestDropRate: 15
+CylloanPercentRate: 10
+GlacernonPercentRatePvm: 5
+GlacernonPercentRatePvp: 1
 AllClassAvailableOnCreate: false
 # Each channel runs its own events. An event starts at the listed times of day (At), or every
 # Every from midnight shifted by Offset; its countdown runs before. A GM can start one with $Event.

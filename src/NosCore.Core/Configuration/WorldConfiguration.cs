@@ -64,6 +64,48 @@ namespace NosCore.Core.Configuration
 
         public int MaxAdditionalSpPoints { get; set; }
 
+        // --- MageNos／OpenNos 系全域倍率（預設 1＝官服；Special Zones 預設 100＝不另閘）---
+        // 經驗／掉落倍率與地圖 MapInstance.XpRate／DropRate 相乘；Hero／Fairy／Reput／Gold／Partner 獨立乘。
+        [Range(1, int.MaxValue)]
+        public int RateXp { get; set; } = 1;
+
+        [Range(1, int.MaxValue)]
+        public int RateHeroXp { get; set; } = 1;
+
+        [Range(1, int.MaxValue)]
+        public int RateFairyXp { get; set; } = 1;
+
+        [Range(1, long.MaxValue)]
+        public long PartnerSpXp { get; set; } = 1;
+
+        [Range(1, int.MaxValue)]
+        public int RateReputation { get; set; } = 1;
+
+        [Range(1, int.MaxValue)]
+        public int RateDrop { get; set; } = 1;
+
+        [Range(1, int.MaxValue)]
+        public int RateGold { get; set; } = 1;
+
+        // 金幣掉落機率百分比（100＝在等級懲罰內必定嘗試掉金）。
+        [Range(1, 100)]
+        public int RateGoldDrop { get; set; } = 100;
+
+        [Range(1, int.MaxValue)]
+        public int QuestDropRate { get; set; } = 1;
+
+        // Land of Death（Cylloan）額外掉落閘：百分比；100＝等同不另閘。
+        [Range(1, 100)]
+        public byte CylloanPercentRate { get; set; } = 100;
+
+        // Glacernon（Act4）打怪掉落入袋額外閘。
+        [Range(1, 100)]
+        public byte GlacernonPercentRatePvm { get; set; } = 100;
+
+        // Glacernon PVP 掉落閘（預留；本機尚無 Act4 玩家掉裝路徑）。
+        [Range(1, 100)]
+        public byte GlacernonPercentRatePvp { get; set; } = 100;
+
         public bool AllClassAvailableOnCreate { get; set; }
 
         // How long one instance script trigger, or one of its effects, may take before the run is

@@ -71,9 +71,6 @@ public sealed class RewardService(
     IOptions<WorldConfiguration> worldConfiguration,
     ILogger<RewardService> logger, ILogLanguageLocalizer<LogLanguageKey> logLanguage, IRandomProvider random) : IRewardService
 {
-    // Flat fairy XP granted per qualifying kill.
-    private const int FairyXpRate = 1;
-
     public async Task DistributeAsync(IAliveEntity victim, IAliveEntity? killer, IReadOnlyDictionary<Entity, int> hitSnapshot)
     {
         try
@@ -166,13 +163,16 @@ public sealed class RewardService(
 
     private async Task AwardMemberExperienceAsync(PlayerComponentBundle player, NpcMonsterDto mob, double share, double jobShare)
     {
+        var rates = worldConfiguration.Value;
         var bonus = experienceBonusService.GetBonus(player);
-        var rate = player.MapInstance?.XpRate ?? 1;
+        // 地圖腳本倍率 × 伺服器全域 RateXp（MageNos RateXP）。
+        var rate = (player.MapInstance?.XpRate ?? 1) * rates.RateXp;
         var levelXp = bonus.ApplyToExperience((long)(mob.Xp * share
             * levelPenaltyService.GetExperiencePenalty(player.Level, mob.Level)
             * lowLevelBoostService.GetExperienceBoost(player.Level) * rate));
         var jobXp = bonus.ApplyToJobExperience((long)(mob.JobXp * jobShare * lowLevelBoostService.GetJobExperienceBoost(player.Level) * rate));
-        var heroXp = bonus.ApplyToHeroExperience((long)(mob.HeroXp * share));
+        // Hero XP 獨立乘 RateHeroXp（先前不吃地圖 XpRate）。
+        var heroXp = bonus.ApplyToHeroExperience((long)(mob.HeroXp * share * rates.RateHeroXp));
 
         var spXp = 0L;
         if (player.UseSp)
@@ -197,22 +197,40 @@ public sealed class RewardService(
         var fairyXp = 0;
         if (Math.Abs(player.Level - mob.Level) <= 15)
         {
-            fairyXp = FairyXpRate;
+            fairyXp = rates.RateFairyXp;
         }
 
         await experienceProgression.AddExperienceAsync(player, levelXp, jobXp, heroXp, spXp, fairyXp);
-        await mateProgression.AddExperienceAsync(player, levelXp);
+        // Partner／Pet 經驗乘 PartnerSpXp（MageNos PartnerSp）。
+        await mateProgression.AddExperienceAsync(player, levelXp * rates.PartnerSpXp);
         await mateProgression.AddAgilityAsync(player, mob.Level);
 
         await AwardReputationAsync(player, mob, bonus);
         await AwardDignityAsync(player, mob);
     }
 
-    // A drop's chance is in parts per DropChanceScale, scaled by the map's drop rate.
+    // A drop's chance is in parts per DropChanceScale, scaled by the map's drop rate × RateDrop.
     public const int DropChanceScale = 100000;
 
-    private bool DropRolls(DropDto drop, Services.MapInstanceGenerationService.MapInstance mapInstance) =>
-        random.Next(0, DropChanceScale) < drop.DropChance * mapInstance.DropRate;
+    private int EffectiveDropRate(Services.MapInstanceGenerationService.MapInstance mapInstance) =>
+        mapInstance.DropRate * worldConfiguration.Value.RateDrop;
+
+    private bool DropRolls(DropDto drop, Services.MapInstanceGenerationService.MapInstance mapInstance)
+    {
+        // Special Zones：Cylloan／Glacernon 先過百分比閘，再乘表機率×RateDrop，避免全域掉落倍率灌爆特殊圖。
+        var rates = worldConfiguration.Value;
+        if (mapInstance.MapInstanceType == MapInstanceType.LodInstance && !Rolls(rates.CylloanPercentRate))
+        {
+            return false;
+        }
+
+        if (mapInstance.IsAct4 && !Rolls(rates.GlacernonPercentRatePvm))
+        {
+            return false;
+        }
+
+        return random.Next(0, DropChanceScale) < drop.DropChance * EffectiveDropRate(mapInstance);
+    }
 
     private bool Rolls(int percent) => percent > 0 && random.Next(0, 100) < percent;
 
@@ -260,13 +278,14 @@ public sealed class RewardService(
         return percent;
     }
 
-    private static async Task AwardReputationAsync(PlayerComponentBundle player, NpcMonsterDto mob, ExperienceBonus bonus)
+    private async Task AwardReputationAsync(PlayerComponentBundle player, NpcMonsterDto mob, ExperienceBonus bonus)
     {
         if (player.MapInstance.MapInstanceType != MapInstanceType.BaseMapInstance || mob.Level < 3)
         {
             return;
         }
-        player.Reputation += bonus.ApplyToReputation(mob.Level / 3);
+        // 聲望乘 RateReputation（MageNos Reputation）。
+        player.Reputation += bonus.ApplyToReputation(mob.Level / 3) * worldConfiguration.Value.RateReputation;
         await player.SendPacketAsync(player.GenerateFd());
     }
 
@@ -343,7 +362,9 @@ public sealed class RewardService(
             .SelectMany(attacker => attacker.PartyOn(mapInstance.EcsWorld).Prepend(attacker))
             .DistinctBy(player => player.CharacterId)
             .ToList();
-        foreach (var (vNum, collector) in questDropService.RollDrops(collectors, mob, mapInstance.DropRate, timeSpaceId))
+        // 任務掉落用 QuestDropRate，唔同一般 RateDrop。
+        var questRate = mapInstance.DropRate * worldConfiguration.Value.QuestDropRate;
+        foreach (var (vNum, collector) in questDropService.RollDrops(collectors, mob, questRate, timeSpaceId))
         {
             try
             {
@@ -429,12 +450,17 @@ public sealed class RewardService(
             return;
         }
 
+        var rates = worldConfiguration.Value;
         var (minGold, maxGold) = monsterGoldService.GetGoldDrop(mob.Level);
-        var goldAmount = random.Next(minGold, maxGold + 1);
-        if (topDamageDealer is { } owner
-            && random.Next(0, 100) >= levelPenaltyService.GetGoldPenalty(owner.Level, mob.Level) * 100)
+        var goldAmount = (int)(random.Next(minGold, maxGold + 1) * (long)rates.RateGold);
+        // RateGoldDrop＝百分比（MageNos GoldDrop 100%）；再乘等級懲罰機率。
+        if (topDamageDealer is { } owner)
         {
-            return;
+            var chance = rates.RateGoldDrop * levelPenaltyService.GetGoldPenalty(owner.Level, mob.Level);
+            if (random.Next(0, 100) >= chance)
+            {
+                return;
+            }
         }
 
         if (goldAmount <= 0 || itemCatalog.GetItemWithEffect(ItemEffectType.Gold) is not { } gold) return;
