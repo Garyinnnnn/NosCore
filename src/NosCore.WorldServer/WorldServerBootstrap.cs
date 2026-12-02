@@ -157,6 +157,11 @@ namespace NosCore.WorldServer
 
             //NosCore.Core
             containerBuilder.RegisterModule<NetworkingModule>();
+            // Autofac-only: shares ClientSession's ISessionRegistry. Do not name this *Service —
+            // Master's EndsWith("Service") assembly scan would register it as IHostedService.
+            containerBuilder.RegisterType<NosCore.GameObject.Services.ClockService.NowTimeBroadcaster>()
+                .As<IHostedService>()
+                .SingleInstance();
             containerBuilder.RegisterType<WorldDecoder>().AsImplementedInterfaces();
             containerBuilder.RegisterType<WorldEncoder>().AsImplementedInterfaces();
             containerBuilder.Register(x => new List<IRequestFilter>()).As<IEnumerable<IRequestFilter>>();

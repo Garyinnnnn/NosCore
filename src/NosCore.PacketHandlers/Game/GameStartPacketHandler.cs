@@ -31,6 +31,7 @@ using NosCore.GameObject.Services.QuestService;
 using NosCore.GameObject.Services.SkillService;
 using NosCore.GameObject.Services.SpecialistCardService;
 using NosCore.GameObject.Services.WarehouseService;
+using NosCore.GameObject.Services.ClockService;
 using NosCore.Packets.ClientPackets.CharacterSelectionScreen;
 using NosCore.Packets.Enumerations;
 using NosCore.Packets.Interfaces;
@@ -89,6 +90,8 @@ namespace NosCore.PacketHandlers.Game
 
             await skillService.LoadSkill(session.Character);
             vitalityService.Refresh(session.Character);
+            // Seed the top-right clock with Hong Kong time; without nowtime it stays at 00:00:00.
+            await session.SendPacketAsync(GameClockPackets.GenerateNowTime(clock));
             await session.SendPacketAsync(session.Character.GenerateTit());
             await session.SendPacketAsync(session.Character.GenerateSpPoint(worldConfiguration));
             await session.SendPacketAsync(session.Character.GenerateRsfi());
