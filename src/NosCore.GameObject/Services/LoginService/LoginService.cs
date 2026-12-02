@@ -156,23 +156,20 @@ namespace NosCore.GameObject.Services.LoginService
                                 serverId = server.ServerId;
                             }
 
-                            var channelcolor =
-                                (int)Math.Round(connectedAccount.Count(x => x.ChannelId == server.ServerId) / (server.ConnectedAccountLimit + 1) * 20D)
-                                + 1;
+                            // Color=0：唔畫頻道負載綠／黃／紅點；CharacterCount=0：隱藏「S1(3)」角色數。
+                            // connectedAccount／characterDao 暫留（DI／日後若要恢復顯示）。
+                            _ = connectedAccount;
+                            _ = characterDao;
                             subpacket.Add(new NsTeStSubPacket
                             {
                                 Host = server.DisplayHost ?? server.Host,
                                 Port = server.DisplayPort ?? server.Port,
-                                Color = channelcolor,
+                                Color = 0,
                                 WorldCount = serverId,
                                 WorldId = i,
                                 Name = server.Name,
                             });
 
-                            // WorldId 仍要填，客戶端先認到呢個世界群組；CharacterCount 固定 0＝隱藏「S1(3)」類角色數。
-                            // 頻道綠點靠上面 Color（人數負載），唔受 CharacterCount 影響。
-                            // characterDao 暫留 DI／日後若要恢復顯示角色數。
-                            _ = characterDao;
                             nstest.ServerCharacters[serverId].WorldId = i;
                             nstest.ServerCharacters[serverId].CharacterCount = 0;
 
@@ -263,15 +260,16 @@ namespace NosCore.GameObject.Services.LoginService
                     serverId = server.ServerId;
                 }
 
-                var limit = server.ConnectedAccountLimit + 1;
-                var color = (int)Math.Round(connectedAccount.Count(x => x.ChannelId == server.ServerId) / (double)limit * 20D) + 1;
+                // 同 NsTeST：color 0＝唔顯示頻道負載綠點。
+                _ = connectedAccount;
+                _ = server.ConnectedAccountLimit;
                 var name = HkChannelName(server.Name);
                 builder.Append(' ');
                 builder.Append(server.DisplayHost ?? server.Host);
                 builder.Append(':');
                 builder.Append(server.DisplayPort ?? server.Port);
                 builder.Append(':');
-                builder.Append(color);
+                builder.Append(0);
                 builder.Append(':');
                 builder.Append(serverId);
                 builder.Append('.');
