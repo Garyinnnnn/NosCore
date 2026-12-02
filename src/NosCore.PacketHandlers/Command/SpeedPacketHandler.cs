@@ -15,15 +15,21 @@ namespace NosCore.PacketHandlers.Command
 {
     public class SpeedPacketHandler : PacketHandler<SpeedPacket>, IWorldPacketHandler
     {
-        public override Task ExecuteAsync(SpeedPacket speedPacket, ClientSession session)
+        public override async Task ExecuteAsync(SpeedPacket speedPacket, ClientSession session)
         {
             if ((speedPacket.Speed <= 0) || (speedPacket.Speed >= 60))
             {
-                return session.SendPacketAsync(session.Character.GenerateSay(speedPacket.Help(), SayColorType.Yellow));
+                await session.SendPacketAsync(session.Character.GenerateSay(speedPacket.Help(), SayColorType.Yellow));
+                return;
             }
 
-            session.Character.VehicleSpeed = speedPacket.Speed >= 60 ? (byte)59 : speedPacket.Speed;
-            return session.SendPacketAsync(session.Character.GenerateCond());
+            // VehicleSpeed：未騎乘時作 GM 強制速度（SpeedCalculationService 會讀）。
+            // Speed：即時寫入 cond／walk 檢查用；否則只改 VehicleSpeed 畫面完全無感覺。
+            session.Character.VehicleSpeed = speedPacket.Speed;
+            session.Character.Speed = speedPacket.Speed;
+            await session.SendPacketAsync(session.Character.GenerateCond());
+            await session.SendPacketAsync(session.Character.GenerateSay(
+                $"速度已設為 {speedPacket.Speed}。", SayColorType.Yellow));
         }
     }
 }

@@ -86,6 +86,7 @@ namespace NosCore.PacketHandlers.Tests.Command
         private void VehicleSpeedShouldBe_(int expectedSpeed)
         {
             Assert.AreEqual((byte)expectedSpeed, Session.Character.VehicleSpeed);
+            Assert.AreEqual((byte)expectedSpeed, Session.Character.Speed);
         }
 
         private void ShouldShowHelpMessage()

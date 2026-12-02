@@ -87,7 +87,11 @@ namespace NosCore.GameObject.Services.SpeedCalculationService
             var specialistSpeed = characterEntity.UseSp
                 ? characterEntity.InventoryService.LoadBySlotAndType(EquipmentType.Sp, NoscorePocketType.Wear)?.ItemInstance.Item.Speed ?? 0
                 : 0;
-            return CalculateSpeed(characterEntity, speedService.GetSpeed(characterEntity.Class) + specialistSpeed, MaxSpeedOnFoot);
+            var classSpeed = speedService.GetSpeed(characterEntity.Class) + specialistSpeed;
+            // $Speed 指令把強制速度寫入 VehicleSpeed；未騎乘時要當 base，否則只改 VehicleSpeed／徒寫 Speed
+            // 會被 MovementConditionHandler 用職業速度洗返，畫面上像指令無反應。
+            var baseSpeed = characterEntity.VehicleSpeed > 0 ? characterEntity.VehicleSpeed : classSpeed;
+            return CalculateSpeed(characterEntity, baseSpeed, MaxSpeedOnFoot);
         }
     }
 }
