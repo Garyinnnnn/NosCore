@@ -62,7 +62,8 @@ namespace NosCore.GameObject.Services.TransformationService
 
             await skillService.UnloadSpecialistSkillsAsync(character);
             await specialistWingsService.RefreshAsync(character);
-            character.SpCooldown = 30;
+            // 解除 SP 變身後遺症冷卻（秒）；私服改短至 5。
+            character.SpCooldown = 5;
             character.Speed = speedCalculationService.CalculateSpeed(character);
 
             var characterId = character.CharacterId;

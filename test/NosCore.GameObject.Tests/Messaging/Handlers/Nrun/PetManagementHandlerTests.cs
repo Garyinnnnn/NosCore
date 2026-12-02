@@ -135,7 +135,7 @@ namespace NosCore.GameObject.Tests.Messaging.Handlers.Nrun
             await RunAsync(4, partner);
 
             Assert.IsNull(partner.SpecialistMorph);
-            Assert.AreEqual(30, _session.LastPackets.OfType<PsdPacket>().Single().SpCooldown);
+            Assert.AreEqual(5, _session.LastPackets.OfType<PsdPacket>().Single().SpCooldown);
         }
 
         [TestMethod]

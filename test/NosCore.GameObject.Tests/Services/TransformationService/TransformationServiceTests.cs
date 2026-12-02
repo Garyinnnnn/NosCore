@@ -535,7 +535,7 @@ namespace NosCore.GameObject.Tests.Services.TransformationService
 
         private void SpCooldownShouldBeSet()
         {
-            Assert.AreEqual(30, Session.Character.SpCooldown);
+            Assert.AreEqual(5, Session.Character.SpCooldown);
             Assert.IsFalse(Session.Character.UseSp);
         }
 

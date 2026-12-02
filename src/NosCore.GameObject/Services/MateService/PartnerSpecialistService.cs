@@ -41,7 +41,8 @@ namespace NosCore.GameObject.Services.MateService
             IPartnerAgilityService partnerAgilityService, IRandomProvider random)
         : IPartnerSpecialistService, ISingletonService
     {
-        private const short CooldownSeconds = 30;
+        // 同伴解除 SP 變身後冷卻（秒）；同玩家 SpCooldown。
+        private const short CooldownSeconds = 5;
         private const short TransformDelayMilliseconds = 5000;
         private const int TransformEffect = 196;
         private const uint TransformAnimation = 10;
