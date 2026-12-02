@@ -257,6 +257,25 @@ namespace NosCore.WorldServer
                         services.AddTransient(implType);
                     }
 
+                    // world.yml 可調強化／SP 石：用 Configurable* 蓋過 Algorithm 原表介面。
+                    services.RemoveAll<NosCore.Algorithm.SpUpgradeService.ISpUpgradeService>();
+                    services.AddTransient<NosCore.Algorithm.SpUpgradeService.ISpUpgradeService>(sp =>
+                        new NosCore.GameObject.Services.UpgradeService.ConfigurableSpUpgradeService(
+                            sp.GetRequiredService<NosCore.Algorithm.SpUpgradeService.SpUpgradeService>(),
+                            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<NosCore.Core.Configuration.WorldConfiguration>>()));
+
+                    services.RemoveAll<NosCore.Algorithm.SpPerfectionService.ISpPerfectionService>();
+                    services.AddTransient<NosCore.Algorithm.SpPerfectionService.ISpPerfectionService>(sp =>
+                        new NosCore.GameObject.Services.UpgradeService.ConfigurableSpPerfectionService(
+                            sp.GetRequiredService<NosCore.Algorithm.SpPerfectionService.SpPerfectionService>(),
+                            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<NosCore.Core.Configuration.WorldConfiguration>>()));
+
+                    services.RemoveAll<NosCore.Algorithm.EquipmentUpgradeService.IEquipmentUpgradeService>();
+                    services.AddTransient<NosCore.Algorithm.EquipmentUpgradeService.IEquipmentUpgradeService>(sp =>
+                        new NosCore.GameObject.Services.UpgradeService.ConfigurableEquipmentUpgradeService(
+                            sp.GetRequiredService<NosCore.Algorithm.EquipmentUpgradeService.EquipmentUpgradeService>(),
+                            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<NosCore.Core.Configuration.WorldConfiguration>>()));
+
                     NosCore.Database.Hosting.PersistenceModule.MirrorTo(services);
                     NosCore.GameObject.Messaging.WolverineDependencyRegistrar.RegisterDependencies(services);
 

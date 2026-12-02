@@ -56,6 +56,14 @@ QuestDropRate: 15
 CylloanPercentRate: 10
 GlacernonPercentRatePvm: 5
 GlacernonPercentRatePvp: 1
+# 強化／SP 石調校（100＝Algorithm 原表；上限唔可高過官表）
+SpUpgradeMax: 20
+SpUpgradeSuccessPercent: 100
+SpUpgradeDestructionPercent: 100
+SpPerfectionMax: 100
+SpPerfectionSuccessPercent: 100
+EquipmentUpgradeMax: 13
+EquipmentUpgradeSuccessPercent: 100
 AllClassAvailableOnCreate: false
 # Each channel runs its own events. An event starts at the listed times of day (At), or every
 # Every from midnight shifted by Offset; its countdown runs before. A GM can start one with $Event.

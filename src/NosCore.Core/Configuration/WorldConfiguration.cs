@@ -106,6 +106,35 @@ namespace NosCore.Core.Configuration
         [Range(1, 100)]
         public byte GlacernonPercentRatePvp { get; set; } = 100;
 
+        // --- 強化／完美度調校（蓋過 NosCore.Algorithm 預設；100＝原表；上限唔可超過 Algorithm 表長）---
+        // SP 卡強化（翼）上限，官表 20。
+        [Range(1, 20)]
+        public byte SpUpgradeMax { get; set; } = 20;
+
+        // SP 強化成功率相對原表嘅百分比（100＝原機率；200＝約雙倍，封頂 100% 成功）。
+        [Range(1, 1000)]
+        public int SpUpgradeSuccessPercent { get; set; } = 100;
+
+        // SP 強化破壞率相對原表（100＝原；0＝唔會毀魂）。
+        [Range(0, 1000)]
+        public int SpUpgradeDestructionPercent { get; set; } = 100;
+
+        // SP 石完美度上限，官表 100。
+        [Range(1, 100)]
+        public byte SpPerfectionMax { get; set; } = 100;
+
+        // SP 石成功率相對原表百分比。
+        [Range(1, 1000)]
+        public int SpPerfectionSuccessPercent { get; set; } = 100;
+
+        // 裝備強化上限，官表 13。
+        [Range(1, 13)]
+        public byte EquipmentUpgradeMax { get; set; } = 13;
+
+        // 裝備強化成功率相對原表百分比。
+        [Range(1, 1000)]
+        public int EquipmentUpgradeSuccessPercent { get; set; } = 100;
+
         public bool AllClassAvailableOnCreate { get; set; }
 
         // How long one instance script trigger, or one of its effects, may take before the run is
