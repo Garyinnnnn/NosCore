@@ -343,7 +343,10 @@ public static class PlayerBundleExtensions
             Direction = player.Direction,
             InCharacterSubPacket = new InCharacterSubPacket
             {
-                Authority = player.Authority >= AuthorityType.Administrator ? AuthorityType.Administrator : AuthorityType.User,
+                // 對齊 Vanosilla：in 包視覺位 = 2（GameMaster），客端跟呢個位著 GM 色
+                Authority = player.Authority >= AuthorityType.GameMaster
+                    ? AuthorityType.GameMaster
+                    : AuthorityType.User,
                 Gender = player.Gender,
                 HairStyle = player.HairStyle,
                 HairColor = player.ShownHairColor,
@@ -592,7 +595,10 @@ public static class PlayerBundleExtensions
             FamilyRank = player.FamilyRank(),
             FamilyName = player.Family?.Name,
             CharacterId = player.VisualId,
-            Authority = player.Authority,
+            // 對齊 Vanosilla：c_info 視覺位 = 3（Administrator）；唔送 raw Authority（Root=4 等會亂色）
+            Authority = player.Authority >= AuthorityType.GameMaster
+                ? AuthorityType.Administrator
+                : AuthorityType.User,
             Gender = player.Gender,
             HairStyle = player.HairStyle,
             HairColor = player.ShownHairColor,
