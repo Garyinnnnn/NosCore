@@ -577,7 +577,7 @@ namespace NosCore.GameObject.Tests.Services.TransformationService
         private void ShouldReceiveDelayPacket()
         {
             var packet = (DelayPacket?)Session.LastPackets.FirstOrDefault(s => s is DelayPacket);
-            Assert.IsTrue(packet?.Delay == 5000);
+            Assert.IsTrue(packet?.Delay == 1000);
         }
     }
 }

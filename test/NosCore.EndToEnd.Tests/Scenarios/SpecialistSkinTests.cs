@@ -26,7 +26,7 @@ namespace NosCore.EndToEnd.Tests.Scenarios
     public class SpecialistSkinTests
     {
         // The bar the client waits out before it asks to transform.
-        private static readonly TimeSpan TransformingTime = TimeSpan.FromSeconds(5.2);
+        private static readonly TimeSpan TransformingTime = TimeSpan.FromSeconds(1.2);
 
         [TestMethod]
         public async Task ACardWearingASkinTransformsIntoItsLookAndKeepsIt()

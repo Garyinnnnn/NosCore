@@ -23,7 +23,7 @@ namespace NosCore.EndToEnd.Tests.Scenarios
     [TestClass]
     public class SpecialistTransformationTests
     {
-        private static readonly TimeSpan TransformingTime = TimeSpan.FromSeconds(5.2);
+        private static readonly TimeSpan TransformingTime = TimeSpan.FromSeconds(1.2);
 
         [TestMethod]
         public async Task OnlookersSeeTheTransformedGearAndEveryoneSeesTheFinish()

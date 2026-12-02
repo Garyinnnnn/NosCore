@@ -22,7 +22,7 @@ namespace NosCore.EndToEnd.Tests.Scenarios
     [TestClass]
     public class PartnerTests
     {
-        private static readonly TimeSpan TransformBar = TimeSpan.FromSeconds(5.2);
+        private static readonly TimeSpan TransformBar = TimeSpan.FromSeconds(1.2);
 
         // The owner comes in with her partner at her side, wearing its card, and has it take the card's look.
         private static async Task<(TestClient Owner, long Partner)> EnterWithATransformedPartnerAsync(string name)

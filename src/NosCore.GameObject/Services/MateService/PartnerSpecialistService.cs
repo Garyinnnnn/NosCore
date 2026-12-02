@@ -43,7 +43,8 @@ namespace NosCore.GameObject.Services.MateService
     {
         // 同伴解除 SP 變身後冷卻（秒）；同玩家 SpCooldown。
         private const short CooldownSeconds = 5;
-        private const short TransformDelayMilliseconds = 5000;
+        // 同伴 SP 變身讀條（毫秒）；同玩家，私服改短至 1 秒。
+        private const short TransformDelayMilliseconds = 1000;
         private const int TransformEffect = 196;
         private const uint TransformAnimation = 10;
 

@@ -53,6 +53,9 @@ public sealed class SpecialistTransformationService(IClock clock, ITransformatio
 {
     private static readonly Duration CombatWindow = Duration.FromSeconds(15);
 
+    // 玩家 SP 變身讀條（毫秒）；私服改短至 1 秒。後遺症 SpCooldown 另計。
+    private const short TransformDelayMilliseconds = 1000;
+
     public async Task<SpecialistTransformationResult> ToggleAsync(ClientSession session, bool barCompleted)
     {
         var character = session.Character;
@@ -104,7 +107,7 @@ public sealed class SpecialistTransformationService(IClock clock, ITransformatio
         await character.StartDelayAsync(new DelayPacket
         {
             Type = DelayPacketType.Locomotion,
-            Delay = 5000,
+            Delay = TransformDelayMilliseconds,
             Packet = new SpTransformPacket { Type = SlPacketType.WearSpAndTransform }
         }, specialistInstance.Id, clock.GetCurrentInstant());
         return SpecialistTransformationOutcome.Handled;
