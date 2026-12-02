@@ -20,9 +20,11 @@ using NosCore.Packets.ClientPackets.Login;
 using NosCore.Packets.Enumerations;
 using NosCore.Packets.ServerPackets.Login;
 using NosCore.Shared.Enumerations;
+using NosCore.Data.Packets;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 
 
@@ -41,7 +43,8 @@ namespace NosCore.GameObject.Services.LoginService
         private static readonly TimeSpan TakeOverPoll = TimeSpan.FromMilliseconds(200);
 
         public async Task LoginAsync(string? username, string? md5String, ClientVersionSubPacket? clientVersion,
-            Networking.ClientSession.ClientSession clientSession, string passwordToken, bool useApiAuth, RegionType language)
+            Networking.ClientSession.ClientSession clientSession, string passwordToken, bool useApiAuth, RegionType language,
+            bool useHkChannelList = false)
         {
             try
             {
@@ -53,11 +56,7 @@ namespace NosCore.GameObject.Services.LoginService
                         (clientVersion != loginConfiguration.Value.ClientVersion))
                     || ((loginConfiguration.Value.Md5String != null) && (md5String != loginConfiguration.Value.Md5String)))
                 {
-                    await clientSession.SendPacketAsync(new FailcPacket
-                    {
-                        Type = LoginFailType.OldClient
-                    });
-                    await clientSession.DisconnectAsync();
+                    await FailAsync(clientSession, LoginFailType.OldClient, useHkChannelList);
                     return;
                 }
 
@@ -71,11 +70,7 @@ namespace NosCore.GameObject.Services.LoginService
                 if ((acc == null)
                     || (!useApiAuth && !string.Equals(acc.Password?.ToUpper(), passwordToken, StringComparison.Ordinal)))
                 {
-                    await clientSession.SendPacketAsync(new FailcPacket
-                    {
-                        Type = LoginFailType.AccountOrPasswordWrong
-                    });
-                    await clientSession.DisconnectAsync();
+                    await FailAsync(clientSession, LoginFailType.AccountOrPasswordWrong, useHkChannelList);
                     return;
                 }
 
@@ -83,18 +78,12 @@ namespace NosCore.GameObject.Services.LoginService
                 switch (authority)
                 {
                     case AuthorityType.Banned:
-                        await clientSession.SendPacketAsync(new FailcPacket
-                        {
-                            Type = LoginFailType.Banned
-                        });
-                        break;
+                        await FailAsync(clientSession, LoginFailType.Banned, useHkChannelList);
+                        return;
                     case AuthorityType.Closed:
                     case AuthorityType.Unconfirmed:
-                        await clientSession.SendPacketAsync(new FailcPacket
-                        {
-                            Type = LoginFailType.CantConnect
-                        });
-                        break;
+                        await FailAsync(clientSession, LoginFailType.CantConnect, useHkChannelList);
+                        return;
                     default:
                         var connectedAccount = await pubSubHub.GetSubscribersAsync();
                         var comChannels = await channelHub.GetCommunicationChannels();
@@ -110,11 +99,7 @@ namespace NosCore.GameObject.Services.LoginService
 
                         if (connectedAccount.Any(x => x.Name == acc.Name))
                         {
-                            await clientSession.SendPacketAsync(new FailcPacket
-                            {
-                                Type = LoginFailType.AlreadyConnected
-                            });
-                            await clientSession.DisconnectAsync();
+                            await FailAsync(clientSession, LoginFailType.AlreadyConnected, useHkChannelList);
                             return;
                         }
 
@@ -123,21 +108,32 @@ namespace NosCore.GameObject.Services.LoginService
                         acc = await accountDao.TryInsertOrUpdateAsync(acc);
                         if (servers.Count <= 0)
                         {
-                            await clientSession.SendPacketAsync(new FailcPacket
-                            {
-                                Type = LoginFailType.CantConnect
-                            });
-                            await clientSession.DisconnectAsync();
+                            await FailAsync(clientSession, LoginFailType.CantConnect, useHkChannelList);
                             return;
                         }
 
                         if (servers.Count(s => !s.IsMaintenance) == 0 && acc.Authority < AuthorityType.GameMaster)
                         {
-                            await clientSession.SendPacketAsync(new FailcPacket
+                            await FailAsync(clientSession, LoginFailType.Maintenance, useHkChannelList);
+                            return;
+                        }
+
+                        if (useHkChannelList)
+                        {
+                            // 港版選完人物送 DAC，裡面沒有密碼。先把這次金鑰登記在主伺服器，世界才能認這個人。
+                            var ticket = Guid.NewGuid().ToString();
+                            await authHttpClient.StoreAuthCodeAsync(ticket, acc.Name);
+                            if (await authHttpClient.GetAwaitingConnectionAsync(null, ticket, clientSession.SessionId) == null)
                             {
-                                Type = LoginFailType.Maintenance
+                                await FailAsync(clientSession, LoginFailType.CantConnect, useHkChannelList);
+                                return;
+                            }
+
+                            // 港版 NostaleX 沒有 NsTeST。成功回覆必須是「ok 金鑰 頻道…」，連線留著等客戶端自己選頻道。
+                            await clientSession.SendPacketAsync(new HkServerListPacket
+                            {
+                                Line = HkChannelList(clientSession.SessionId, servers, connectedAccount, useApiAuth)
                             });
-                            await clientSession.DisconnectAsync();
                             return;
                         }
 
@@ -173,10 +169,12 @@ namespace NosCore.GameObject.Services.LoginService
                                 Name = server.Name,
                             });
 
+                            // WorldId 仍要填，客戶端先認到呢個世界群組；CharacterCount 固定 0＝隱藏「S1(3)」類角色數。
+                            // 頻道綠點靠上面 Color（人數負載），唔受 CharacterCount 影響。
+                            // characterDao 暫留 DI／日後若要恢復顯示角色數。
+                            _ = characterDao;
                             nstest.ServerCharacters[serverId].WorldId = i;
-                            nstest.ServerCharacters[serverId].CharacterCount = (byte)(characterDao.Where(o =>
-                                o.AccountId == acc.AccountId && o.State == CharacterState.Active &&
-                                o.ServerId == serverId)?.Count() ?? 0);
+                            nstest.ServerCharacters[serverId].CharacterCount = 0;
 
                             i++;
                         }
@@ -194,17 +192,112 @@ namespace NosCore.GameObject.Services.LoginService
                         await clientSession.SendPacketAsync(nstest);
                         return;
                 }
-
-                await clientSession.DisconnectAsync();
             }
             catch
             {
-                await clientSession.SendPacketAsync(new FailcPacket
+                if (useHkChannelList)
                 {
-                    Type = LoginFailType.UnhandledError
-                });
+                    await clientSession.SendPacketAsync(new HkFailNoticePacket
+                    {
+                        Message = HkFailMessage(LoginFailType.UnhandledError)
+                    });
+                }
+                else
+                {
+                    await clientSession.SendPacketAsync(new FailcPacket
+                    {
+                        Type = LoginFailType.UnhandledError
+                    });
+                }
+
                 throw;
             }
+        }
+
+        // 港版 NostaleX 收到 failc 後，確認鍵會呼叫 PostQuitMessage，整隻遊戲關掉。
+        // 改送 fail 文字，客戶端留在登入畫面，連線也不拆，可以立刻再試。
+        private static async Task FailAsync(Networking.ClientSession.ClientSession clientSession, LoginFailType type, bool useHkChannelList)
+        {
+            if (useHkChannelList)
+            {
+                await clientSession.SendPacketAsync(new HkFailNoticePacket
+                {
+                    Message = HkFailMessage(type)
+                });
+                return;
+            }
+
+            await clientSession.SendPacketAsync(new FailcPacket
+            {
+                Type = type
+            });
+            await clientSession.DisconnectAsync();
+        }
+
+        // 登入編碼只送 ASCII。中文會被換成問號，港版畫面就只看得到 ?。
+        private static string HkFailMessage(LoginFailType type) => type switch
+        {
+            LoginFailType.OldClient => "Client version does not match",
+            LoginFailType.Maintenance => "Server is under maintenance",
+            LoginFailType.AlreadyConnected => "This account is already online",
+            LoginFailType.AccountOrPasswordWrong => "Wrong account or password",
+            LoginFailType.CantConnect => "Channel is unavailable",
+            LoginFailType.Banned => "This account is banned",
+            LoginFailType.WrongCaps => "Password is case sensitive",
+            LoginFailType.WrongCountry => "Region does not match",
+            _ => "Login failed"
+        };
+
+        // 港版頻道列：金鑰是世界握手用的 SessionId。頻道格式是 ip:port:人數:群組.頻道.名稱，最後一筆是結束標記。
+        private static string HkChannelList(int sessionId, List<ChannelInfo> servers, List<Subscriber> connectedAccount, bool useApiAuth)
+        {
+            var builder = new StringBuilder();
+            builder.Append(sessionId);
+            var serverId = 0;
+            var channel = 1;
+            foreach (var server in servers)
+            {
+                if (serverId != server.ServerId)
+                {
+                    channel = 1;
+                    serverId = server.ServerId;
+                }
+
+                var limit = server.ConnectedAccountLimit + 1;
+                var color = (int)Math.Round(connectedAccount.Count(x => x.ChannelId == server.ServerId) / (double)limit * 20D) + 1;
+                var name = HkChannelName(server.Name);
+                builder.Append(' ');
+                builder.Append(server.DisplayHost ?? server.Host);
+                builder.Append(':');
+                builder.Append(server.DisplayPort ?? server.Port);
+                builder.Append(':');
+                builder.Append(color);
+                builder.Append(':');
+                builder.Append(serverId);
+                builder.Append('.');
+                builder.Append(channel);
+                builder.Append('.');
+                builder.Append(name);
+                channel++;
+            }
+
+            builder.Append(" -1:-1:-1:10000.10000.");
+            builder.Append(useApiAuth ? '4' : '1');
+            return builder.ToString();
+        }
+
+        // 名稱裡的空白、冒號、句點會被客戶端當成欄位分隔，先清掉。
+        private static string HkChannelName(string? name)
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                return "NosCore";
+            }
+
+            var cleaned = name.Replace(" ", string.Empty, StringComparison.Ordinal)
+                .Replace(":", string.Empty, StringComparison.Ordinal)
+                .Replace(".", string.Empty, StringComparison.Ordinal);
+            return cleaned.Length == 0 ? "NosCore" : cleaned;
         }
 
         // The accounts connected once the account's session is gone, or as they stand when it
