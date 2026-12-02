@@ -501,6 +501,9 @@ Log.txt
 /build/netcoreapp3.*
 /build/netcoreapp5.*
 /build/net*.*
+# 本機實驗／deploy 輸出（VPS 對齊版留喺 D:\Local_nos\_noscore_build_archive）
+/build/hk-*/
+/build/test-out/
 *.orig
 
 /postgres
