@@ -46,9 +46,7 @@ namespace NosCore.GameObject.Messaging.Handlers.Guri
             character.SpeechBubbleExpiresAt = clock.GetCurrentInstant()
                 + Duration.FromMinutes(bubble.ItemInstance.Item.EffectValue);
             await character.UseUpOneAsync(bubble);
-            // 確認回覆後即刻廣播白泡；唔好淨係等客端之後先 ClientBubble 先睇到。
             await character.SendPacketAsync(new BubbleReplyPacket { Message = packet.Value });
-            await character.MapInstance.SendPacketAsync(character.GenerateBubble(packet.Value));
         }
     }
 }
