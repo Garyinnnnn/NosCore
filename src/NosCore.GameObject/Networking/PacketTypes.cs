@@ -21,6 +21,8 @@ namespace NosCore.GameObject.Networking
     {
         public static List<Type> LoginScreen() => ConcretePackets(typeof(IPacket).Assembly)
             .Where(p => p.GetCustomAttribute<PacketHeaderAttribute>() is not { } header || (header.Scopes & Scope.OnLoginScreen) != 0)
+            .Concat(ConcretePackets(typeof(HelpPacket).Assembly)
+                .Where(p => p.GetCustomAttribute<PacketHeaderAttribute>() is { } header && (header.Scopes & Scope.OnLoginScreen) != 0))
             .ToList();
 
         public static List<Type> World() => ConcretePackets(typeof(IPacket).Assembly)

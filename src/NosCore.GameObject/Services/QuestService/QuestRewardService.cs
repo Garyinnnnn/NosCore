@@ -142,19 +142,19 @@ public class QuestRewardService(List<QuestRewardDto> questRewards, List<QuestQue
             case QuestRewardType.JobExperience:
                 var jobXp = reward.Data == 0
                     ? reward.Amount
-                    : Percent(jobExperienceService.GetJobExperience(character.Class,
+                    : Percent(OfficialLevelCaps.JobExperience(jobExperienceService, character.Class,
                         (byte)(reward.Data < 0 ? character.JobLevel : reward.Data)), reward.Amount);
                 await experienceProgression.AddExperienceAsync(character, 0, jobXp, 0, 0, 0);
                 return (reward.RewardType, reward.Data, reward.Amount);
 
             case QuestRewardType.HeroExperience:
                 var heroLevel = reward.Data < 0 ? character.HeroLevel : reward.Data;
-                if (heroLevel <= 0)
+                if (heroLevel is < 1 or > OfficialLevelCaps.MaxAwLevel)
                 {
                     return null;
                 }
                 await experienceProgression.AddExperienceAsync(character, 0, 0,
-                    Percent(heroExperienceService.GetHeroExperience((byte)heroLevel), reward.Amount), 0, 0);
+                    Percent(OfficialLevelCaps.AwakeningExperience(heroExperienceService, (byte)heroLevel), reward.Amount), 0, 0);
                 return (reward.RewardType, reward.Data, reward.Amount);
 
             case QuestRewardType.Level:

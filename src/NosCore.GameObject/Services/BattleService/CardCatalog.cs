@@ -60,13 +60,54 @@ public sealed class CardCatalog : ICardCatalog, ISingletonService
             .GroupBy(c => c.Trigger)
             .ToDictionary(g => g.Key, g => g.First());
 
-        _wingCardByDesign = items
+        var wingCards = items
             .Where(i => i.Effect == ItemEffectType.ChangeSpecialistWings)
             .Select(i => (Design: i.EffectValue, Card: GrantedCardId(i.VNum)))
             .Where(w => w.Card.HasValue)
             .GroupBy(w => w.Design)
             .ToDictionary(g => g.Key, g => g.First().Card.GetValueOrDefault());
+        // 道具表的 BUFF 列大多是空的，資料庫只剩少數翅膀有卡。
+        // 這裡用卡片名稱對得上的造型補上，換翼時才拿得到附加能力。
+        foreach (var design in Enumerable.Range(1, 121))
+        {
+            if (wingCards.ContainsKey(design) || OfficialWingCard(design) is not { } cardId || !_cards.ContainsKey(cardId))
+            {
+                continue;
+            }
+
+            wingCards[design] = cardId;
+            _grants.Add((cardId, ItemEffectType.ChangeSpecialistWings));
+        }
+
+        _wingCardByDesign = wingCards;
     }
+
+    // 卡片名稱和翅膀道具名稱一致的才列入。1 到 4（天使、惡魔、火、冰）官方沒有附加能力。
+    private static short? OfficialWingCard(int design) => design switch
+    {
+        5 => 4002,
+        6 => 387,
+        7 => 395,
+        8 => 396,
+        9 => 397,
+        10 => 398,
+        11 => 410,
+        12 => 411,
+        13 => 444,
+        14 => 663,
+        15 => 686,
+        16 => 755,
+        17 => 838,
+        18 => 851,
+        19 => 926,
+        20 => 985,
+        >= 21 and <= 27 => 1444,
+        28 => 4062,
+        29 => 4121,
+        >= 30 and <= 36 => 4183,
+        37 => 4234,
+        _ => null,
+    };
 
     public CardDto? GetCard(short cardId) => _cards.GetValueOrDefault(cardId);
 

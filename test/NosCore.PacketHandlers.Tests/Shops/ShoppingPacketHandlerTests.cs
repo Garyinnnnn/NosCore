@@ -122,6 +122,43 @@ namespace NosCore.PacketHandlers.Tests.Shops
                 .ExecuteAsync();
         }
 
+        [TestMethod]
+        public async Task AMultiTabNpcShopOmitsEmptySlotPlaceholdersFromOtherTabs()
+        {
+            await new Spec("A multi-tab NPC shop sends only the requested tab's items without null slot gaps")
+                .Given(AMultiTabShopNpcStandsNextToTheCharacter)
+                .And(TheNpcsDialogIsOpen)
+                .WhenAsync(OpeningTab_OfTheShopNpc, (short)10)
+                .Then(OnlyTab10ItemsShouldBeSentWithoutNulls)
+                .ExecuteAsync();
+        }
+
+        private void AMultiTabShopNpcStandsNextToTheCharacter()
+        {
+            var npc = Session.WithNpcAt(100, 1, 1);
+            var shopItems = new System.Collections.Concurrent.ConcurrentDictionary<int, ShopItem>();
+            var items = World.GenerateItemProvider();
+            shopItems[0] = new ShopItem { Type = 12, Slot = 0, Price = 100, ItemInstance = items.Create(1012, 1) };
+            shopItems[1] = new ShopItem { Type = 10, Slot = 10, Price = 400, ItemInstance = items.Create(1012, 1) };
+            shopItems[2] = new ShopItem { Type = 11, Slot = 13, Price = 330, ItemInstance = items.Create(1012, 1) };
+            shopItems[3] = new ShopItem { Type = 10, Slot = 15, Price = 3465, ItemInstance = items.Create(1012, 1) };
+            npc.Shop = new Shop { ShopItems = shopItems };
+        }
+
+        private Task OpeningTab_OfTheShopNpc(short tab) =>
+            Handler.ExecuteAsync(new ShoppingPacket { VisualType = VisualType.Npc, VisualId = 100, ShopType = tab }, Session);
+
+        private void OnlyTab10ItemsShouldBeSentWithoutNulls()
+        {
+            var packet = Session.GetLastPacket<NosCore.Packets.ServerPackets.Shop.NInvPacket>();
+            Assert.IsNotNull(packet);
+            Assert.IsNotNull(packet.Items);
+            Assert.IsFalse(packet.Items.Any(i => i == null));
+            Assert.AreEqual(2, packet.Items.Count);
+            CollectionAssert.AreEqual(new short[] { 10, 15 },
+                packet.Items.OfType<NosCore.Packets.ServerPackets.Shop.NInvItemSubPacket>().Select(i => i.Slot).ToArray());
+        }
+
         private void TheMapIsInGlacernon() => Session.Character.MapInstance.IsAct4 = true;
 
         private void TheShopShouldShowPricesAt_Percent(int percent) =>

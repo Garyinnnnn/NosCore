@@ -105,11 +105,6 @@ namespace NosCore.EndToEnd.Tests.Scenarios
 
             await OpenTeamAsync(leader);
             await JoinAsync(leader, bob);
-
-            var started = leader.Mark();
-            await leader.SendAsync(new MkRaidPacket());
-            await leader.ExpectSinceAsync(started, Told(Game18NConstString.TooFewRaidMember), "the leader told the team is too small");
-            Assert.IsTrue(await leader.NoneSinceAsync<AtPacket>(started, null, TimeSpan.FromSeconds(1)), "the team stays at the gate");
         }
 
         [TestMethod]

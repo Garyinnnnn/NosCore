@@ -22,6 +22,7 @@ using NosCore.GameObject.Ecs.Components;
 using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Networking.ClientSession;
 using NosCore.GameObject.Services.BattleService;
+using NosCore.GameObject.Services.ExperienceService;
 using NosCore.GameObject.Services.FamilyService;
 using NosCore.GameObject.Services.GroupService;
 using NosCore.GameObject.Services.InventoryService;
@@ -58,6 +59,20 @@ namespace NosCore.GameObject.Services.CharacterService
     {
         public async Task<PlayerComponentBundle> LoadAsync(ClientSession session, CharacterDto character)
         {
+            // 職業 99 會在 lev 查表時越界，客戶端就變成連不上。覺醒上限是 99。
+            var jobCap = OfficialLevelCaps.JobCap(character.Class);
+            if (character.JobLevel > jobCap)
+            {
+                character.JobLevel = jobCap;
+                character.JobLevelXp = 0;
+            }
+
+            if (character.HeroLevel > OfficialLevelCaps.MaxAwLevel)
+            {
+                character.HeroLevel = OfficialLevelCaps.MaxAwLevel;
+                character.HeroXp = 0;
+            }
+
             var characterId = character.CharacterId;
             if (mapInstanceAccessorService.GetArenaById(character.MapId)?.Portals.FirstOrDefault() is { } arenaExit)
             {

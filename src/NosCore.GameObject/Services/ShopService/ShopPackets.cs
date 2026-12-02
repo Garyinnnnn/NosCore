@@ -34,31 +34,22 @@ public static class ShopPackets
 
     public static NInvPacket GenerateNInv(this IAliveEntity aliveEntity, Shop shop, double percent, short typeshop)
     {
-        var shopItemList = new List<NInvItemSubPacket?>();
         var list = shop.ShopItems.Values.Where(s => s.Type == typeshop).ToList();
-        for (var i = 0; i < shop.Size; i++)
+        var shopItemList = new List<NInvItemSubPacket?>();
+        if (aliveEntity.VisualType == VisualType.Npc)
         {
-            var item = list.Find(s => s.Slot == i);
-            if (item == null)
+            // NPC 商店跨分頁共用唯一 Slot 編號（供 buy 封包定位），官方 n_inv 2 只送當前分頁項目、不補 -1 空槽。
+            foreach (var item in list.OrderBy(s => s.Slot))
             {
-                shopItemList.Add(null);
+                shopItemList.Add(CreateSubPacket(item, percent));
             }
-            else
+        }
+        else
+        {
+            for (var i = 0; i < shop.Size; i++)
             {
-                shopItemList.Add(new NInvItemSubPacket
-                {
-                    Type = item.ItemInstance.Item.Type.ToPocketType(),
-                    Slot = item.Slot,
-                    Price = (int)(item.Price ?? (item.ItemInstance.Item.ReputPrice > 0
-                        ? item.ItemInstance.Item.ReputPrice : item.ItemInstance.Item.Price * percent)),
-                    RareAmount = item.ItemInstance.Item.Type == NoscorePocketType.Equipment
-                        ? item.ItemInstance.Rare
-                        : item.Amount,
-                    UpgradeDesign = item.ItemInstance.Item.Type == NoscorePocketType.Equipment
-                        ? item.ItemInstance.Item.IsColored
-                            ? item.ItemInstance.Item.Color : item.ItemInstance.Upgrade : (short?)null,
-                    VNum = item.ItemInstance.Item.VNum
-                });
+                var item = list.Find(s => s.Slot == i);
+                shopItemList.Add(item == null ? null : CreateSubPacket(item, percent));
             }
         }
 
@@ -71,4 +62,19 @@ public static class ShopPackets
             Items = shopItemList
         };
     }
+
+    private static NInvItemSubPacket CreateSubPacket(ShopItem item, double percent) => new()
+    {
+        Type = item.ItemInstance.Item.Type.ToPocketType(),
+        Slot = item.Slot,
+        Price = (int)(item.Price ?? (item.ItemInstance.Item.ReputPrice > 0
+            ? item.ItemInstance.Item.ReputPrice : item.ItemInstance.Item.Price * percent)),
+        RareAmount = item.ItemInstance.Item.Type == NoscorePocketType.Equipment
+            ? item.ItemInstance.Rare
+            : item.Amount,
+        UpgradeDesign = item.ItemInstance.Item.Type == NoscorePocketType.Equipment
+            ? item.ItemInstance.Item.IsColored
+                ? item.ItemInstance.Item.Color : item.ItemInstance.Upgrade : (short?)null,
+        VNum = item.ItemInstance.Item.VNum
+    };
 }

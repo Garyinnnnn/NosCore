@@ -46,8 +46,6 @@ namespace NosCore.GameObject.Services.ExperienceService
         BattleService.ILowLevelBuffService lowLevelBuffService) : IExperienceProgressionService
     {
         private const byte MaxLevel = 99;
-        private const byte MaxJobLevel = 80;
-        private const byte MaxHeroLevel = 60;
         private const byte MaxSpLevel = 99;
         private const byte HeroicStartLevel = 88;
 
@@ -90,11 +88,11 @@ namespace NosCore.GameObject.Services.ExperienceService
             if (jobXpDelta > 0)
             {
                 // Adventurer caps at job level 20 until class-change.
-                var jobCap = player.Class == CharacterClassType.Adventurer ? (byte)20 : MaxJobLevel;
+                var jobCap = OfficialLevelCaps.JobCap(player.Class);
                 player.JobLevelXp += jobXpDelta;
                 while (player.JobLevel < jobCap)
                 {
-                    var threshold = jobExperienceService.GetJobExperience(player.Class, player.JobLevel);
+                    var threshold = OfficialLevelCaps.JobExperience(jobExperienceService, player.Class, player.JobLevel);
                     if (threshold <= 0 || player.JobLevelXp < threshold)
                     {
                         break;
@@ -112,9 +110,9 @@ namespace NosCore.GameObject.Services.ExperienceService
             if (heroXpDelta > 0 && player.HeroLevel > 0)
             {
                 player.HeroLevelXp += heroXpDelta;
-                while (player.HeroLevel < MaxHeroLevel)
+                while (player.HeroLevel < OfficialLevelCaps.MaxAwLevel)
                 {
-                    var threshold = heroExperienceService.GetHeroExperience(player.HeroLevel);
+                    var threshold = OfficialLevelCaps.AwakeningExperience(heroExperienceService, player.HeroLevel);
                     if (threshold <= 0 || player.HeroLevelXp < threshold)
                     {
                         break;
@@ -123,7 +121,7 @@ namespace NosCore.GameObject.Services.ExperienceService
                     player.HeroLevel = (byte)(player.HeroLevel + 1);
                     heroLeveledUp = true;
                 }
-                if (player.HeroLevel >= MaxHeroLevel)
+                if (player.HeroLevel >= OfficialLevelCaps.MaxAwLevel)
                 {
                     player.HeroLevelXp = 0;
                 }

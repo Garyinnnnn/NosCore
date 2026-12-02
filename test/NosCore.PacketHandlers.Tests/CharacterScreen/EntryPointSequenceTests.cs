@@ -60,7 +60,7 @@ namespace NosCore.PacketHandlers.Tests.CharacterScreen
             Session.Account = null;
             sessionRefHolder[Session.SessionKey] = new RegionTypeMapping(SessionId, RegionType.EN);
             Strategy = new WorldPacketHandlingStrategy(NullLogger<WorldPacketHandlingStrategy>.Instance,
-                World.LogLanguageLocalizer, sessionRefHolder);
+                World.LogLanguageLocalizer, sessionRefHolder, new Mock<IAuthHub>().Object);
         }
 
         [TestMethod]

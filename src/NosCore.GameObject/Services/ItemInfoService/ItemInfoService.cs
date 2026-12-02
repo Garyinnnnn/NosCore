@@ -111,6 +111,8 @@ public sealed class ItemInfoService(
             Ammo = weapon.Ammo ?? 0,
             MaximumAmmo = item.MaximumAmmo,
             Price = item.Price,
+            // 沒有外殼時這格是 -1。送 0 的話港版詳情窗會把後面的數字讀壞，畫面就是空的。
+            Unknown = -1,
             ShellRarity = weapon.ShellRarity ?? 0,
             BoundCharacterId = weapon.BoundCharacterId ?? 0,
             ShellOptionCount = (byte)options.Count,

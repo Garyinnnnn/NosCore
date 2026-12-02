@@ -289,7 +289,7 @@ namespace NosCore.GameObject.Services.RaidService
                 return;
             }
 
-            if (StartRefusal(team, leader, raid, definition) is { } early)
+            if (StartRefusal(team, leader, raid) is { } early)
             {
                 await MessageAsync(leader, early);
                 return;
@@ -310,7 +310,7 @@ namespace NosCore.GameObject.Services.RaidService
             Game18NConstString? refusal;
             using (await Group.MembershipLock.AcquireAsync())
             {
-                refusal = StartRefusal(team, leader, raid, definition);
+                refusal = StartRefusal(team, leader, raid);
                 if (refusal == null)
                 {
                     team.RaidRun = run;
@@ -334,7 +334,7 @@ namespace NosCore.GameObject.Services.RaidService
             await run.StartAsync();
         }
 
-        private Game18NConstString? StartRefusal(Group team, ClientSession leader, ScriptedInstance raid, ScriptedInstanceDefinition definition)
+        private Game18NConstString? StartRefusal(Group team, ClientSession leader, ScriptedInstance raid)
         {
             if (team.RaidRun != null)
             {
@@ -352,7 +352,8 @@ namespace NosCore.GameObject.Services.RaidService
             }
 
             var members = Sessions(team).ToList();
-            if (members.Count < definition.TeamSizeMinimum)
+            // 遠征團不看腳本的人數下限。隊長一個人在場也可以出發。
+            if (members.Count < 1)
             {
                 return Game18NConstString.TooFewRaidMember;
             }

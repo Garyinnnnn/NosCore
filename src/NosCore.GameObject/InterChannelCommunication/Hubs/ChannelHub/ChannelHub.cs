@@ -55,6 +55,8 @@ namespace NosCore.GameObject.InterChannelCommunication.Hubs.ChannelHub
 
         public void BindChannel(string channelKey, Channel data)
         {
+            // 同一個佇列重新註冊，代表舊行程已經沒了。留下的帳號會被當成還在線上。
+            ReleaseChannelAccounts(channelKey);
             var id = ++masterClientList.ConnectionCounter;
             logger.LogDebug(logLanguage[LogLanguageKey.AUTHENTICATED_SUCCESS],
                 id.ToString(CultureInfo.CurrentCulture),
@@ -108,6 +110,12 @@ namespace NosCore.GameObject.InterChannelCommunication.Hubs.ChannelHub
             logger.LogDebug(logLanguage[LogLanguageKey.CONNECTION_LOST],
                 channel.Id.ToString(CultureInfo.CurrentCulture),
                 channel.Name);
+            ReleaseChannelAccounts(channelKey);
+        }
+
+        // 頻道上的線上記錄和帳號佔用一起清掉。
+        private void ReleaseChannelAccounts(string channelKey)
+        {
             masterClientList.ConnectedAccounts.TryRemove(channelKey, out _);
             foreach (var claim in masterClientList.AccountClaims)
             {

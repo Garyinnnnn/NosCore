@@ -407,7 +407,7 @@ namespace NosCore.Tests.Shared
                 LogLanguageLocalizer,
                 PubSubHub.Object,
                 new Mock<NosCore.Networking.Encoding.IEncoder>().Object,
-                new WorldPacketHandlingStrategy(NullLogger<WorldPacketHandlingStrategy>.Instance, LogLanguageLocalizer, new NosCore.Networking.SessionRef.SessionRefHolder()),
+                new WorldPacketHandlingStrategy(NullLogger<WorldPacketHandlingStrategy>.Instance, LogLanguageLocalizer, new NosCore.Networking.SessionRef.SessionRefHolder(), new Mock<GameObject.InterChannelCommunication.Hubs.AuthHub.IAuthHub>().Object),
                 disconnectHandlers ?? new List<ISessionDisconnectHandler>(),
                 SessionRegistry,
                 new Mock<GameObject.InterChannelCommunication.Hubs.AuthHub.IAuthHub>().Object)

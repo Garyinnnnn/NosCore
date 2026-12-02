@@ -18,6 +18,7 @@ using NosCore.GameObject.InterChannelCommunication.Hubs.FriendHub;
 using NosCore.GameObject.InterChannelCommunication.Hubs.PubSub;
 using NosCore.GameObject.Networking.ClientSession;
 using NosCore.GameObject.Services.BroadcastService;
+using NosCore.GameObject.Services.ExperienceService;
 using NosCore.GameObject.Services.GroupService;
 using NosCore.Packets.ClientPackets.Shops;
 using NosCore.GameObject.Services.InventoryService;
@@ -171,7 +172,8 @@ namespace NosCore.GameObject.Ecs.Extensions
         public static async Task SetJobLevelAsync(this PlayerComponentBundle characterEntity, byte jobLevel,
             IExperienceService experienceService, IJobExperienceService jobExperienceService, IHeroExperienceService heroExperienceService, ISpExperienceService spExperienceService, ISkillPointService skillPointService)
         {
-            characterEntity.JobLevel = (byte)((characterEntity.Class == CharacterClassType.Adventurer) && (jobLevel > 20) ? 20 : jobLevel);
+            // 超過官方上限的職業等級會在 lev 封包查表時斷線。
+            characterEntity.JobLevel = OfficialLevelCaps.ClampJobLevel(characterEntity.Class, jobLevel);
             characterEntity.JobLevelXp = 0;
             await characterEntity.SendPacketAsync(characterEntity.GenerateLev(experienceService, jobExperienceService, heroExperienceService, spExperienceService, skillPointService));
             await characterEntity.SendPacketAsync(new MsgiPacket
@@ -184,7 +186,8 @@ namespace NosCore.GameObject.Ecs.Extensions
         public static async Task SetHeroLevelAsync(this PlayerComponentBundle characterEntity, byte level,
             IExperienceService experienceService, IJobExperienceService jobExperienceService, IHeroExperienceService heroExperienceService, ISpExperienceService spExperienceService, ISkillPointService skillPointService)
         {
-            characterEntity.HeroLevel = level;
+            // 港版覺醒上限 99。
+            characterEntity.HeroLevel = OfficialLevelCaps.ClampAwLevel(level);
             characterEntity.HeroLevelXp = 0;
             await characterEntity.SendPacketAsync(characterEntity.GenerateStat());
             await characterEntity.SendPacketAsync(characterEntity.GenerateStatInfo());

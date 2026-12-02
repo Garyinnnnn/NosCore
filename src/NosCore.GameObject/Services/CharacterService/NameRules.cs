@@ -12,7 +12,8 @@ namespace NosCore.GameObject.Services.CharacterService
     // single packet field.
     public static partial class NameRules
     {
-        [GeneratedRegex(@"^[!-~¡-¬®-ÿ一-龥ก-ฺ฿-๛.]*$")]
+        // 涵蓋可列印 ASCII、Latin-1 補充、CJK 擴充 A（U+3400-U+4DBF）與完整 BMP 中日韓統一表意文字（U+4E00-U+9FFF）、泰文，排除空白與控制字元。
+        [GeneratedRegex(@"^[!-~¡-¬®-ÿ\u3400-\u4DBF\u4E00-\u9FFFก-ฺ฿-๛.]*$")]
         private static partial Regex AllowedCharacters();
 
         public static bool HasOnlyAllowedCharacters(string name) => AllowedCharacters().IsMatch(name);

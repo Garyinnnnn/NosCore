@@ -304,13 +304,12 @@ namespace NosCore.GameObject.Tests.Services.RaidService
         }
 
         [TestMethod]
-        public async Task ALeaderAloneCannotStart()
+        public async Task ALeaderAloneCanStart()
         {
-            await new Spec("The raid does not start below its team size")
+            await new Spec("One member is enough to start a raid")
                 .GivenAsync(ATeamOf_Async, 1)
                 .WhenAsync(TheLeaderStartsAsync)
-                .Then(TheRaidHasNotStarted)
-                .And(TheLeaderWasTold_, Game18NConstString.TooFewRaidMember)
+                .Then(TheLeaderIsInTheRaid)
                 .ExecuteAsync();
         }
 
@@ -595,6 +594,12 @@ namespace NosCore.GameObject.Tests.Services.RaidService
         private void TheTeamHas_Members(int count) => Assert.AreEqual(count, Team.Count);
 
         private void TheRaidHasNotStarted() => Assert.IsNull(Team.RaidRun);
+
+        private void TheLeaderIsInTheRaid()
+        {
+            var room = Run.Rooms.Values.First();
+            Assert.AreEqual(room, Leader.Character.MapInstance.MapInstanceId);
+        }
 
         private void TheLeaderWasTold_(Game18NConstString message) =>
             Assert.IsTrue(Leader.LastPackets.OfType<MsgiPacket>().Any(s => s.Message == message));

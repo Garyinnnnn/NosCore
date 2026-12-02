@@ -902,9 +902,10 @@ namespace NosCore.Parser.Parsers
                 ItemEffectType.GuardianAngelsBlessing => 122,
                 ItemEffectType.HeatResistance => 340,
                 ItemEffectType.FairyBooster => 131,
-                // Each wing design's effect, as its item description lists it, is the card named after those wings.
+                // 翅膀附加能力和同名卡片對得上才填。1 到 4 官方沒有能力。
                 ItemEffectType.ChangeSpecialistWings => item.EffectValue switch
                 {
+                    5 => 4002,
                     6 => 387,
                     7 => 395,
                     8 => 396,
@@ -913,6 +914,18 @@ namespace NosCore.Parser.Parsers
                     11 => 410,
                     12 => 411,
                     13 => 444,
+                    14 => 663,
+                    15 => 686,
+                    16 => 755,
+                    17 => 838,
+                    18 => 851,
+                    19 => 926,
+                    20 => 985,
+                    >= 21 and <= 27 => 1444,
+                    28 => 4062,
+                    29 => 4121,
+                    >= 30 and <= 36 => 4183,
+                    37 => 4234,
                     _ => 0
                 },
                 _ => 0

@@ -93,6 +93,24 @@ namespace NosCore.PacketHandlers.Tests.CharacterScreen
         }
 
         [TestMethod]
+        public async Task CreatingCharacterWithChineseNameShouldSucceed()
+        {
+            await new Spec("Creating character with Traditional Chinese name should succeed")
+                .WhenAsync(CreatingCharacterWithName_, "中文試試")
+                .ThenAsync(CharacterWithNameShouldExist_, "中文試試")
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task CreatingCharacterWithExtendedCjkNameShouldSucceed()
+        {
+            await new Spec("Creating character with CJK Extension A and U+9FA6-U+9FFF characters should succeed")
+                .WhenAsync(CreatingCharacterWithName_, "㐀龦試")
+                .ThenAsync(CharacterWithNameShouldExist_, "㐀龦試")
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
         public async Task CreatingCharacterWithInvalidNameShouldFail()
         {
             await new Spec("Creating character with invalid name should fail")
@@ -223,6 +241,19 @@ namespace NosCore.PacketHandlers.Tests.CharacterScreen
         {
             var told = Session.LastPackets.OfType<InfoiPacket>().Single();
             Assert.AreEqual(Game18NConstString.CreationFailed, told.Message);
+        }
+
+        private async Task CreatingCharacterWithName_(string name)
+        {
+            await CharNewPacketHandler.ExecuteAsync(new CharNewPacket
+            {
+                Name = name
+            }, Session);
+        }
+
+        private async Task CharacterWithNameShouldExist_(string name)
+        {
+            Assert.IsNotNull(await World.CharacterDao.FirstOrDefaultAsync(s => s.Name == name));
         }
 
         private async Task CreatingCharacter()

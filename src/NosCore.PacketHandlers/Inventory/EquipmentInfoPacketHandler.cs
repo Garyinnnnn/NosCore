@@ -54,8 +54,8 @@ namespace NosCore.PacketHandlers.Inventory
                         .EquipmentPocket() is { } pocket
                     ? InPocket(pocket, packet.MateSlot)
                     : null,
-                // An NPC shop sends the item's VNum as the slot.
-                EquipmentInfoType.NpcShop => itemCatalog.GetItem(packet.Slot) == null ? null : itemProvider.Create(packet.Slot),
+                // 港版裝備格右鍵送 eqinfo 2，後面的數字是物品編號。身上有同一件就用那一件，強化才對得上；沒有才當商店樣品。
+                EquipmentInfoType.NpcShop => Owned(packet.Slot) ?? Blank(packet.Slot),
                 // The slot is the cell of the partner's offer, in the order it was offered.
                 EquipmentInfoType.Exchange => character.Exchange is { } exchange && exchange.PartnerId == packet.ShopOwnerId
                     ? exchange.Partner.ExchangeItems.Keys.ElementAtOrDefault(packet.Slot)?.ItemInstance
@@ -69,6 +69,34 @@ namespace NosCore.PacketHandlers.Inventory
 
             IItemInstance? InPocket(NoscorePocketType pocket, short slot) =>
                 character.InventoryService.LoadBySlotAndType(slot, pocket)?.ItemInstance;
+
+            IItemInstance? Blank(short vnum) =>
+                itemCatalog.GetItem(vnum) == null ? null : itemProvider.Create(vnum);
+
+            // 穿在身上的優先，其次才是背包、專精卡和時裝。
+            IItemInstance? Owned(short vnum)
+            {
+                IItemInstance? carried = null;
+                foreach (var entry in character.InventoryService.Snapshot())
+                {
+                    if (entry.ItemInstance is not { ItemVNum: var owned } || owned != vnum)
+                    {
+                        continue;
+                    }
+
+                    if (entry.Type == NoscorePocketType.Wear)
+                    {
+                        return entry.ItemInstance;
+                    }
+
+                    if (carried == null && entry.Type is NoscorePocketType.Equipment or NoscorePocketType.Specialist or NoscorePocketType.Costume)
+                    {
+                        carried = entry.ItemInstance;
+                    }
+                }
+
+                return carried;
+            }
         }
     }
 }
