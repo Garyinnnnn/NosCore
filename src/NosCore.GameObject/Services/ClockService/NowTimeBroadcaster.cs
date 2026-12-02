@@ -43,21 +43,32 @@ namespace NosCore.GameObject.Services.ClockService
             using var timer = new PeriodicTimer(Interval);
             do
             {
-                await BroadcastAsync();
+                // 單次 tick／單一 session 失敗唔可以中斷整個迴圈，否則時鐘永遠停喺進場那一次。
+                try
+                {
+                    await BroadcastAsync();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                }
             }
             while (await timer.WaitForNextTickAsync(stoppingToken));
         }
 
-        private Task BroadcastAsync()
+        private async Task BroadcastAsync()
         {
             var packet = GameClockPackets.GenerateNowTime(clock);
             var sessions = sessionRegistry.GetSessions(s => s.GameStarted).ToArray();
-            if (sessions.Length == 0)
+            foreach (var session in sessions)
             {
-                return Task.CompletedTask;
+                try
+                {
+                    await session.SendPacketAsync(packet);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                }
             }
-
-            return Task.WhenAll(sessions.Select(s => s.SendPacketAsync(packet)));
         }
     }
 }

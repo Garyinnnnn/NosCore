@@ -1,4 +1,4 @@
-//  __  _  __    __   ___ __  ___ ___
+﻿//  __  _  __    __   ___ __  ___ ___
 // |  \| |/__\ /' _/ / _//__\| _ \ __|
 // | | ' | \/ |`._`.| \_| \/ | v / _|
 // |_|\__|\__/ |___/ \__/\__/|_|_\___|
@@ -157,13 +157,8 @@ namespace NosCore.WorldServer
 
             //NosCore.Core
             containerBuilder.RegisterModule<NetworkingModule>();
-            // Autofac-only: shares ClientSession's ISessionRegistry. Do not name this *Service —
-            // Master's EndsWith("Service") assembly scan would register it as IHostedService.
-            containerBuilder.RegisterType<NosCore.GameObject.Services.ClockService.NowTimeBroadcaster>()
-                .As<IHostedService>()
-                .SingleInstance();
-            containerBuilder.RegisterType<WorldDecoder>().AsImplementedInterfaces();
-            containerBuilder.RegisterType<WorldEncoder>().AsImplementedInterfaces();
+            containerBuilder.RegisterType<NosCore.WorldServer.Encoding.Utf8WorldDecoder>().AsImplementedInterfaces();
+            containerBuilder.RegisterType<NosCore.WorldServer.Encoding.Utf8WorldEncoder>().AsImplementedInterfaces();
             containerBuilder.Register(x => new List<IRequestFilter>()).As<IEnumerable<IRequestFilter>>();
             containerBuilder.RegisterType<WorldPacketHandlingStrategy>().As<IPacketHandlingStrategy>().SingleInstance();
             containerBuilder.RegisterAssemblyTypes(typeof(ISessionDisconnectHandler).Assembly)
@@ -268,6 +263,9 @@ namespace NosCore.WorldServer
                     services.RemoveAll<IHttpMessageHandlerBuilderFilter>();
                     services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(60));
                     services.AddHostedService<WorldServer>();
+                    // 必須用 MS DI AddHostedService：Autofac-only As<IHostedService> 喺呢個 host 未必會起動，
+                    // 導致只送過進場那一次 nowtime、時鐘唔再每秒對齊。名稱刻意唔以 Service 結尾，避免 Master scan。
+                    services.AddHostedService<NosCore.GameObject.Services.ClockService.NowTimeBroadcaster>();
                     services.AddHostedService<NosCore.GameObject.Services.EventService.EventSchedule>();
                     services.AddHostedService(sp => new RecurringMessagePublisher<SaveAllSessionsMessage>(
                         sp.GetRequiredService<IMessageBus>(),
