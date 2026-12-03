@@ -407,6 +407,34 @@ namespace NosCore.GameObject.Tests.Services.BattleService
             Assert.AreEqual(850, victim.Hp);
         }
 
+        [TestMethod]
+        public async Task DirectSkillHealingAndManaCardsApplyImmediately()
+        {
+            var caster = _session.Character;
+            caster.Level = 10;
+            caster.Hp = 10;
+            caster.Mp = 10;
+            var healCard = Fixed(HpGiven, 5, steps: 0, perLevel: true);
+            var manaCard = Fixed(MpGiven, 2, steps: 0, perLevel: true);
+
+            await _buffs.InflictCardsAsync(caster, caster, [healCard, manaCard]);
+
+            Assert.AreEqual(60, caster.Hp);
+            Assert.AreEqual(30, caster.Mp);
+
+            var hpCostCard = new BCardDto
+            {
+                Type = BCardType.CardType.HealingBurningAndCasting,
+                SubType = HpTaken,
+                FirstData = 500,
+                IsLevelScaled = false,
+                AppliesToCaster = true,
+            };
+            await _buffs.InflictCasterCardsAsync(caster, [hpCostCard]);
+
+            Assert.AreEqual(1, caster.Hp);
+        }
+
         private const byte HpGiven = 11, HpTaken = 12, MpGiven = 21, MpTaken = 22;
 
         private static BCardDto Fixed(byte subType, int value, int steps, bool perLevel) => new()

@@ -145,5 +145,48 @@ namespace NosCore.GameObject.Tests.Services.BattleService
 
             Assert.AreEqual(3, targets.Count(t => t.VisualType == VisualType.Monster));
         }
+
+        [TestMethod]
+        public void ASingleTargetHitComboWithTargetRangeHitsNearbyMonsters()
+        {
+            var monsters = SpawnMonsters((5, 5), (5, 4), (0, 5));
+            var comboAoe = AreaSkill() with { HitType = TargetHitType.SingleTargetHitCombo, TargetRange = 2 };
+
+            var targets = _resolver.Resolve(_caster.Character, monsters[0], comboAoe);
+
+            CollectionAssert.AreEquivalent(
+                new[] { monsters[0].VisualId, monsters[1].VisualId },
+                targets.Where(t => t.VisualType == VisualType.Monster).Select(t => t.VisualId).ToArray());
+        }
+
+        [TestMethod]
+        public void ASingleTargetHitComboWithZeroTargetRangeHitsOnlyThePrimaryTarget()
+        {
+            var monsters = SpawnMonsters((5, 5), (5, 4));
+            var comboSingle = AreaSkill() with { HitType = TargetHitType.SingleTargetHitCombo, TargetRange = 0 };
+
+            var targets = _resolver.Resolve(_caster.Character, monsters[0], comboSingle);
+
+            Assert.AreEqual(1, targets.Count);
+        }
+
+        [TestMethod]
+        public void AnAreaSkillWithACellPatternHitsOnlyMatchingCells()
+        {
+            var monsters = SpawnMonsters((0, 3), (0, 4), (1, 3));
+            var lineArea = AreaSkill() with
+            {
+                TargetType = 3,
+                HitType = TargetHitType.AoeTargetHit,
+                TargetRange = 2,
+                CellPattern = "0,-3,0,-4",
+            };
+
+            var targets = _resolver.ResolveArea(_caster.Character, _map, 0, 3, lineArea);
+
+            CollectionAssert.AreEquivalent(
+                new[] { monsters[0].VisualId, monsters[1].VisualId },
+                targets.Select(t => t.VisualId).ToArray());
+        }
     }
 }

@@ -336,5 +336,28 @@ namespace NosCore.GameObject.Tests.Services.BattleService
             var resolver = new SkillResolver(new NosCore.GameObject.Services.SkillService.SkillCatalog(_skills.Values.ToList()), _catalog, _cards.Object);
             Assert.IsNull(resolver.Resolve(character, 999));
         }
+
+        [TestMethod]
+        public async Task LearnedUpgradesAddRangeAndTargetRangeAndPickHighestEffect()
+        {
+            var baseSkill = new SkillDto { SkillVNum = 100, CastId = 1, SkillType = 1, Range = 4, TargetRange = 0, CastEffect = 10, Effect = 20 };
+            var upgrade1 = new SkillDto { SkillVNum = 101, CastId = 1, UpgradeSkill = 100, SkillType = 2, Range = 2, TargetRange = 1, CastEffect = -1, Effect = 30 };
+            var upgrade2 = new SkillDto { SkillVNum = 102, CastId = 1, UpgradeSkill = 100, SkillType = 2, Range = 1, TargetRange = 2, CastEffect = -1, Effect = 40 };
+            var character = await NewCharacterAsync();
+            character.Skills.Clear();
+            character.Skills.TryAdd(100, new CharacterSkill { SkillVNum = 100, Skill = baseSkill });
+            character.Skills.TryAdd(101, new CharacterSkill { SkillVNum = 101, Skill = upgrade1 });
+            character.Skills.TryAdd(102, new CharacterSkill { SkillVNum = 102, Skill = upgrade2 });
+
+            var resolver = new SkillResolver(new NosCore.GameObject.Services.SkillService.SkillCatalog([baseSkill, upgrade1, upgrade2]), _catalog, _cards.Object);
+            var resolved = resolver.Resolve(character, 1);
+
+            Assert.IsNotNull(resolved);
+            Assert.AreEqual((byte)7, resolved.Range);
+            Assert.AreEqual((byte)3, resolved.TargetRange);
+            Assert.AreEqual((short)10, resolved.CastEffect);
+            Assert.AreEqual((short)40, resolved.Effect);
+            Assert.AreEqual(((byte)7, (byte)3), SkillResolver.EffectiveRanges(character, baseSkill));
+        }
     }
 }

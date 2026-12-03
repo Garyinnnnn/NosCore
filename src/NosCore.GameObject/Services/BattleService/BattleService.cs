@@ -70,7 +70,8 @@ namespace NosCore.GameObject.Services.BattleService
             }
 
             if (origin is PlayerComponentBundle or MateComponentBundle && CanCast(origin) && !IsStunned(origin)
-                && Resolve(origin, arguments) is { SkillVnum: not 0, TargetType: not SkillReach.TargetedSkill and not SkillReach.GroundSkill } supportSkill)
+                && Resolve(origin, arguments) is { SkillVnum: not 0 } supportSkill
+                && IsSupportCast(supportSkill))
             {
                 return await CastOnSelfOrAllyAsync(origin, target, supportSkill, arguments.SkillId);
             }
@@ -275,12 +276,19 @@ namespace NosCore.GameObject.Services.BattleService
             return true;
         }
 
+        private static bool IsSupportCast(SkillInfo skill) =>
+            skill.TargetType is not SkillReach.TargetedSkill and not SkillReach.GroundSkill
+            || (skill.TargetType == SkillReach.TargetedSkill && skill.Kind == SkillKind.Support);
+
         // A skill aimed at the caster or a friendly player: a buff for them, a buff for everyone
         // around, or a blow to every enemy around the caster, by its hit type.
         private async Task<bool> CastOnSelfOrAllyAsync(IAliveEntity origin, IAliveEntity target, SkillInfo skill, long castId)
         {
             var mapInstance = origin.MapInstance;
-            var recipient = skill.TargetType == SkillReach.AllySkill ? target : origin;
+            var recipient = skill.TargetType == SkillReach.AllySkill
+                || (skill.TargetType == SkillReach.TargetedSkill && skill.Kind == SkillKind.Support)
+                ? target
+                : origin;
             var aroundCaster = skill.TargetType == SkillReach.SelfSkill && skill.HitType == TargetHitType.SingleTargetHitCombo;
             if (aroundCaster)
             {

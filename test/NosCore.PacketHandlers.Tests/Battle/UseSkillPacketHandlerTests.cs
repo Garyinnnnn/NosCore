@@ -256,6 +256,27 @@ namespace NosCore.PacketHandlers.Tests.Battle
         }
 
         [TestMethod]
+        public async Task ALearnedUpgradeAddingRangeBringsAFurtherTargetIntoReach()
+        {
+            CharacterIsOnMap();
+            TargetIsOnSameMap();
+            CharacterHasLearnedSkillWithCastId_MpCost_Cooldown_(1, 0, 1);
+            SkillHasRange_(1);
+            Session.Character.Skills[2] = new CharacterSkill
+            {
+                CharacterId = Session.Character.CharacterId,
+                SkillVNum = 2,
+                Skill = new SkillDto { SkillVNum = 2, CastId = 1, UpgradeSkill = 1, SkillType = 2, Range = 4 }
+            };
+            CharacterIsAt_WithSpeed_(0, 10);
+            TargetIsAt_(5);
+
+            await UsingSkillOnExistingPlayer();
+
+            BattleServiceShouldBeCalled();
+        }
+
+        [TestMethod]
         public async Task ACardThatLengthensTheAttackRangeBringsAFurtherTargetIntoReach()
         {
             await new Spec("A card adding 4 cells to the attack range lets a range 1 skill hit a target 6 cells away")

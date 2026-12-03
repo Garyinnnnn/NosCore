@@ -708,12 +708,33 @@ public sealed class BuffService(IClock clock, ICardCatalog cardCatalog,
         bool onCaster)
     {
         await CleanseAsync(target, skillBCards, onCaster);
+        long hpGain = 0, hpLoss = 0, mpGain = 0, mpLoss = 0;
         for (var i = 0; i < skillBCards.Count; i++)
         {
             var bCard = skillBCards[i];
+            if (bCard.AppliesToCaster != onCaster)
+            {
+                continue;
+            }
+
             var effect = bCard.Effect();
-            if (bCard.AppliesToCaster != onCaster
-                || effect is not (BCardEffect.BuffChanceCausing or BCardEffect.BuffChanceRemoving or BCardEffect.MeditationSkillSacrifice))
+            switch (effect)
+            {
+                case BCardEffect.HealingBurningAndCastingRestoreHp:
+                    hpGain += BattleStatsProvider.ScaleByLevel(bCard, caster?.Level ?? target.Level);
+                    continue;
+                case BCardEffect.HealingBurningAndCastingDecreaseHp:
+                    hpLoss += BattleStatsProvider.ScaleByLevel(bCard, caster?.Level ?? target.Level);
+                    continue;
+                case BCardEffect.HealingBurningAndCastingRestoreMp:
+                    mpGain += BattleStatsProvider.ScaleByLevel(bCard, caster?.Level ?? target.Level);
+                    continue;
+                case BCardEffect.HealingBurningAndCastingDecreaseMp:
+                    mpLoss += BattleStatsProvider.ScaleByLevel(bCard, caster?.Level ?? target.Level);
+                    continue;
+            }
+
+            if (effect is not (BCardEffect.BuffChanceCausing or BCardEffect.BuffChanceRemoving or BCardEffect.MeditationSkillSacrifice))
             {
                 continue;
             }
@@ -739,6 +760,23 @@ public sealed class BuffService(IClock clock, ICardCatalog cardCatalog,
             }
 
             await ApplyAsync(recipient, card, cardCatalog.GetCardBCards(cardId), caster);
+        }
+
+        if ((hpGain != 0 || hpLoss != 0 || mpGain != 0 || mpLoss != 0) && target.IsAlive)
+        {
+            var effectiveHpGain = HasEffect(target, BCardEffect.TimeCircleSkillsDisableHpRecovery) ? 0 : hpGain;
+            var effectiveHpLoss = HasEffect(target, BCardEffect.TimeCircleSkillsDisableHpConsumption) ? 0 : hpLoss;
+            var effectiveMpGain = HasEffect(target, BCardEffect.TimeCircleSkillsDisableMpRecovery) ? 0 : mpGain;
+            var effectiveMpLoss = HasEffect(target, BCardEffect.TimeCircleSkillsDisableMpConsumption) ? 0 : mpLoss;
+            var hp = (int)Math.Clamp(target.Hp + effectiveHpGain - effectiveHpLoss, Math.Min(1, target.Hp), target.MaxHp);
+            var mp = (int)Math.Clamp(target.Mp + effectiveMpGain - effectiveMpLoss, 0, target.MaxMp);
+            var hpChange = hp - target.Hp;
+            if (hpChange != 0 || mp != target.Mp)
+            {
+                target.Hp = hp;
+                target.Mp = mp;
+                await ShowVitalsAsync(target, hpChange);
+            }
         }
     }
 

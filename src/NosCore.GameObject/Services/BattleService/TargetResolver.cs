@@ -53,8 +53,12 @@ public sealed class TargetResolver(ISessionRegistry sessionRegistry) : ITargetRe
     public IReadOnlyList<IAliveEntity> ResolveArea(IAliveEntity attacker, MapInstance mapInstance, short x, short y,
         SkillInfo skill)
     {
+        var pattern = SkillCells.Parse(skill.CellPattern);
+        var cells = pattern == null
+            ? null
+            : SkillCells.Resolve(pattern, attacker.PositionX, attacker.PositionY, x, y);
         var results = new List<IAliveEntity>(capacity: 8);
-        CollectInArea(attacker, mapInstance, null, x, y, skill.TargetRange, null, results);
+        CollectInArea(attacker, mapInstance, cells, x, y, skill.TargetRange, null, results);
         return skill.BCards.Any(b => b.Effect() == BCardEffect.FalconSkillFalconFocusLowestHp)
             && results.MinBy(t => t.Hp) is { } weakest
             ? [weakest]

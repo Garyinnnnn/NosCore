@@ -45,6 +45,8 @@ namespace NosCore.GameObject.Tests.Services.SkillService
             new SkillDto { SkillVNum = 902, Class = 71, UpgradeType = MorphOfCard, LevelMinimum = 50, CastId = 9 },
             // the other card: its class is precisely the one 31 + 42 went for
             new SkillDto { SkillVNum = 950, Class = (byte)ClassTheOldRuleWouldPick, UpgradeType = 46, LevelMinimum = 1, CastId = 0 },
+            // partner specialist skills (SkillType = 5) also use Class >= 32 and share UpgradeType
+            new SkillDto { SkillVNum = 4006, SkillType = 5, Class = 70, UpgradeType = MorphOfCard, LevelMinimum = 1, CastId = 0 },
         };
 
         [TestInitialize]
@@ -67,6 +69,15 @@ namespace NosCore.GameObject.Tests.Services.SkillService
             var learned = _session.Character.Skills.Keys.ToList();
             CollectionAssert.Contains(learned, (short)900);
             CollectionAssert.Contains(learned, (short)901);
+            CollectionAssert.DoesNotContain(learned, (short)4006);
+        }
+
+        [TestMethod]
+        public async Task MateSkillsWithMatchingMorphAreNotTaughtAsSpecialistSkills()
+        {
+            await _service.LoadSpecialistSkillsAsync(_session.Character, MorphOfCard, spLevel: 99);
+
+            CollectionAssert.DoesNotContain(_session.Character.Skills.Keys.ToList(), (short)4006);
         }
 
         [TestMethod]

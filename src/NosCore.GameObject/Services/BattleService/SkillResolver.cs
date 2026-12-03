@@ -44,7 +44,7 @@ public sealed class SkillResolver : ISkillResolver
         };
     }
 
-    public SkillInfo Describe(SkillDto skill) => BuildInfo(skill, null, skill.CastId, _catalog.GetSkillBCards(skill.SkillVNum));
+    public SkillInfo Describe(SkillDto skill) => BuildInfo(skill, skill.CastEffect, skill.Effect, skill.Range, skill.TargetRange, skill.CastId, _catalog.GetSkillBCards(skill.SkillVNum));
 
     private SkillInfo? ResolveCharacter(PlayerComponentBundle character, long castId)
     {
@@ -53,16 +53,32 @@ public sealed class SkillResolver : ISkillResolver
         var match = FindLearned(character, castId);
         if (match?.Skill == null) return null;
 
-        var upgrades = character.Skills.Values
-            .Select(s => s.Skill)
-            .OfType<SkillDto>()
-            .Where(s => s.UpgradeSkill == match.Skill.SkillVNum && s.IsUpgrade())
-            .OrderBy(s => s.SkillVNum)
-            .ToList();
+        var upgrades = LearnedUpgrades(character, match.Skill);
+        var castEffect = upgrades.LastOrDefault(s => s.CastEffect > 0)?.CastEffect ?? match.Skill.CastEffect;
+        var effect = upgrades.LastOrDefault(s => s.Effect > 0)?.Effect ?? match.Skill.Effect;
+        var (range, targetRange) = EffectiveRanges(match.Skill, upgrades);
 
-        return BuildInfo(match.Skill, upgrades.FirstOrDefault(s => s.Effect > 0), castId,
+        return BuildInfo(match.Skill, castEffect, effect, range, targetRange, castId,
             WithUpgrades(match.Skill, upgrades));
     }
+
+    public static (byte Range, byte TargetRange) EffectiveRanges(PlayerComponentBundle character, SkillDto baseSkill) =>
+        EffectiveRanges(baseSkill, LearnedUpgrades(character, baseSkill));
+
+    private static (byte Range, byte TargetRange) EffectiveRanges(SkillDto baseSkill, IReadOnlyList<SkillDto> upgrades)
+    {
+        var range = (byte)System.Math.Min(byte.MaxValue, baseSkill.Range + upgrades.Sum(u => u.Range));
+        var targetRange = (byte)System.Math.Min(byte.MaxValue, baseSkill.TargetRange + upgrades.Sum(u => u.TargetRange));
+        return (range, targetRange);
+    }
+
+    private static IReadOnlyList<SkillDto> LearnedUpgrades(PlayerComponentBundle character, SkillDto baseSkill) =>
+        character.Skills.Values
+            .Select(s => s.Skill)
+            .OfType<SkillDto>()
+            .Where(s => s.UpgradeSkill == baseSkill.SkillVNum && s.IsUpgrade())
+            .OrderBy(s => s.SkillVNum)
+            .ToList();
 
     // Every learned upgrade adds its effects to the skill's own, except that a card it causes takes the
     // place of the same card, or one of the same card group, that the skill already causes.
@@ -124,7 +140,8 @@ public sealed class SkillResolver : ISkillResolver
 
         var resolvedSkill = ResolveNpcSkill(mob, castId);
         return resolvedSkill != null
-            ? BuildInfo(resolvedSkill, null, castId, _catalog.GetSkillBCards(resolvedSkill.SkillVNum))
+            ? BuildInfo(resolvedSkill, resolvedSkill.CastEffect, resolvedSkill.Effect, resolvedSkill.Range,
+                resolvedSkill.TargetRange, castId, _catalog.GetSkillBCards(resolvedSkill.SkillVNum))
             : BasicAttack(mob);
     }
 
@@ -165,19 +182,20 @@ public sealed class SkillResolver : ISkillResolver
         return null;
     }
 
-    private static SkillInfo BuildInfo(SkillDto main, SkillDto? upgrade, long castId, IReadOnlyList<BCardDto> bCards)
+    private static SkillInfo BuildInfo(SkillDto main, short castEffect, short effect, byte range, byte targetRange,
+        long castId, IReadOnlyList<BCardDto> bCards)
     {
         return new SkillInfo(
             SkillVnum: main.SkillVNum,
             CastId: castId,
             Cooldown: main.Cooldown,
             AttackAnimation: main.AttackAnimation,
-            CastEffect: upgrade?.CastEffect ?? main.CastEffect,
-            Effect: upgrade?.Effect ?? main.Effect,
+            CastEffect: castEffect,
+            Effect: effect,
             Type: main.Type,
             HitType: (TargetHitType)main.HitType,
-            Range: main.Range,
-            TargetRange: main.TargetRange,
+            Range: range,
+            TargetRange: targetRange,
             TargetType: main.TargetType,
             Element: main.Element,
             Duration: main.Duration,

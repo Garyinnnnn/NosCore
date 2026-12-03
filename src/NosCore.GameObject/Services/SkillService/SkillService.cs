@@ -53,7 +53,8 @@ namespace NosCore.GameObject.Services.SkillService
             await ClearFollowUpOfferAsync(character);
             RemoveSpecialistSkills(character);
 
-            foreach (var skill in skills.Where(s => s.IsSpecialist()
+            foreach (var skill in skills.Where(s => !s.IsMateSkill()
+                                                    && s.IsSpecialist()
                                                     && s.UpgradeType == morph
                                                     && s.LevelMinimum <= spLevel))
             {

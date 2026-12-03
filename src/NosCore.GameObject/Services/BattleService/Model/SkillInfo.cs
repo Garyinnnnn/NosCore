@@ -55,7 +55,8 @@ public sealed record SkillInfo(
     public bool IsAoe => HitType is TargetHitType.SingleAoeTargetHit
                          or TargetHitType.AoeTargetHit
                          or TargetHitType.ZoneHit
-                         or TargetHitType.SpecialZoneHit;
+                         or TargetHitType.SpecialZoneHit
+                         || (HitType == TargetHitType.SingleTargetHitCombo && TargetRange > 0);
 
     // Whether a cast may land on more than one entity: a list of targets is only accepted for
     // such a skill. A skill counts when either its hit type or a non-zero target range says so,

@@ -48,7 +48,7 @@ namespace NosCore.PacketHandlers.Battle
 
             var skill = skillCastService.FindLearned(character, packet.CastId);
             var distance = (int)distanceCalculator.GetDistance((character.PositionX, character.PositionY), (packet.MapX, packet.MapY));
-            if (skill?.Skill == null || !SkillReach.IsTargetInReach(skill.Skill.Range, distance,
+            if (skill?.Skill == null || !SkillReach.IsTargetInReach(SkillResolver.EffectiveRanges(character, skill.Skill).Range, distance,
                     rangeBonus: SkillReach.RangeBonus(buffService, character)))
             {
                 await CancelAsync(clientSession, packet.CastId, CancelPacketType.CancelAutoAttack);

@@ -106,6 +106,21 @@ namespace NosCore.GameObject.Tests.Services.BattleService
         }
 
         [TestMethod]
+        public async Task ATargetedSupportSkillHealsSelfAndAlliesAndRefusesEnemies()
+        {
+            TheSkillTargets_WithHitType_Kind_(0, TargetHitType.SingleTargetHit, SkillKind.Support);
+
+            await TheCasterCastsItOn_("ally");
+            TheCastShouldBeAccepted_(true);
+            TheCardsShouldReach_(new[] { "ally" });
+            NothingShouldBeHit();
+
+            await TheCasterCastsItOn_("monster");
+            TheCastShouldBeAccepted_(false);
+            NothingShouldBeHit();
+        }
+
+        [TestMethod]
         public async Task AMonstersSupportSkillGoesToItAndTheMonstersAroundIt()
         {
             await new Spec("A monster's self skill reaching around it buffs it and the monsters near it, not the player it fights")
@@ -452,13 +467,16 @@ namespace NosCore.GameObject.Tests.Services.BattleService
             Assert.AreEqual(y, _caster.Character.PositionY);
         }
 
-        private void TheSkillTargets_WithHitType_(byte targetType, TargetHitType hitType)
+        private void TheSkillTargets_WithHitType_(byte targetType, TargetHitType hitType) =>
+            TheSkillTargets_WithHitType_Kind_(targetType, hitType, SkillKind.Attack);
+
+        private void TheSkillTargets_WithHitType_Kind_(byte targetType, TargetHitType hitType, SkillKind kind)
         {
             IAliveEntity caster = _caster.Character;
             _skillResolver.Setup(r => r.Resolve(caster, 1L)).Returns(new SkillInfo(
                 SkillVnum: 207, CastId: 1, Cooldown: 0, AttackAnimation: 0, CastEffect: 0, Effect: 0,
                 Type: 0, HitType: hitType, Range: 0, TargetRange: 4, TargetType: targetType,
-                Element: 0, Duration: 0, MpCost: 0, BCards: Cards));
+                Element: 0, Duration: 0, MpCost: 0, BCards: Cards, Kind: kind));
         }
 
         private void TheSkillAroundTheCasterCarriesAnAmbushOf_(int damage)
