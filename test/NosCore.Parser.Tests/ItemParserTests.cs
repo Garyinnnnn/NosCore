@@ -903,6 +903,25 @@ namespace NosCore.Parser.Tests
         }
 
         [TestMethod]
+        public async Task ItemParser_TheChampionBlessingAmuletsOfTheMainBagAreWornAsEquipmentAmulets()
+        {
+            var content = string.Join("\n#========================================================\n",
+                CreateItemData(vnum: 4262, indexType: 1, equipmentSlot: 11),
+                CreateItemData(vnum: 4264, indexType: 1, equipmentSlot: 11));
+            CreateTestFile(content);
+
+            var parser = new ItemParser(_itemDaoMock.Object, _bCardDaoMock.Object, NullLoggerFactory.Instance, _logLanguageMock.Object);
+            await parser.ParseAsync(_tempFolder);
+
+            foreach (var item in _savedItems)
+            {
+                Assert.AreEqual(NoscorePocketType.Equipment, item.Type);
+                Assert.AreEqual(ItemType.Jewelery, item.ItemType);
+                Assert.AreEqual(EquipmentType.Amulet, item.EquipmentSlot);
+            }
+        }
+
+        [TestMethod]
         public async Task ItemParser_VNumRange4101to4105OverridesEquipmentSlotToMainWeapon()
         {
             var content = CreateItemData(vnum: 4101, indexType: 4, equipmentSlot: 10) + "\n#========================================================\n" +

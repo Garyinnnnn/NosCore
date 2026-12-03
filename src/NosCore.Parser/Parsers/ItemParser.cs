@@ -889,6 +889,15 @@ namespace NosCore.Parser.Parsers
                 _ => item.EquipmentSlot
             };
 
+            // 客戶端資料把 4262／4264（勇者祝福護符 隨機／固定）放在 Main 格（ItemType.Main），
+            // WearHandler 只收穿戴類 ItemType，右鍵穿戴會被靜默忽略；與活動版 8543／8544 一致改為裝備格護符。
+            if (item.VNum is 4262 or 4264)
+            {
+                item.Type = NoscorePocketType.Equipment;
+                item.ItemType = ItemType.Jewelery;
+                item.ItemSubType = 4;
+            }
+
             item.ItemValidTime = item.VNum switch
             {
                 var x when (x >= 4055 && x <= 4061) || (x > 4172 && x < 4176) || (x > 4045 && x < 4056) || (x == 967) || (x == 968) => 10800,
