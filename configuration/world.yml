@@ -46,6 +46,7 @@ MaxAdditionalSpPoints: 1000000
 # MageNos Rate Settings（對齊營運面板數值；改完要重啟 World）
 RateXp: 20
 RateHeroXp: 20
+RateSpXp: 20000
 RateFairyXp: 25
 PartnerSpXp: 2
 RateReputation: 40

@@ -73,6 +73,9 @@ namespace NosCore.Core.Configuration
         public int RateHeroXp { get; set; } = 1;
 
         [Range(1, int.MaxValue)]
+        public int RateSpXp { get; set; } = 1;
+
+        [Range(1, int.MaxValue)]
         public int RateFairyXp { get; set; } = 1;
 
         [Range(1, long.MaxValue)]
