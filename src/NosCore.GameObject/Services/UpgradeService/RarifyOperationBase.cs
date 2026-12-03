@@ -368,8 +368,8 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             return null;
         }
 
-        var fresh = itemGeneration.Create(vnum); Console.WriteLine("DBGR "+fresh?.Item?.EffectValue+" "+fresh?.Amount);
-        fresh.Amount = Math.Max((short)1, (short)fresh.Item.EffectValue);
+        var fresh = itemGeneration.Create(vnum);
+        fresh.Amount = Math.Max((short)1, (short)(fresh.Item?.EffectValue ?? 1));
         fresh.BoundCharacterId = session.Character.CharacterId;
         var placed = session.Character.InventoryService.AddItemToPocket(
             InventoryItemInstance.Create(fresh, session.Character.CharacterId));
