@@ -62,6 +62,10 @@ namespace NosCore.GameObject.Services.UpgradeService;
 // to its owner: the rarity is re-rolled uniformly (1 to the rare ceiling, whatever it was before), every shell
 // option is re-rolled from the PvP slot table with fixed value ranges, and the gear is never destroyed. It
 // needs no protection scroll, leaves a worn amulet untouched and is used up after its last use.
+//
+// Both 4261 and 4262 are stackable bag items: one unit is one use. Gear the legendary re-roll does not take (not champion,
+// or champion but not bound to the gambler) is not refused: the carried 4261 then simply acts as a protection amulet,
+// and a carried 4262 takes the place of a worn one for champion gear.
 public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageLocalizer localizer,
         IItemCatalog itemCatalog, IRarityPointService rarityPoints,
         IOptions<WorldConfiguration> worldConfiguration, IItemGenerationService itemGeneration, IClock clock,
@@ -160,15 +164,6 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
 
     protected override IReadOnlyList<IPacket>? TryReject(ClientSession session, UpgradePacket packet)
     {
-        // 傳奇覺醒符咒只能用喺已綁定本人嘅勇者裝備；未綁定就拒絕，唔會悄悄當普通衝裝而毀裝。
-        if (LoadSource(session, packet)?.ItemInstance is WearableInstance { Item.IsHeroic: true } champion
-            && IsWeaponOrArmor(champion) && CarriedLegendaryAmulet(session) is not null)
-        {
-            return champion.BoundCharacterId == session.Character.CharacterId
-                ? null
-                : Refusal(Game18NConstString.CanOnlyBeUsedOnBoundItems);
-        }
-
         if (WornBettingAmulet(session) is not { } amulet)
         {
             return null;
@@ -226,7 +221,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             GoldCost: BaseGoldCost,
             MaterialCosts: materials,
             ExtraData: new RarifyRollState((sbyte)wearable.Rare,
-                legendary is null ? WornBettingAmulet(session) : null,
+                legendary is null ? WornBettingAmulet(session) ?? CarriedBettingAmulet(session, wearable) : null,
                 legendary is null ? CarriedRisingAmulet(session, wearable) : null,
                 legendary));
     }
@@ -289,18 +284,16 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         var state = ctx.Data<RarifyRollState>();
         if (state.LegendaryAmulet is { } legendary)
         {
-            var vnum = legendary.ItemInstance.ItemVNum;
-            state.LegendaryExpired = SpendAmuletUse(session, legendary);
-            if (state.LegendaryExpired)
-            {
-                // 用完就接下一個：背包仲有同款就由下一次衝裝直接接上；冇就按 AutoRefillAmuletVNums 補一件新嘅入背包。
-                state.LegendaryHasNext = CarriedLegendaryAmulet(session) is not null;
-                state.LegendaryRefilled = state.LegendaryHasNext ? null : RefillCarriedAmulet(session, vnum);
-            }
+            SpendCarriedUnit(session, state, legendary);
         }
         else if (state.RisingAmulet is { } rising)
         {
             session.Character.InventoryService.RemoveItemAmountFromInventory(1, rising.ItemInstanceId);
+        }
+        else if (state.Amulet is { Type: not NoscorePocketType.Wear } carried)
+        {
+            // 背包可疊加護符（4262／4261 防爆）：一次衝裝用一件，疊用完先補。
+            SpendCarriedUnit(session, state, carried);
         }
         else if (state.Amulet is { } amulet)
         {
@@ -320,7 +313,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         {
             await AnnounceRefilledAmuletAsync(session, playerPackets);
         }
-        else if (state.AmuletExpired || (state.LegendaryExpired && !state.LegendaryHasNext && state.LegendaryRefilled is null))
+        else if (state.AmuletExpired || (state.CarriedExpired && !state.CarriedHasNext && state.CarriedRefilled is null))
         {
             await AnnounceExpiredAmuletAsync(session, playerPackets);
         }
@@ -352,7 +345,22 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         return placed is { Count: > 0 };
     }
 
-    // 同 TryRefillAmulet，但新一件放入背包（傳奇覺醒符咒係背包攜帶型），回傳新物品供刷新背包。
+    // 背包可疊加護符（4261／4262）：一件＝一次衝裝。疊用完時，背包仲有同款就接上；冇就按 AutoRefillAmuletVNums
+    // 補一疊新嘅（件數＝EffectValue，即原本嘅使用次數）。CarriedBettingAmulet 只揀有效果嘅疊，所以唔使理會空疊。
+    private void SpendCarriedUnit(ClientSession session, RarifyRollState state, InventoryItemInstance amulet)
+    {
+        var vnum = amulet.ItemInstance.ItemVNum;
+        var effect = amulet.ItemInstance.Item.Effect;
+        state.CarriedExpired = amulet.ItemInstance.Amount <= 1;
+        session.Character.InventoryService.RemoveItemAmountFromInventory(1, amulet.ItemInstanceId);
+        if (state.CarriedExpired)
+        {
+            state.CarriedHasNext = session.Character.InventoryService.GetAll()
+                .Any(i => i.Type != NoscorePocketType.Wear && i.ItemInstance.Item.Effect == effect);
+            state.CarriedRefilled = state.CarriedHasNext ? null : RefillCarriedAmulet(session, vnum);
+        }
+    }
+
     private InventoryItemInstance? RefillCarriedAmulet(ClientSession session, short vnum)
     {
         if (!worldConfiguration.Value.AutoRefillAmuletVNums.Contains(vnum))
@@ -360,7 +368,8 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             return null;
         }
 
-        var fresh = itemGeneration.Create(vnum);
+        var fresh = itemGeneration.Create(vnum); Console.WriteLine("DBGR "+fresh?.Item?.EffectValue+" "+fresh?.Amount);
+        fresh.Amount = Math.Max((short)1, (short)fresh.Item.EffectValue);
         fresh.BoundCharacterId = session.Character.CharacterId;
         var placed = session.Character.InventoryService.AddItemToPocket(
             InventoryItemInstance.Create(fresh, session.Character.CharacterId));
@@ -382,6 +391,19 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         session.Character.InventoryService.GetAll()
             .FirstOrDefault(i => i.Type != NoscorePocketType.Wear
                 && i.ItemInstance.Item.Effect == ItemEffectType.LegendaryAwakeningAmulet);
+
+    // 背包內嘅護符：champion 裝備先用 4262（隨機勇者祝福，可疊）；其餘（包括未綁定、非勇者裝備）改由 4261 當防爆護符，
+    // 失敗只保裝不碎。傳奇覺醒重擲只喺「已綁定本人嘅勇者裝備」先會走 legendary 路徑，唔會經呢度。
+    private static InventoryItemInstance? CarriedBettingAmulet(ClientSession session, WearableInstance wearable)
+    {
+        var carried = session.Character.InventoryService.GetAll()
+            .Where(i => i.Type != NoscorePocketType.Wear && i.ItemInstance.Amount > 0)
+            .ToList();
+        return (wearable.Item.IsHeroic
+                ? carried.FirstOrDefault(i => i.ItemInstance.Item.Effect == ItemEffectType.RandomHeroic)
+                : null)
+            ?? carried.FirstOrDefault(i => i.ItemInstance.Item.Effect == ItemEffectType.LegendaryAwakeningAmulet);
+    }
 
     private InventoryItemInstance? CarriedRisingAmulet(ClientSession session, WearableInstance wearable)
     {
@@ -416,11 +438,13 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             yield return ((InventoryItemInstance?)null).GeneratePocketChange(rising.Type.ToPocketType(), rising.Slot);
         }
 
-        if (ctx.Data<RarifyRollState>() is { LegendaryAmulet: { } legendary } state)
+        var rollState = ctx.Data<RarifyRollState>();
+        var used = rollState.LegendaryAmulet ?? (rollState.Amulet is { Type: not NoscorePocketType.Wear } c ? c : null);
+        if (used is not null)
         {
-            yield return (state.LegendaryExpired ? null : legendary)
-                .GeneratePocketChange(legendary.Type.ToPocketType(), legendary.Slot);
-            if (state.LegendaryRefilled is { } fresh)
+            yield return (rollState.CarriedExpired ? null : used)
+                .GeneratePocketChange(used.Type.ToPocketType(), used.Slot);
+            if (rollState.CarriedRefilled is { } fresh)
             {
                 yield return fresh.GeneratePocketChange(fresh.Type.ToPocketType(), fresh.Slot);
             }
@@ -500,11 +524,11 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
 
         public InventoryItemInstance? LegendaryAmulet { get; }
 
-        public bool LegendaryExpired { get; set; }
+        public bool CarriedExpired { get; set; }
 
-        public bool LegendaryHasNext { get; set; }
+        public bool CarriedHasNext { get; set; }
 
-        public InventoryItemInstance? LegendaryRefilled { get; set; }
+        public InventoryItemInstance? CarriedRefilled { get; set; }
 
         public bool AmuletExpired { get; set; }
 
