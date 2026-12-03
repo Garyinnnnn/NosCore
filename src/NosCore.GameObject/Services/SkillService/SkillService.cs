@@ -13,6 +13,7 @@ using NosCore.GameObject.Ecs.Interfaces;
 using NosCore.GameObject.Services.BattleService;
 using NosCore.GameObject.Ecs.Extensions;
 using NosCore.Packets.Enumerations;
+using NosCore.Packets.ServerPackets.Battle;
 using NosCore.Packets.ServerPackets.UI;
 using NosCore.Networking;
 using NosCore.Packets.ServerPackets.Player;
@@ -49,6 +50,7 @@ namespace NosCore.GameObject.Services.SkillService
 
         public async Task LoadSpecialistSkillsAsync(PlayerComponentBundle character, short morph, byte spLevel)
         {
+            await ClearFollowUpOfferAsync(character);
             RemoveSpecialistSkills(character);
 
             foreach (var skill in skills.Where(s => s.IsSpecialist()
@@ -71,9 +73,20 @@ namespace NosCore.GameObject.Services.SkillService
 
         public async Task UnloadSpecialistSkillsAsync(PlayerComponentBundle character)
         {
+            await ClearFollowUpOfferAsync(character);
             RemoveSpecialistSkills(character);
             await SendSkillListAsync(character, useSpecialist: false);
             await character.SendPacketsAsync(character.GenerateQuicklist());
+        }
+
+        // 切換或解除變身卡時清除尚未逾時的後續技能狀態，避免解除 SP 後仍殘留或延遲送出 ms_c。
+        private static Task ClearFollowUpOfferAsync(PlayerComponentBundle character)
+        {
+            var hadOffer = character.FollowUpSkillVnum != 0;
+            character.FollowUpSkillVnum = 0;
+            character.FollowUpExpiresAt = NodaTime.Instant.MinValue;
+            character.FollowUpOriginCastId = 0;
+            return hadOffer ? character.SendPacketAsync(new MscPacket()) : Task.CompletedTask;
         }
 
         private static void RemoveSpecialistSkills(PlayerComponentBundle character)

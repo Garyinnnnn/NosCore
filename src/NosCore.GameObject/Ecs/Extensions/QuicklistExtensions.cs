@@ -8,10 +8,12 @@ using NosCore.Data.Dto;
 using NosCore.Data.Enumerations;
 using NosCore.GameObject.Services.InventoryService;
 using NosCore.Packets.Enumerations;
+using NosCore.Packets.ServerPackets.Battle;
 using NosCore.Packets.ServerPackets.Quicklist;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace NosCore.GameObject.Ecs.Extensions;
 
@@ -74,6 +76,27 @@ public static class QuicklistExtensions
         player.QuicklistEntries.RemoveAll(
             n => (n.QuickListIndex == quickListIndex) && (n.Slot == slot) && (n.Morph == morph));
         return GenerateReset(quickListIndex, slot);
+    }
+
+    // 暫時將快捷列上原技能 CastId 的圖示改顯示為後續技能 CastId，不改動資料庫／記憶體內儲存的設定，
+    // 讓後續機會結束時重送快捷列即可自動復原。
+    public static IReadOnlyList<QsetClientPacket> ShowSkillIconsAs(this PlayerComponentBundle player, short castId,
+        short shownCastId)
+    {
+        var morph = player.QuicklistMorph();
+        return player.QuicklistEntries
+            .Where(n => (n.Morph == morph) && (n.IconType == SkillIcon) && (n.IconVNum == castId))
+            .Select(n => GenerateQset(n.QuickListIndex, n.Slot, (QSetType)n.Type, n.IconType, shownCastId))
+            .ToList();
+    }
+
+    private const short SkillIcon = 1;
+
+    // 後續技能機會結束：送出 ms_c 0 關閉暫時欄並重送快捷列還原原圖示。
+    public static async Task SendFollowUpWithdrawnAsync(this PlayerComponentBundle player)
+    {
+        await player.SendPacketAsync(new MscPacket());
+        await player.SendPacketsAsync(player.GenerateQuicklist());
     }
 
     // A skin changes the look, not the specialist, so the worn card's own morph keys its quicklist.
