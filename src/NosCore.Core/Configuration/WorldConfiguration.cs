@@ -64,6 +64,10 @@ namespace NosCore.Core.Configuration
 
         public int MaxAdditionalSpPoints { get; set; }
 
+        // SP 卡取得時的起始等級（0＝關閉，沿用官服 1 級；99＝一拿到就滿級）。只影響 SpLevel，不動 Upgrade／完美度。
+        [Range(0, 99)]
+        public byte SpCardStartLevel { get; set; }
+
         // --- MageNos／OpenNos 系全域倍率（預設 1＝官服；Special Zones 預設 100＝不另閘）---
         // 經驗／掉落倍率與地圖 MapInstance.XpRate／DropRate 相乘；Hero／Fairy／Reput／Gold／Partner 獨立乘。
         [Range(1, int.MaxValue)]

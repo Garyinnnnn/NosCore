@@ -47,6 +47,8 @@ MaxAdditionalSpPoints: 1000000
 RateXp: 20
 RateHeroXp: 20
 RateSpXp: 1000
+# SP 卡一拿到（指令／商店／掉落／禮物／任務）就是此等級；0＝官服 1 級。載入舊存檔時低級卡亦補到此等級。
+SpCardStartLevel: 99
 RateFairyXp: 25
 PartnerSpXp: 2
 RateReputation: 40

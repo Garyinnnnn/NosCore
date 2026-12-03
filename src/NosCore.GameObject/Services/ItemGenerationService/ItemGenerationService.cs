@@ -5,6 +5,8 @@
 //
 
 using NosCore.Algorithm.RarityPointService;
+using Microsoft.Extensions.Options;
+using NosCore.Core.Configuration;
 using Mapster;
 using NosCore.Data.Dto;
 using NosCore.Data.Enumerations;
@@ -25,8 +27,11 @@ namespace NosCore.GameObject.Services.ItemGenerationService
         IItemCatalog itemCatalog,
         ILoggerFactory loggerFactory,
         ILogLanguageLocalizer<LogLanguageKey> logLanguage,
-        IRarityPointService rarityPoints, IRandomProvider random) : IItemGenerationService
+        IRarityPointService rarityPoints, IRandomProvider random,
+        IOptions<WorldConfiguration>? worldConfiguration = null) : IItemGenerationService
     {
+        private byte SpCardStartLevel => System.Math.Max((byte)1, worldConfiguration?.Value.SpCardStartLevel ?? 0);
+
         public IItemInstance Convert(IItemInstanceDto k)
         {
             var item = itemCatalog.GetItem(k.ItemVNum)
@@ -44,6 +49,13 @@ namespace NosCore.GameObject.Services.ItemGenerationService
             if (instance is SpecialistInstance { SpLevel: 0 } specialist)
             {
                 specialist.SpLevel = 1;
+            }
+
+            // 本機設定 SpCardStartLevel 後，舊存檔內低於起始等級的 SP 卡載入時一併補到起始等級（經驗歸零）。
+            if (instance is SpecialistInstance existing && existing.SpLevel < SpCardStartLevel)
+            {
+                existing.SpLevel = SpCardStartLevel;
+                existing.Xp = 0;
             }
 
             return instance;
@@ -80,7 +92,8 @@ namespace NosCore.GameObject.Services.ItemGenerationService
                         case ItemType.Specialist:
                             return new SpecialistInstance(itemToCreate)
                             {
-                                SpLevel = 1,
+                                // 所有入庫路徑（指令、商店、掉落、禮物、任務）都經此建立，故在此套用起始等級。
+                                SpLevel = SpCardStartLevel,
                                 Amount = amount,
                                 Design = design,
                                 Upgrade = upgrade

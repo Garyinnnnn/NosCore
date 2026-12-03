@@ -83,8 +83,12 @@ public sealed class SpecialistHolderService(IItemGenerationService itemProvider)
     {
         var card = (SpecialistInstance)itemProvider.Create(holder.HoldingVNum ?? throw new InvalidOperationException("The holder is empty."), 1, 0, holder.Upgrade, (byte)holder.Design);
         card.BoundCharacterId = holder.BoundCharacterId;
-        card.Xp = holder.Xp;
-        card.SpLevel = holder.SpLevel;
+        // 取出時等級不低於新建 SP 卡的起始等級（SpCardStartLevel），避免存放中的舊低級卡取出後仍是低級。
+        if (holder.SpLevel >= card.SpLevel)
+        {
+            card.Xp = holder.Xp;
+            card.SpLevel = holder.SpLevel;
+        }
         card.SpStoneUpgrade = holder.SpStoneUpgrade;
         card.SpDamage = holder.SpDamage;
         card.SpDefence = holder.SpDefence;
