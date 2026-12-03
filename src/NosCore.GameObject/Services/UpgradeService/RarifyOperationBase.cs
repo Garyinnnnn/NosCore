@@ -14,6 +14,7 @@ using System.Linq;
 using Microsoft.Extensions.Options;
 using NodaTime;
 using NosCore.Core.Configuration;
+using System.Threading;
 using System.Threading.Tasks;
 using NosCore.Core.I18N;
 using NosCore.Data.Enumerations;
@@ -121,8 +122,10 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     public override async Task<IReadOnlyList<IPacket>> ExecuteAsync(ClientSession session, UpgradePacket packet)
     {
         var startedWithAmulet = WornBettingAmulet(session) is not null;
+        var tracker = new RoundTracker();
+        LastRound.Value = tracker;
         var packets = new List<IPacket>(await base.ExecuteAsync(session, packet));
-        for (var round = 1; round < MaxChainRounds && ShouldChain(session, packet, startedWithAmulet); round++)
+        for (var round = 1; round < MaxChainRounds && ShouldChain(session, packet, startedWithAmulet, tracker); round++)
         {
             // 只保留最後一輪嘅關閉視窗封包。
             packets.RemoveAll(p => p is ShopEndPacket);
@@ -132,7 +135,15 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         return packets;
     }
 
-    private bool ShouldChain(ClientSession session, UpgradePacket packet, bool startedWithAmulet)
+    private sealed class RoundTracker
+    {
+        public UpgradeOutcome? Outcome { get; set; }
+    }
+
+    // StoreOutcomeAsync 喺 base.ExecuteAsync 內執行，用 AsyncLocal 帶住可變容器先可將最後一輪結果帶返嚟連衝迴圈。
+    private static readonly AsyncLocal<RoundTracker?> LastRound = new();
+
+    private bool ShouldChain(ClientSession session, UpgradePacket packet, bool startedWithAmulet, RoundTracker tracker)
     {
         if (worldConfiguration.Value.MinRareOnNpcUpgrade == 0 || TryReject(session, packet) is not null)
         {
@@ -152,7 +163,13 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         }
 
         var state = ctx.Data<RarifyRollState>();
-        return wearable.Rare < TargetRare(wearable, state)
+        var target = TargetRare(wearable, state);
+
+        // R8 裝備再衝失敗（護符保底、rare 不變）時 rare 已達下限，但並未擲中 R8 帶，故要繼續衝直至下一次擲中。
+        var failedAtCeiling = target >= MaxRarity
+            && wearable.Rare >= MaxRarity
+            && tracker.Outcome == UpgradeOutcome.ProtectedSave;
+        return (wearable.Rare < target || failedAtCeiling)
             && CanAfford(session, ctx, out _);
     }
 
@@ -288,6 +305,11 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     protected override async Task StoreOutcomeAsync(UpgradeContext ctx, UpgradeOutcome outcome)
     {
         var state = ctx.Data<RarifyRollState>();
+        if (LastRound.Value is { } tracker)
+        {
+            tracker.Outcome = outcome;
+        }
+
         if (outcome != UpgradeOutcome.Success)
         {
             return;

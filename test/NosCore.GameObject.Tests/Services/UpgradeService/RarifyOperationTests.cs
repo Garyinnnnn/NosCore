@@ -496,6 +496,43 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
+        public async Task AFailedRareEightRerollKeepsChainingUntilTheNextRareEight()
+        {
+            await new Spec("With MinRare=8 a failed gamble on a rare 8 item keeps chaining until a roll lands on rare 8 again")
+                .Given(MinRareOnNpcUpgradeIs_, (byte)8)
+                .And(ChampionWearableAtRarity_, (sbyte)8)
+                .And(LegendaryAmuletWith_UsesIsWorn_, 5)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollsAre_, new[] { 0.95, 0.95, 0.0 })
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)8)
+                .And(TheLegendaryAmuletShouldHave_UsesLeft, 2)
+                .And(GoldShouldBe_, 98_500L)
+                .And(CellonRemainingShouldBe_, (short)85)
+                .And(TheLegendaryOptionsShouldHaveBeenRolledForRare_, (sbyte)8)
+                .And(ExactlyOneShopEndShouldBeReturned)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task AFailedRareEightRerollDoesNotChainWhenMinimumIsBelowEight()
+        {
+            await new Spec("With MinRare=7 a failed gamble on a rare 8 item is a single round")
+                .Given(MinRareOnNpcUpgradeIs_, (byte)7)
+                .And(ChampionWearableAtRarity_, (sbyte)8)
+                .And(LegendaryAmuletWith_UsesIsWorn_, 5)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.95)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)8)
+                .And(TheLegendaryAmuletShouldHave_UsesLeft, 4)
+                .And(GoldShouldBe_, 99_500L)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
         public async Task ALegendaryAmuletChainStopsWhenAmuletExpiresWithoutAutoRefill()
         {
             await new Spec("Without auto-refill a chained gamble stops once the Legendary Awakening Amulet expires so the item is not destroyed")
