@@ -16,6 +16,7 @@ using NosCore.Data.WebApi;
 using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.InterChannelCommunication.Hubs.WarehouseHub;
 using NosCore.GameObject.Networking.ClientSession;
+using NosCore.GameObject.Services.EquipmentService;
 using NosCore.GameObject.Services.InventoryService;
 using NosCore.GameObject.Services.ItemGenerationService;
 using NosCore.GameObject.Services.ItemGenerationService.Item;
@@ -164,6 +165,7 @@ namespace NosCore.GameObject.Services.WarehouseService
             await SendSlotAsync(session, warehouse.Type, stored, warehouseSlot);
             await session.SendPacketAsync(inventory.LoadBySlotAndType(slot, (NoscorePocketType)pocket)
                 .GeneratePocketChange(pocket, slot));
+            await session.Character.SyncStackableAmuletAsync(source.ItemInstance.ItemVNum);
             return stored;
         }
 

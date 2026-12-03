@@ -12,6 +12,7 @@ using NosCore.Data.Enumerations.I18N;
 using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Infastructure;
 using NosCore.GameObject.Networking.ClientSession;
+using NosCore.GameObject.Services.EquipmentService;
 using NosCore.Networking;
 using NosCore.Packets.ClientPackets.Inventory;
 using NosCore.Packets.Enumerations;
@@ -42,6 +43,7 @@ namespace NosCore.PacketHandlers.Inventory
                 {
                     if (clientSession.Character.MapInstance.MapItemCount < 200)
                     {
+                        var droppedVNum = invitem.ItemInstance.ItemVNum;
                         var droppedItem =
                             clientSession.Character.MapInstance.PutItem(putPacket.Amount, invitem.ItemInstance,
                                 clientSession);
@@ -55,6 +57,7 @@ namespace NosCore.PacketHandlers.Inventory
                             (NoscorePocketType)putPacket.PocketType);
                         await clientSession.SendPacketAsync(invitem.GeneratePocketChange(putPacket.PocketType, putPacket.Slot));
                         await clientSession.Character.MapInstance.SendPacketAsync(droppedItem.Value.GenerateDrop());
+                        await clientSession.Character.SyncStackableAmuletAsync(droppedVNum);
                     }
                     else
                     {

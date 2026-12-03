@@ -18,6 +18,7 @@ using NosCore.GameObject.InterChannelCommunication.Hubs.FriendHub;
 using NosCore.GameObject.InterChannelCommunication.Hubs.PubSub;
 using NosCore.GameObject.Networking.ClientSession;
 using NosCore.GameObject.Services.BroadcastService;
+using NosCore.GameObject.Services.EquipmentService;
 using NosCore.GameObject.Services.ExperienceService;
 using NosCore.GameObject.Services.GroupService;
 using NosCore.Packets.ClientPackets.Shops;
@@ -509,6 +510,7 @@ namespace NosCore.GameObject.Ecs.Extensions
             }
 
             await owner.SendPacketAsync(sellerSlot.GeneratePocketChange(sellerType.ToPocketType(), sellerSlotIndex));
+            await owner.SyncStackableAmuletAsync();
             await owner.SendPacketAsync(owner.GenerateGold());
             await owner.SendPacketAsync(new SellListPacket { ValueSold = shop.Sell, SellListSubPacket = [soldLine] });
             if (closed)

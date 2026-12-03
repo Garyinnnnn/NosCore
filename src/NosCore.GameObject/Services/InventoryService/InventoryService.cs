@@ -707,8 +707,9 @@ namespace NosCore.GameObject.Services.InventoryService
         private int SlotsToStack(short vnum, int amount)
         {
             var maxAmount = configuration.Value.MaxItemAmount;
+            // 穿戴欄內的護符啟用代理不可計入背包剩餘可疊加空間。
             var stackRoom = this.Select(s => s.Value)
-                .Where(i => i.ItemInstance?.ItemVNum == vnum && i.ItemInstance.Amount < maxAmount)
+                .Where(i => i.Type != NoscorePocketType.Wear && i.ItemInstance?.ItemVNum == vnum && i.ItemInstance.Amount < maxAmount)
                 .Sum(i => maxAmount - i.ItemInstance.Amount);
             var overflow = amount - stackRoom;
             return overflow <= 0 ? 0 : (overflow + maxAmount - 1) / maxAmount;

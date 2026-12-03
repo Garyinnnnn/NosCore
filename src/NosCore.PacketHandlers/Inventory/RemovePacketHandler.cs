@@ -45,6 +45,20 @@ namespace NosCore.PacketHandlers.Inventory
                 return;
             }
 
+            if (inventory.ItemInstance.Item.IsStackableMainAmulet())
+            {
+                // 主要格可疊加護符的護符格僅為啟用狀態代理，卸下時直接清除而不放回裝備欄，亦不受背包空間限制。
+                clientSession.Character.InventoryService.DeleteFromTypeAndSlot(
+                    NoscorePocketType.Wear, (short)removePacket.InventorySlot);
+                await clientSession.Character.MapInstance.SendPacketAsync(clientSession.Character.GenerateEq());
+                await clientSession.SendPacketAsync(clientSession.Character.GenerateEquipment());
+                await clientSession.SendPacketAsync(clientSession.Character.GenerateSc(battleStatsProvider));
+                await clientSession.SendPacketAsync(clientSession.Character.GenerateEmptyAmuletBuff());
+                await vitalityService.RefreshAndNotifyAsync(clientSession.Character);
+                await gameEvents.RaiseAsync(new MovementConditionChangedEvent(clientSession.Character));
+                return;
+            }
+
             if (inventory.ItemInstance.Item.EquipmentSlot == EquipmentType.Sp)
             {
                 await clientSession.HandlePacketsAsync(new[] { new SpTransformPacket

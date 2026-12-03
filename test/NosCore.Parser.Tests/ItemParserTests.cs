@@ -903,7 +903,7 @@ namespace NosCore.Parser.Tests
         }
 
         [TestMethod]
-        public async Task ItemParser_TheLegendaryAndChampionBlessingAmuletsAreWornAsEquipmentAmulets()
+        public async Task ItemParser_TheLegendaryAndRandomChampionAmuletsAreStackableMainAmuletsAnd4264StaysEquipment()
         {
             var content = string.Join("\n#========================================================\n",
                 CreateItemData(vnum: 4261, indexType: 0, equipmentSlot: 11),
@@ -914,13 +914,22 @@ namespace NosCore.Parser.Tests
             var parser = new ItemParser(_itemDaoMock.Object, _bCardDaoMock.Object, NullLoggerFactory.Instance, _logLanguageMock.Object);
             await parser.ParseAsync(_tempFolder);
 
-            foreach (var item in _savedItems)
+            foreach (var vnum in new short[] { 4261, 4262 })
             {
-                Assert.AreEqual(NoscorePocketType.Equipment, item.Type);
-                Assert.AreEqual(ItemType.Jewelery, item.ItemType);
-                Assert.AreEqual(EquipmentType.Amulet, item.EquipmentSlot);
-                Assert.IsFalse(item.OnlyForBoundItems);
+                var stackable = _savedItems.Single(i => i.VNum == vnum);
+                Assert.AreEqual(NoscorePocketType.Main, stackable.Type);
+                Assert.AreEqual(ItemType.Main, stackable.ItemType);
+                Assert.AreEqual((byte)0, stackable.ItemSubType);
+                Assert.AreEqual(EquipmentType.Amulet, stackable.EquipmentSlot);
+                Assert.IsFalse(stackable.OnlyForBoundItems);
             }
+
+            var fixedAmulet = _savedItems.Single(i => i.VNum == 4264);
+            Assert.AreEqual(NoscorePocketType.Equipment, fixedAmulet.Type);
+            Assert.AreEqual(ItemType.Jewelery, fixedAmulet.ItemType);
+            Assert.AreEqual((byte)4, fixedAmulet.ItemSubType);
+            Assert.AreEqual(EquipmentType.Amulet, fixedAmulet.EquipmentSlot);
+            Assert.IsFalse(fixedAmulet.OnlyForBoundItems);
         }
         [TestMethod]
         public async Task ItemParser_4261IsTheLegendaryAwakeningAmuletAnd4263KeepsTheChampionRarityBoost()

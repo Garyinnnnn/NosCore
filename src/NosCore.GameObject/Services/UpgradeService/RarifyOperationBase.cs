@@ -328,22 +328,69 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         var state = ctx.Data<RarifyRollState>();
         if (state.LegendaryAmulet is { } legendary)
         {
-            var vnum = legendary.ItemInstance.ItemVNum;
-            state.AmuletExpired = SpendAmuletUse(session, legendary);
-            state.AmuletRefilled = state.AmuletExpired && TryRefillAmulet(session, vnum);
+            SpendBettingAmulet(session, state, legendary);
         }
         else if (state.RisingAmulet is { } rising)
         {
             session.Character.InventoryService.RemoveItemAmountFromInventory(1, rising.ItemInstanceId);
         }
-
         else if (state.Amulet is { } amulet)
         {
-            var vnum = amulet.ItemInstance.ItemVNum;
-            state.AmuletExpired = SpendAmuletUse(session, amulet);
-            // 用完嘅護符喺 AutoRefillAmuletVNums 內就即刻補一件新嘅並穿上，玩家唔使再 CreateItem。
-            state.AmuletRefilled = state.AmuletExpired && TryRefillAmulet(session, vnum);
+            SpendBettingAmulet(session, state, amulet);
         }
+    }
+
+    private void SpendBettingAmulet(ClientSession session, RarifyRollState state, InventoryItemInstance amulet)
+    {
+        var vnum = amulet.ItemInstance.ItemVNum;
+        if (amulet.ItemInstance.Item.IsStackableMainAmulet())
+        {
+            // 主要格可疊加護符（4261／4262）：每次衝裝同步扣主要格堆疊 1 個；歸零時依設定補發或自動卸除護符格。
+            state.AmuletPocketPackets.AddRange(session.Character.InventoryService.RemoveItemAmountByVNum(vnum, 1));
+            if (session.Character.InventoryService.CountItem(vnum) > 0)
+            {
+                return;
+            }
+
+            if (TryRefillStackableAmulet(session, vnum, state.AmuletPocketPackets))
+            {
+                state.AmuletExpired = true;
+                state.AmuletRefilled = true;
+                return;
+            }
+
+            session.Character.InventoryService.DeleteFromTypeAndSlot(NoscorePocketType.Wear, EquipmentType.Amulet);
+            state.AmuletExpired = true;
+            return;
+        }
+
+        state.AmuletExpired = SpendAmuletUse(session, amulet);
+        // 用完嘅護符喺 AutoRefillAmuletVNums 內就即刻補一件新嘅並穿上，玩家唔使再 CreateItem。
+        state.AmuletRefilled = state.AmuletExpired && TryRefillAmulet(session, vnum);
+    }
+
+    private bool TryRefillStackableAmulet(ClientSession session, short vnum, List<IPacket> pocketPackets)
+    {
+        if (!worldConfiguration.Value.AutoRefillAmuletVNums.Contains(vnum))
+        {
+            return false;
+        }
+
+        var fresh = itemGeneration.Create(vnum);
+        fresh.Amount = Math.Max((short)1, (short)fresh.Item.EffectValue);
+        var placed = session.Character.InventoryService.AddItemToPocket(
+            InventoryItemInstance.Create(fresh, session.Character.CharacterId));
+        if (placed is not { Count: > 0 })
+        {
+            return false;
+        }
+
+        foreach (var slot in placed)
+        {
+            pocketPackets.Add(slot.GeneratePocketChange(slot.Type.ToPocketType(), slot.Slot));
+        }
+
+        return true;
     }
 
     protected override async Task EmitOutcomeEffectsAsync(ClientSession session, UpgradeContext ctx,
@@ -395,9 +442,19 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     private bool SavedByAmulet(UpgradeContext ctx, UpgradeOutcome outcome) =>
         outcome == UpgradeOutcome.ProtectedSave && !IsProtected && ctx.Data<RarifyRollState>().Amulet is not null;
 
-    private static InventoryItemInstance? WornBettingAmulet(ClientSession session) =>
-        WornAmulet(session, ItemEffectType.RedAmulet, ItemEffectType.BlueAmulet, ItemEffectType.Heroic,
+    private static InventoryItemInstance? WornBettingAmulet(ClientSession session)
+    {
+        var amulet = WornAmulet(session, ItemEffectType.RedAmulet, ItemEffectType.BlueAmulet, ItemEffectType.Heroic,
             ItemEffectType.RandomHeroic, ItemEffectType.HeroicProtectionAmulet, ItemEffectType.LegendaryAwakeningAmulet);
+        if (amulet is not null
+            && amulet.ItemInstance.Item.IsStackableMainAmulet()
+            && session.Character.InventoryService.CountItem(amulet.ItemInstance.ItemVNum) <= 0)
+        {
+            return null;
+        }
+
+        return amulet;
+    }
 
     private static bool IsChampionAmulet(InventoryItemInstance amulet) =>
         amulet.ItemInstance.Item.Effect
@@ -431,9 +488,15 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     protected override IEnumerable<IPacket> BuildPocketRefresh(UpgradeContext ctx, UpgradeOutcome outcome)
     {
         yield return RefreshSource(ctx, destroyed: outcome == UpgradeOutcome.Failure);
-        if (ctx.Data<RarifyRollState>().RisingAmulet is { } rising)
+        var state = ctx.Data<RarifyRollState>();
+        if (state.RisingAmulet is { } rising)
         {
             yield return ((InventoryItemInstance?)null).GeneratePocketChange(rising.Type.ToPocketType(), rising.Slot);
+        }
+
+        foreach (var packet in state.AmuletPocketPackets)
+        {
+            yield return packet;
         }
     }
 
@@ -513,6 +576,8 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         public bool AmuletExpired { get; set; }
 
         public bool AmuletRefilled { get; set; }
+
+        public List<IPacket> AmuletPocketPackets { get; } = [];
 
         public sbyte NewRare { get; set; }
     }

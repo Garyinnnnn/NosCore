@@ -12,6 +12,7 @@ using NosCore.Data.Enumerations.Items;
 using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Infastructure;
 using NosCore.GameObject.Networking.ClientSession;
+using NosCore.GameObject.Services.EquipmentService;
 using NosCore.GameObject.Services.NpcDialogService;
 using NosCore.Packets.ClientPackets.Shops;
 using NosCore.Packets.Enumerations;
@@ -84,10 +85,12 @@ namespace NosCore.PacketHandlers.Shops
                 Message = Game18NConstString.TradeSuccessfull
             });
 
+            var soldVNum = inv.ItemInstance.ItemVNum;
             var remaining = clientSession.Character.InventoryService.RemoveItemAmountFromInventory(sellPacket.Amount,
                 inv.ItemInstanceId);
             await clientSession.SendPacketAsync(clientSession.Character.GenerateGold());
             await clientSession.SendPacketAsync(remaining.GeneratePocketChange(inv.Type.ToPocketType(), inv.Slot));
+            await clientSession.Character.SyncStackableAmuletAsync(soldVNum);
         }
     }
 }

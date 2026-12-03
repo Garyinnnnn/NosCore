@@ -171,5 +171,45 @@ namespace NosCore.PacketHandlers.Tests.Inventory
             var packet = GetLastPacket<IvnPacket>();
             Assert.IsNotNull(packet);
         }
+
+        [TestMethod]
+        public async Task RemovingActiveStackableAmuletClearsWearSlotWithoutCopyingToEquipmentEvenWhenFull()
+        {
+            EquipmentInventoryIsFull();
+
+            var amuletItem = new NosCore.GameObject.Services.ItemGenerationService.Item.Item
+            {
+                VNum = 4261,
+                Type = NoscorePocketType.Main,
+                ItemType = NosCore.Data.Enumerations.Items.ItemType.Main,
+                ItemSubType = 0,
+                EquipmentSlot = EquipmentType.Amulet,
+                Effect = NosCore.Data.Enumerations.Items.ItemEffectType.LegendaryAwakeningAmulet,
+                EffectValue = 3,
+            };
+            var mainStack = InventoryItemInstance.Create(
+                new NosCore.GameObject.Services.ItemGenerationService.Item.ItemInstance(amuletItem) { Amount = 12 },
+                Session.Character.CharacterId);
+            mainStack.Type = NoscorePocketType.Main;
+            mainStack.Slot = 0;
+            Session.Character.InventoryService[mainStack.ItemInstanceId] = mainStack;
+
+            var proxy = NosCore.GameObject.Services.EquipmentService.StackableAmuletExtensions
+                .CreateStackableAmuletProxy(amuletItem, Session.Character.CharacterId);
+            Session.Character.InventoryService.AddItemToPocket(proxy, NoscorePocketType.Wear, (short)EquipmentType.Amulet);
+
+            await RemovePacketHandler.ExecuteAsync(new RemovePacket
+            {
+                InventorySlot = EquipmentType.Amulet
+            }, Session);
+
+            Assert.IsNull(Session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
+            Assert.AreEqual(12, Session.Character.InventoryService.CountItem(4261));
+            Assert.IsFalse(Session.LastPackets.OfType<MsgiPacket>().Any(m => m.Message == Game18NConstString.NotEnoughSpace));
+            var buff = Session.LastPackets.OfType<NosCore.Packets.ServerPackets.Battle.BfPacket>().LastOrDefault();
+            Assert.IsNotNull(buff?.Buff);
+            Assert.AreEqual((short)62, buff.Buff.BuffId);
+            Assert.AreEqual(0, buff.Buff.ChargeValue);
+        }
     }
 }

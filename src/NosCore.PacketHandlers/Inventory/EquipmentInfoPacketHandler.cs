@@ -42,6 +42,12 @@ namespace NosCore.PacketHandlers.Inventory
             var info = ownedByCharacter && item is SpecialistInstance
                 ? itemInfoService.GenerateInfo(item, equipmentStatsService.ResolveShellBoost(clientSession.Character))
                 : itemInfoService.GenerateInfo(item);
+            if (ownedByCharacter && info is NosCore.Packets.ServerPackets.Inventory.EInfoAmuletPacket amuletInfo
+                && item.Item.IsStackableMainAmulet())
+            {
+                // 護符格啟用狀態改以主要格目前總堆疊數作為剩餘次數顯示。
+                amuletInfo.RemainingTime = clientSession.Character.InventoryService.CountItem(item.ItemVNum);
+            }
             if (info != null)
             {
                 await clientSession.SendPacketAsync(info);

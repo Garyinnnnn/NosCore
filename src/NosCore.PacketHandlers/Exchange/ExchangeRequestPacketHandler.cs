@@ -11,6 +11,7 @@ using NosCore.GameObject.Infastructure;
 using NosCore.GameObject.InterChannelCommunication.Hubs.BlacklistHub;
 using NosCore.GameObject.Networking.ClientSession;
 using NosCore.GameObject.Services.BroadcastService;
+using NosCore.GameObject.Services.EquipmentService;
 using NosCore.GameObject.Services.ExchangeService;
 using NosCore.GameObject.Services.TransferService;
 using NosCore.Packets.ClientPackets.Exchanges;
@@ -307,6 +308,9 @@ namespace NosCore.PacketHandlers.Exchange
                 await (item.Key == character.CharacterId ? clientSession.SendPacketAsync(item.Value)
                     : exchangeTarget.SendPacketAsync(item.Value));
             }
+
+            await character.SyncStackableAmuletAsync();
+            await exchangeTarget.SyncStackableAmuletAsync();
 
             if (sessionOffer.Gold != 0 || targetOffer.Gold != 0)
             {

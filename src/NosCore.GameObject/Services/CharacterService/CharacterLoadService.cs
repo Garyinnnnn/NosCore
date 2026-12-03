@@ -22,6 +22,7 @@ using NosCore.GameObject.Ecs.Components;
 using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Networking.ClientSession;
 using NosCore.GameObject.Services.BattleService;
+using NosCore.GameObject.Services.EquipmentService;
 using NosCore.GameObject.Services.ExperienceService;
 using NosCore.GameObject.Services.FamilyService;
 using NosCore.GameObject.Services.GroupService;
@@ -97,6 +98,7 @@ namespace NosCore.GameObject.Services.CharacterService
             inventories.ForEach(k => inventoryService[k.ItemInstanceId] =
                 InventoryItemInstance.Create(itemProvider.Convert(itemInstances.First(s => s.Id == k.ItemInstanceId)),
                     characterId, k));
+            inventoryService.PruneOrphanedStackableAmulet();
 
             var world = mapInstance.EcsWorld;
             var playerEntity = world.CreatePlayer(new PlayerSpawn(

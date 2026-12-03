@@ -19,14 +19,19 @@ namespace NosCore.GameObject.Services.ItemGenerationService.Item
 {
     public class WearableInstance : WearableInstanceDto, IItemInstance
     {
-        private readonly ILogger<WearableInstance> _logger;
-        private readonly ILogLanguageLocalizer<LogLanguageKey> _logLanguage;
+        private readonly ILogger<WearableInstance>? _logger;
+        private readonly ILogLanguageLocalizer<LogLanguageKey>? _logLanguage;
 
-        public WearableInstance(Item item, ILogger<WearableInstance> logger, ILogLanguageLocalizer<LogLanguageKey> logLanguage)
+        public WearableInstance(Item item)
         {
             Id = Guid.NewGuid();
             Item = item;
             ItemVNum = item.VNum;
+        }
+
+        public WearableInstance(Item item, ILogger<WearableInstance> logger, ILogLanguageLocalizer<LogLanguageKey> logLanguage)
+            : this(item)
+        {
             _logger = logger;
             _logLanguage = logLanguage;
         }
@@ -128,8 +133,11 @@ namespace NosCore.GameObject.Services.ItemGenerationService.Item
                     break;
 
                 default:
-                    _logger.LogError(_logLanguage[LogLanguageKey.UNKNOWN_EQUIPMENTTYPE],
-                        Item.EquipmentSlot);
+                    if (_logger != null && _logLanguage != null)
+                    {
+                        _logger.LogError(_logLanguage[LogLanguageKey.UNKNOWN_EQUIPMENTTYPE],
+                            Item.EquipmentSlot);
+                    }
                     break;
             }
         }

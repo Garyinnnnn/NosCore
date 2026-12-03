@@ -891,9 +891,16 @@ namespace NosCore.Parser.Parsers
                 _ => item.EquipmentSlot
             };
 
-            // 4261（傳奇覺醒符咒）、4262／4264（勇者祝福護符 隨機／固定）客戶端資料有放在 Main 格（ItemType.Main），
-            // WearHandler 只收穿戴類 ItemType，右鍵穿戴會被靜默忽略；與活動版 8543／8544 一致改為裝備格護符，穿喺身上用。
-            if (item.VNum is 4261 or 4262 or 4264)
+            // 4261（傳奇覺醒符咒）、4262（勇者祝福護符 隨機）放於主要格可疊加顯示數量，雙擊可啟用於護符格；
+            // 4264（勇者祝福護符 固定）與活動版 8543／8544 維持裝備格護符，單件穿戴。
+            if (item.VNum is 4261 or 4262)
+            {
+                item.Type = NoscorePocketType.Main;
+                item.ItemType = ItemType.Main;
+                item.ItemSubType = 0;
+                item.EquipmentSlot = EquipmentType.Amulet;
+            }
+            else if (item.VNum == 4264)
             {
                 item.Type = NoscorePocketType.Equipment;
                 item.ItemType = ItemType.Jewelery;

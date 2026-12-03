@@ -418,6 +418,147 @@ namespace NosCore.GameObject.Tests.Messaging.Handlers.UseItem
             Assert.IsFalse(_session.LastPackets.OfType<QnaPacket>().Any());
         }
 
+        [TestMethod]
+        public async Task StackableMainAmuletActivatesWearSlotWithoutReducingMainStack()
+        {
+            var mainItem = CreateMainAmuletStack(4261, ItemEffectType.LegendaryAwakeningAmulet, 25, slot: 0);
+
+            await UseMainItemAsync(mainItem);
+
+            var worn = _session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear);
+            Assert.IsNotNull(worn);
+            Assert.AreEqual((short)4261, worn.ItemInstance.ItemVNum);
+            Assert.AreEqual(25, _session.Character.InventoryService.CountItem(4261));
+            Assert.AreEqual((short?)25, _session.Character.InventoryService.LoadBySlotAndType(0, NoscorePocketType.Main)?.ItemInstance.Amount);
+
+            var equipPacket = _session.LastPackets.OfType<EquipPacket>().LastOrDefault();
+            Assert.IsNotNull(equipPacket?.Amulet);
+            Assert.AreEqual((short?)4261, equipPacket.Amulet.VNum);
+
+            var buff = _session.LastPackets.OfType<NosCore.Packets.ServerPackets.Battle.BfPacket>().LastOrDefault();
+            Assert.IsNotNull(buff?.Buff);
+            Assert.AreEqual((short)62, buff.Buff.BuffId);
+            Assert.AreEqual(25, buff.Buff.ChargeValue);
+        }
+
+        [TestMethod]
+        public async Task SwitchingStackableMainAmuletsDoesNotDuplicateIntoEquipmentBag()
+        {
+            var stack4261 = CreateMainAmuletStack(4261, ItemEffectType.LegendaryAwakeningAmulet, 10, slot: 0);
+            var stack4262 = CreateMainAmuletStack(4262, ItemEffectType.RandomHeroic, 15, slot: 1);
+
+            await UseMainItemAsync(stack4261);
+            await UseMainItemAsync(stack4262);
+
+            var worn = _session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear);
+            Assert.AreEqual((short?)4262, worn?.ItemInstance.ItemVNum);
+            Assert.AreEqual(0, _session.Character.InventoryService.CountItemInAnPocket(NoscorePocketType.Equipment));
+            Assert.AreEqual(10, _session.Character.InventoryService.CountItem(4261));
+            Assert.AreEqual(15, _session.Character.InventoryService.CountItem(4262));
+        }
+
+        [TestMethod]
+        public async Task WearingEquipmentAmuletOverActiveStackableAmuletDoesNotDuplicateProxy()
+        {
+            var stack4261 = CreateMainAmuletStack(4261, ItemEffectType.LegendaryAwakeningAmulet, 10, slot: 0);
+            await UseMainItemAsync(stack4261);
+
+            var normalAmuletItem = new Item
+            {
+                VNum = 4264,
+                Type = NoscorePocketType.Equipment,
+                ItemType = ItemType.Jewelery,
+                ItemSubType = 4,
+                EquipmentSlot = EquipmentType.Amulet,
+                Effect = ItemEffectType.Heroic,
+                EffectValue = 3,
+                Class = byte.MaxValue,
+                Sex = 0,
+            };
+            var normalAmulet = InventoryItemInstance.Create(
+                new WearableInstance(normalAmuletItem) { Amount = 1, DurabilityPoint = 3 },
+                _session.Character.CharacterId);
+            normalAmulet.Type = NoscorePocketType.Equipment;
+            normalAmulet.Slot = 0;
+            _session.Character.InventoryService[normalAmulet.ItemInstanceId] = normalAmulet;
+
+            await _handler.Handle(new ItemUsedEvent(_session, normalAmulet, new UseItemPacket
+            {
+                VisualType = VisualType.Player,
+                VisualId = _session.Character.CharacterId,
+                Type = PocketType.Equipment,
+                Slot = 0,
+                Mode = 1,
+                Parameter = 0,
+            }));
+
+            var worn = _session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear);
+            Assert.AreEqual((short?)4264, worn?.ItemInstance.ItemVNum);
+            Assert.AreEqual(0, _session.Character.InventoryService.CountItemInAnPocket(NoscorePocketType.Equipment));
+            Assert.AreEqual(10, _session.Character.InventoryService.CountItem(4261));
+        }
+
+        [TestMethod]
+        public async Task ActivatingStackableAmuletReturnsExistingNormalAmuletToEquipmentBag()
+        {
+            var normalAmuletItem = new Item
+            {
+                VNum = 4264,
+                Type = NoscorePocketType.Equipment,
+                ItemType = ItemType.Jewelery,
+                ItemSubType = 4,
+                EquipmentSlot = EquipmentType.Amulet,
+                Effect = ItemEffectType.Heroic,
+                EffectValue = 3,
+            };
+            var wornNormal = InventoryItemInstance.Create(
+                new WearableInstance(normalAmuletItem) { Amount = 1, DurabilityPoint = 3 },
+                _session.Character.CharacterId);
+            wornNormal.Type = NoscorePocketType.Wear;
+            wornNormal.Slot = (short)EquipmentType.Amulet;
+            _session.Character.InventoryService[wornNormal.ItemInstanceId] = wornNormal;
+
+            var stack4261 = CreateMainAmuletStack(4261, ItemEffectType.LegendaryAwakeningAmulet, 7, slot: 0);
+            await UseMainItemAsync(stack4261);
+
+            var worn = _session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear);
+            Assert.AreEqual((short?)4261, worn?.ItemInstance.ItemVNum);
+            Assert.AreEqual(1, _session.Character.InventoryService.CountItem(4264));
+            Assert.AreEqual(7, _session.Character.InventoryService.CountItem(4261));
+        }
+
+        private InventoryItemInstance CreateMainAmuletStack(short vnum, ItemEffectType effect, short amount, short slot)
+        {
+            var item = new Item
+            {
+                VNum = vnum,
+                Type = NoscorePocketType.Main,
+                ItemType = ItemType.Main,
+                ItemSubType = 0,
+                EquipmentSlot = EquipmentType.Amulet,
+                Effect = effect,
+                EffectValue = 3,
+                Class = byte.MaxValue,
+                Sex = 0,
+            };
+            var stack = InventoryItemInstance.Create(new ItemInstance(item) { Amount = amount }, _session.Character.CharacterId);
+            stack.Type = NoscorePocketType.Main;
+            stack.Slot = slot;
+            _session.Character.InventoryService[stack.ItemInstanceId] = stack;
+            return stack;
+        }
+
+        private Task UseMainItemAsync(InventoryItemInstance stack) =>
+            _handler.Handle(new ItemUsedEvent(_session, stack, new UseItemPacket
+            {
+                VisualType = VisualType.Player,
+                VisualId = _session.Character.CharacterId,
+                Type = PocketType.Main,
+                Slot = stack.Slot,
+                Mode = 0,
+                Parameter = 0,
+            }));
+
         private sealed class ItemInstanceForTest(short vnum) : NosCore.Data.Dto.ItemInstanceDto, IItemInstance
         {
             public new Guid Id { get; set; } = Guid.NewGuid();

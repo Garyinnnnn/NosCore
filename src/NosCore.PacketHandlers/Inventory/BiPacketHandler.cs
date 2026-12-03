@@ -8,6 +8,7 @@ using NosCore.Data.Enumerations;
 using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Infastructure;
 using NosCore.GameObject.Networking.ClientSession;
+using NosCore.GameObject.Services.EquipmentService;
 using NosCore.Packets.ClientPackets.Inventory;
 using NosCore.Packets.Enumerations;
 using NosCore.Packets.ServerPackets.UI;
@@ -63,9 +64,12 @@ namespace NosCore.PacketHandlers.Inventory
                     break;
 
                 case RequestDeletionType.Confirmed:
+                    var deletedVNum = clientSession.Character.InventoryService.LoadBySlotAndType(
+                        bIPacket.Slot, (NoscorePocketType)bIPacket.PocketType)?.ItemInstance.ItemVNum;
                     var item = clientSession.Character.InventoryService.DeleteFromTypeAndSlot(
                         (NoscorePocketType)bIPacket.PocketType, bIPacket.Slot);
                     await clientSession.SendPacketAsync(item.GeneratePocketChange(bIPacket.PocketType, bIPacket.Slot));
+                    await clientSession.Character.SyncStackableAmuletAsync(deletedVNum);
                     break;
                 default:
                     return;

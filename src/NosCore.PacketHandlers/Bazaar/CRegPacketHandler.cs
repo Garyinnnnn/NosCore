@@ -16,6 +16,7 @@ using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Infastructure;
 using NosCore.GameObject.InterChannelCommunication.Hubs.BazaarHub;
 using NosCore.GameObject.Networking.ClientSession;
+using NosCore.GameObject.Services.EquipmentService;
 using NosCore.GameObject.Services.InventoryService;
 using NosCore.GameObject.Services.NpcDialogService;
 using NosCore.GameObject.Services.ItemGenerationService.Item;
@@ -213,6 +214,7 @@ namespace NosCore.PacketHandlers.Bazaar
                     await clientSession.SendPacketAsync(left.GeneratePocketChange(
                         cRegPacket.Inventory == 4 ? PocketType.Equipment : (PocketType)cRegPacket.Inventory,
                         cRegPacket.Slot));
+                    await clientSession.Character.SyncStackableAmuletAsync(stack.ItemInstance.ItemVNum);
                     await clientSession.SendPacketAsync(clientSession.Character.GenerateGold());
                     await clientSession.SendPacketAsync(clientSession.Character.GenerateSayi(SayColorType.Yellow, Game18NConstString.ItemAddedToBazar));
                     await clientSession.SendPacketAsync(new MsgiPacket

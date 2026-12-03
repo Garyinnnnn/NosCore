@@ -38,8 +38,12 @@ namespace NosCore.GameObject.Messaging.Handlers.UseItem
         [UsedImplicitly]
         public async Task Handle(ItemUsedEvent evt)
         {
-            var itemType = evt.InventoryItem.ItemInstance.Item.ItemType;
-            if (itemType != ItemType.Weapon
+            var item = evt.InventoryItem.ItemInstance.Item;
+            var itemType = item.ItemType;
+            var isStackableAmulet = item.IsStackableMainAmulet()
+                && evt.InventoryItem.Type == NoscorePocketType.Main;
+            if (!isStackableAmulet
+                && itemType != ItemType.Weapon
                 && itemType != ItemType.Jewelery
                 && itemType != ItemType.Armor
                 && itemType != ItemType.Fashion
@@ -151,6 +155,20 @@ namespace NosCore.GameObject.Messaging.Handlers.UseItem
                 return;
             }
 
+            if (isStackableAmulet)
+            {
+                await ActivateStackableAmuletAsync(session, item);
+                return;
+            }
+
+            if (itemInstance.ItemInstance.Item.EquipmentSlot == EquipmentType.Amulet
+                && session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear)
+                    ?.ItemInstance?.Item.IsStackableMainAmulet() == true)
+            {
+                // 穿上一般裝備護符覆蓋主要格護符啟用狀態時，必須先清除代理，避免 swap 把代理換回裝備欄造成刷裝。
+                session.Character.InventoryService.DeleteFromTypeAndSlot(NoscorePocketType.Wear, EquipmentType.Amulet);
+            }
+
             session.Character.InventoryService.MoveInPocket(packet.Slot, packet.Type.ToNoscorePocketType(),
                 NoscorePocketType.Wear, (short)itemInstance.ItemInstance.Item.EquipmentSlot, true);
             var newItem = session.Character.InventoryService
@@ -205,6 +223,59 @@ namespace NosCore.GameObject.Messaging.Handlers.UseItem
             }
 
             await gameEvents.RaiseAsync(new ItemWornEvent(session.Character, itemInstance.ItemInstance.ItemVNum));
+        }
+
+        // 啟用主要格可疊加護符（4261／4262）：本體留在主要格保留數量顯示，只在護符格放一個啟用代理。
+        private async Task ActivateStackableAmuletAsync(Networking.ClientSession.ClientSession session, Item item)
+        {
+            var inventory = session.Character.InventoryService;
+            var existing = inventory.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear);
+            if (existing?.ItemInstance?.ItemVNum == item.VNum)
+            {
+                await session.SendPacketAsync(session.Character.GenerateEquipment());
+                await session.SendPacketAsync(session.Character.GenerateEff(39));
+                await session.SendPacketAsync(session.Character.GenerateAmuletBuff(clock));
+                return;
+            }
+
+            if (existing != null)
+            {
+                if (existing.ItemInstance.Item.IsStackableMainAmulet())
+                {
+                    inventory.DeleteFromTypeAndSlot(NoscorePocketType.Wear, EquipmentType.Amulet);
+                }
+                else
+                {
+                    var returned = inventory.MoveInPocket((short)EquipmentType.Amulet,
+                        NoscorePocketType.Wear, NoscorePocketType.Equipment);
+                    if (returned == null)
+                    {
+                        await session.SendPacketAsync(new MsgiPacket
+                        {
+                            Type = MessageType.Default,
+                            Message = Game18NConstString.NotEnoughSpace
+                        });
+                        return;
+                    }
+
+                    await session.SendPacketAsync(returned.GeneratePocketChange(returned.Type.ToPocketType(), returned.Slot));
+                }
+            }
+
+            inventory.AddItemToPocket(item.CreateStackableAmuletProxy(session.Character.CharacterId),
+                NoscorePocketType.Wear, (short)EquipmentType.Amulet);
+
+            await gameEvents.RaiseAsync(new MovementConditionChangedEvent(session.Character));
+            var fairy = inventory.LoadBySlotAndType(EquipmentType.Fairy, NoscorePocketType.Wear)?.ItemInstance as WearableInstance;
+            await session.SendPacketAsync(session.Character.GeneratePairy(fairy));
+            await vitalityService.RefreshAndNotifyAsync(session.Character);
+            await session.SendPacketAsync(session.Character.GenerateSc(battleStatsProvider));
+            await gameEvents.RaiseAsync(new MovementConditionChangedEvent(session.Character));
+            await session.SendPacketAsync(session.Character.GenerateEquipment());
+            await session.Character.MapInstance.SendPacketAsync(session.Character.GenerateEq());
+            await session.SendPacketAsync(session.Character.GenerateEff(39));
+            await session.SendPacketAsync(session.Character.GenerateAmuletBuff(clock));
+            await gameEvents.RaiseAsync(new ItemWornEvent(session.Character, item.VNum));
         }
     }
 }

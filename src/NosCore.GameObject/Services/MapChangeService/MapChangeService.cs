@@ -258,7 +258,7 @@ namespace NosCore.GameObject.Services.MapChangeService
                 await session.SendPacketAsync(character.GeneratePairy(fairy));
                 await session.SendPacketAsync(character.GenerateMinipet());
                 var amulet = character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear)?.ItemInstance;
-                if (amulet is not null && (amulet.DurabilityPoint > 0 || amulet.ItemDeleteTime is not null))
+                if (amulet is not null && (amulet.Item.IsStackableMainAmulet() || amulet.DurabilityPoint > 0 || amulet.ItemDeleteTime is not null))
                 {
                     // 登入及換圖時補送身上護符的 Card 62 狀態圖示與剩餘次數／時間。
                     await session.SendPacketAsync(character.GenerateAmuletBuff(clock));

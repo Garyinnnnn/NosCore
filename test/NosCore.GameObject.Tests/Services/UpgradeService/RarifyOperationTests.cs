@@ -943,6 +943,125 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
                 .And(TheExpiredAmuletMessageShouldBeSent)
                 .ExecuteAsync();
         }
+
+        [TestMethod]
+        public async Task ActiveStackable4261ConsumesMainStackAndKeepsWearActive()
+        {
+            ChampionWearableAtRarity_(3);
+            TheItemIsBoundToTheGambler();
+            ActivateStackableMainAmulet(LegendaryAmuletVNum, ItemEffectType.LegendaryAwakeningAmulet, amount: 3);
+            MaterialsInInventory();
+            CharacterHasGold_(100_000L);
+            NextRollWillBe_(0.30);
+
+            await UnprotectedRarifyIsExecuted();
+
+            Assert.AreEqual(2, _session.Character.InventoryService.CountItem(LegendaryAmuletVNum));
+            Assert.IsNotNull(_session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
+            Assert.IsTrue(_result.OfType<NosCore.Packets.ServerPackets.Inventory.IvnPacket>()
+                .Any(p => p.Type == PocketType.Main && p.IvnSubPackets?.Any(s => s?.VNum == LegendaryAmuletVNum && s.RareAmount == 2) == true));
+            var buff = _result.OfType<NosCore.Packets.ServerPackets.Battle.BfPacket>().LastOrDefault();
+            Assert.IsNotNull(buff?.Buff);
+            Assert.AreEqual((short)62, buff.Buff.BuffId);
+            Assert.AreEqual(2, buff.Buff.ChargeValue);
+            TheLegendaryOptionsShouldHaveBeenRolledForRare_(3);
+            NoExpiredAmuletMessageShouldBeSent();
+        }
+
+        [TestMethod]
+        public async Task ActiveStackable4261AutoUnequipsWearSlotAndStopsChainWhenMainStackReachesZero()
+        {
+            MinRareOnNpcUpgradeIs_(8);
+            World.WorldConfiguration.Value.AutoRefillAmuletVNums = [];
+            ChampionWearableAtRarity_(3);
+            TheItemIsBoundToTheGambler();
+            ActivateStackableMainAmulet(LegendaryAmuletVNum, ItemEffectType.LegendaryAwakeningAmulet, amount: 1);
+            MaterialsInInventory();
+            CharacterHasGold_(100_000L);
+            // 第一輪骰到 R3 (< 目標 R8)，堆疊歸零自動卸除護符格後必須立即停手，不可繼續裸衝毀裝。
+            NextRollsWillBe_(0.30, 0.99);
+
+            await UnprotectedRarifyIsExecuted();
+
+            Assert.AreEqual(0, _session.Character.InventoryService.CountItem(LegendaryAmuletVNum));
+            Assert.IsNull(_session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
+            Assert.AreEqual((sbyte)3, _wearable.ItemInstance.Rare);
+            Assert.IsNotNull(_session.Character.InventoryService.LoadBySlotAndType(_wearable.Slot, _wearable.Type));
+            TheExpiredAmuletMessageShouldBeSent();
+        }
+
+        [TestMethod]
+        public async Task ActiveStackable4261AutoRefillsMainStackAndKeepsWearActiveWhenListed()
+        {
+            World.WorldConfiguration.Value.AutoRefillAmuletVNums = [LegendaryAmuletVNum];
+            var generation = World.Freeze<Mock<IItemGenerationService>>();
+            generation.Setup(g => g.Create(LegendaryAmuletVNum)).Returns(() => new ItemInstance(StackableAmuletItem(LegendaryAmuletVNum, ItemEffectType.LegendaryAwakeningAmulet))
+            {
+                Amount = 1,
+            });
+            _unprotected = World.Create<RarifyOperation>();
+
+            ChampionWearableAtRarity_(3);
+            TheItemIsBoundToTheGambler();
+            ActivateStackableMainAmulet(LegendaryAmuletVNum, ItemEffectType.LegendaryAwakeningAmulet, amount: 1);
+            MaterialsInInventory();
+            CharacterHasGold_(100_000L);
+            NextRollWillBe_(0.30);
+
+            await UnprotectedRarifyIsExecuted();
+
+            Assert.AreEqual(3, _session.Character.InventoryService.CountItem(LegendaryAmuletVNum));
+            Assert.IsNotNull(_session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
+            NoExpiredAmuletMessageShouldBeSent();
+        }
+
+        [TestMethod]
+        public async Task ActiveStackable4262ConsumesMainStackRollsShellsAndAutoUnequipsAtZero()
+        {
+            World.WorldConfiguration.Value.AutoRefillAmuletVNums = [];
+            ChampionWearableAtRarity_(0);
+            ActivateStackableMainAmulet(ChampionAmuletVNum, ItemEffectType.RandomHeroic, amount: 2);
+            MaterialsInInventory();
+            CharacterHasGold_(100_000L);
+            NextRollsWillBe_(0.0130, 0.0130);
+
+            await UnprotectedRarifyIsExecuted();
+            Assert.AreEqual(1, _session.Character.InventoryService.CountItem(ChampionAmuletVNum));
+            Assert.IsNotNull(_session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
+            TheLegendaryOptionsShouldHaveBeenRolledForRare_(8);
+
+            await UnprotectedRarifyIsExecuted();
+            Assert.AreEqual(0, _session.Character.InventoryService.CountItem(ChampionAmuletVNum));
+            Assert.IsNull(_session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
+            TheExpiredAmuletMessageShouldBeSent();
+        }
+
+        private static Item StackableAmuletItem(short vnum, ItemEffectType effect) => new()
+        {
+            VNum = vnum,
+            Type = NoscorePocketType.Main,
+            ItemType = ItemType.Main,
+            ItemSubType = 0,
+            EquipmentSlot = EquipmentType.Amulet,
+            Effect = effect,
+            EffectValue = 3,
+        };
+
+        private void ActivateStackableMainAmulet(short vnum, ItemEffectType effect, short amount)
+        {
+            World.WorldConfiguration.Value.BackpackSize = Math.Max(World.WorldConfiguration.Value.BackpackSize, (byte)10);
+            var item = StackableAmuletItem(vnum, effect);
+            var stack = InventoryItemInstance.Create(new ItemInstance(item) { Amount = amount }, _session.Character.CharacterId);
+            stack.Type = NoscorePocketType.Main;
+            stack.Slot = 2;
+            _session.Character.InventoryService[stack.ItemInstanceId] = stack;
+
+            var proxy = NosCore.GameObject.Services.EquipmentService.StackableAmuletExtensions
+                .CreateStackableAmuletProxy(item, _session.Character.CharacterId);
+            proxy.Type = NoscorePocketType.Wear;
+            proxy.Slot = (short)EquipmentType.Amulet;
+            _session.Character.InventoryService[proxy.ItemInstanceId] = proxy;
+        }
         // --- Givens ---
 
         private const short ChampionAmuletVNum = 4262;
