@@ -72,6 +72,7 @@ MaxRareOnNpcUpgrade: 8
 # 護符用完（Effect 次數耗盡）後自動補上並穿上新一件嘅 vnum 清單；留空＝官服行為。4262＝勇者祝福護符（隨機）。
 AutoRefillAmuletVNums:
   - 4262
+  - 4261
 AllClassAvailableOnCreate: false
 # Each channel runs its own events. An event starts at the listed times of day (At), or every
 # Every from midnight shifted by Offset; its countdown runs before. A GM can start one with $Event.

@@ -259,7 +259,14 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         var state = ctx.Data<RarifyRollState>();
         if (state.LegendaryAmulet is { } legendary)
         {
+            var vnum = legendary.ItemInstance.ItemVNum;
             state.LegendaryExpired = SpendAmuletUse(session, legendary);
+            if (state.LegendaryExpired)
+            {
+                // 用完就接下一個：背包仲有同款就由下一次衝裝直接接上；冇就按 AutoRefillAmuletVNums 補一件新嘅入背包。
+                state.LegendaryHasNext = CarriedLegendaryAmulet(session) is not null;
+                state.LegendaryRefilled = state.LegendaryHasNext ? null : RefillCarriedAmulet(session, vnum);
+            }
         }
         else if (state.RisingAmulet is { } rising)
         {
@@ -283,7 +290,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         {
             await AnnounceRefilledAmuletAsync(session, playerPackets);
         }
-        else if (state.AmuletExpired || state.LegendaryExpired)
+        else if (state.AmuletExpired || (state.LegendaryExpired && !state.LegendaryHasNext && state.LegendaryRefilled is null))
         {
             await AnnounceExpiredAmuletAsync(session, playerPackets);
         }
@@ -313,6 +320,21 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         var placed = inventory.AddItemToPocket(InventoryItemInstance.Create(fresh, session.Character.CharacterId),
             NoscorePocketType.Wear, (short)EquipmentType.Amulet);
         return placed is { Count: > 0 };
+    }
+
+    // 同 TryRefillAmulet，但新一件放入背包（傳奇覺醒符咒係背包攜帶型），回傳新物品供刷新背包。
+    private InventoryItemInstance? RefillCarriedAmulet(ClientSession session, short vnum)
+    {
+        if (!worldConfiguration.Value.AutoRefillAmuletVNums.Contains(vnum))
+        {
+            return null;
+        }
+
+        var fresh = itemGeneration.Create(vnum);
+        fresh.BoundCharacterId = session.Character.CharacterId;
+        var placed = session.Character.InventoryService.AddItemToPocket(
+            InventoryItemInstance.Create(fresh, session.Character.CharacterId));
+        return placed is { Count: > 0 } ? placed[0] : null;
     }
 
     private bool SavedByAmulet(UpgradeContext ctx, UpgradeOutcome outcome) =>
@@ -369,6 +391,10 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         {
             yield return (state.LegendaryExpired ? null : legendary)
                 .GeneratePocketChange(legendary.Type.ToPocketType(), legendary.Slot);
+            if (state.LegendaryRefilled is { } fresh)
+            {
+                yield return fresh.GeneratePocketChange(fresh.Type.ToPocketType(), fresh.Slot);
+            }
         }
     }
 
@@ -446,6 +472,10 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         public InventoryItemInstance? LegendaryAmulet { get; }
 
         public bool LegendaryExpired { get; set; }
+
+        public bool LegendaryHasNext { get; set; }
+
+        public InventoryItemInstance? LegendaryRefilled { get; set; }
 
         public bool AmuletExpired { get; set; }
 

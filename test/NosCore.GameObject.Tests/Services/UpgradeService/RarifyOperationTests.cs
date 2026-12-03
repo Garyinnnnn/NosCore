@@ -767,6 +767,56 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
                 .ExecuteAsync();
         }
 
+        [TestMethod]
+        public async Task AListedLegendaryAmuletIsReplacedInTheBagAfterItsLastUse()
+        {
+            await new Spec("A listed Legendary Awakening Amulet is replaced by a fresh one in the bag after its last use")
+                .Given(LegendaryRefillIsEnabled)
+                .And(ChampionWearableAtRarity_, (sbyte)3)
+                .And(TheItemIsBoundToTheGambler)
+                .And(LegendaryAmuletWith_UsesIsCarried_, 1)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.30)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(TheLegendaryAmuletShouldHave_UsesLeft, 3)
+                .And(NoExpiredAmuletMessageShouldBeSent)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task ASecondCarriedLegendaryAmuletTakesOverAfterTheLastUse()
+        {
+            await new Spec("With two Legendary Awakening Amulets carried, the second takes over without an expiry message")
+                .Given(ChampionWearableAtRarity_, (sbyte)3)
+                .And(TheItemIsBoundToTheGambler)
+                .And(LegendaryAmuletWith_UsesIsCarried_, 1)
+                .And(LegendaryAmuletWith_UsesIsCarriedInSlot_, 1, (short)2)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.30)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(OneLegendaryAmuletShouldBeCarried)
+                .And(NoExpiredAmuletMessageShouldBeSent)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task AnUnlistedLegendaryAmuletIsNotReplaced()
+        {
+            await new Spec("A Legendary Awakening Amulet outside the refill list is gone after its last use and says so")
+                .Given(AutoRefillIsEnabledFor_, (short)1)
+                .And(ChampionWearableAtRarity_, (sbyte)3)
+                .And(TheItemIsBoundToTheGambler)
+                .And(LegendaryAmuletWith_UsesIsCarried_, 1)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.30)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(NoLegendaryAmuletShouldBeCarried)
+                .And(TheExpiredAmuletMessageShouldBeSent)
+                .ExecuteAsync();
+        }
         // --- Givens ---
 
         private const short ChampionAmuletVNum = 4262;
@@ -842,6 +892,46 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
 
         private void RingAtRarity_(sbyte rare) => PlaceWearable(rare, EquipmentType.Ring);
 
+        private void LegendaryRefillIsEnabled()
+        {
+            World.WorldConfiguration.Value.AutoRefillAmuletVNums = new List<short> { LegendaryAmuletVNum };
+            var generation = World.Freeze<Mock<IItemGenerationService>>();
+            generation.Setup(g => g.Create(LegendaryAmuletVNum)).Returns(() => new WearableInstance(
+                new Item
+                {
+                    VNum = LegendaryAmuletVNum,
+                    Type = NoscorePocketType.Equipment,
+                    ItemType = ItemType.Jewelery,
+                    EquipmentSlot = EquipmentType.Amulet,
+                    Effect = ItemEffectType.LegendaryAwakeningAmulet,
+                    EffectValue = 3,
+                },
+                new Mock<ILogger<WearableInstance>>().Object, World.LogLanguageLocalizer)
+            {
+                ItemVNum = LegendaryAmuletVNum,
+                Amount = 1,
+                DurabilityPoint = 3,
+            });
+            _unprotected = World.Create<RarifyOperation>();
+            _protected = World.Create<RarifyProtectedOperation>();
+        }
+
+        private void LegendaryAmuletWith_UsesIsCarriedInSlot_(int uses, short slot)
+        {
+            LegendaryAmuletWith_UsesIsCarried_(uses);
+            var added = _session.Character.InventoryService.GetAll()
+                .Where(i => i.ItemInstance.Item.VNum == LegendaryAmuletVNum).Last();
+            added.Slot = slot;
+        }
+
+        private void OneLegendaryAmuletShouldBeCarried() => Assert.AreEqual(1, _session.Character.InventoryService
+            .GetAll().Count(i => i.ItemInstance.Item.VNum == LegendaryAmuletVNum));
+
+        private void TheExpiredAmuletMessageShouldBeSent() => Assert.IsTrue(_result
+            .OfType<NosCore.Packets.ServerPackets.Chats.SayiPacket>().Any(s => s.Message == Game18NConstString.AmuletExpired));
+
+        private void NoExpiredAmuletMessageShouldBeSent() => Assert.IsFalse(_result
+            .OfType<NosCore.Packets.ServerPackets.Chats.SayiPacket>().Any(s => s.Message == Game18NConstString.AmuletExpired));
         private void LegendaryAmuletWith_UsesIsCarried_(int uses)
         {
             var item = new Item
