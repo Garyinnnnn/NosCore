@@ -107,16 +107,25 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     private const int MaxChainRounds = 200;
 
     // world.yml MinRareOnNpcUpgrade：衝裝下限（目標 rare）。0＝關閉（官服，一擊一輪）。
-    // 普通裝備最高只能到 rare 7，所以下限對非勇者裝會封頂喺 7，否則永遠達唔到。
-    private sbyte TargetRare(WearableInstance wearable) =>
-        (sbyte)Math.Min((int)worldConfiguration.Value.MinRareOnNpcUpgrade, wearable.Item.IsHeroic ? MaxRarity : MaxRarity - 1);
+    // 只有勇者裝搭配可達 R8 的護符（傳奇覺醒 4261、勇者護符、或背包內勇者升稀護符）才可衝到 R8；
+    // 其餘情況最高只能到 R7，因此將下限封頂在 7，避免空燒材料直到 200 輪上限。
+    private sbyte TargetRare(WearableInstance wearable, RarifyRollState state)
+    {
+        var canReachMax = wearable.Item.IsHeroic
+            && (state.LegendaryAmulet is not null
+                || state.RisingAmulet is not null
+                || (state.Amulet is { } worn && IsChampionAmulet(worn)));
+        return (sbyte)Math.Min((int)worldConfiguration.Value.MinRareOnNpcUpgrade,
+            canReachMax ? MaxRarity : MaxRarity - 1);
+    }
 
-    // 玩家按一次就連續衝，直至 rare 達到下限先停；毀裝、買唔起材料／金幣、被護符規則拒絕都會停。
+    // 玩家按一次就連續衝，直至 rare 達到下限先停；毀裝、買唔起材料／金幣、護符用完且無自動補上、或被護符規則拒絕都會停。
     // 每輪都係完整一輪（扣料、扣金、骰點），只係唔使玩家逐次再按。
     public override async Task<IReadOnlyList<IPacket>> ExecuteAsync(ClientSession session, UpgradePacket packet)
     {
+        var startedWithAmulet = WornBettingAmulet(session) is not null;
         var packets = new List<IPacket>(await base.ExecuteAsync(session, packet));
-        for (var round = 1; round < MaxChainRounds && ShouldChain(session, packet); round++)
+        for (var round = 1; round < MaxChainRounds && ShouldChain(session, packet, startedWithAmulet); round++)
         {
             // 只保留最後一輪嘅關閉視窗封包。
             packets.RemoveAll(p => p is ShopEndPacket);
@@ -126,18 +135,27 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         return packets;
     }
 
-    private bool ShouldChain(ClientSession session, UpgradePacket packet)
+    private bool ShouldChain(ClientSession session, UpgradePacket packet, bool startedWithAmulet)
     {
         if (worldConfiguration.Value.MinRareOnNpcUpgrade == 0 || TryReject(session, packet) is not null)
         {
             return false;
         }
 
+        // 若原本靠身上護符防爆（非保護卷且未自動補上），護符用完消失後即停，避免下一輪裸衝毀裝。
+        if (startedWithAmulet && !IsProtected && WornBettingAmulet(session) is null)
+        {
+            return false;
+        }
+
         var ctx = TryPrepareContext(session, packet);
-        // 傳奇覺醒符咒係刻意嘅單次重擲，唔連衝（否則會一次過燒晒符咒同殼屬性）。
-        return ctx?.Source.ItemInstance is WearableInstance wearable
-            && ctx.Data<RarifyRollState>().LegendaryAmulet is null
-            && wearable.Rare < TargetRare(wearable)
+        if (ctx?.Source.ItemInstance is not WearableInstance wearable)
+        {
+            return false;
+        }
+
+        var state = ctx.Data<RarifyRollState>();
+        return wearable.Rare < TargetRare(wearable, state)
             && CanAfford(session, ctx, out _);
     }
 

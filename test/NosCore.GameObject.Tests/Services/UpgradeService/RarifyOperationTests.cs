@@ -428,19 +428,77 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
-        public async Task ALegendaryAmuletIsNeverChainedByTheMinimumRare()
+        public async Task ALegendaryAmuletChainsUntilMinimumRareIsReached()
         {
-            await new Spec("A Legendary Awakening Amulet re-rolls once per press even when a minimum rare is set")
+            await new Spec("With MinRare=8 a Legendary Awakening Amulet keeps chaining past R1 and across auto-refill until reaching rare 8")
                 .Given(MinRareOnNpcUpgradeIs_, (byte)8)
-                .And(ChampionWearableAtRarity_, (sbyte)3)
-                .And(TheItemIsBoundToTheGambler)
+                .And(LegendaryRefillIsEnabled)
+                .And(ChampionWearableAtRarity_, (sbyte)0)
                 .And(LegendaryAmuletWith_UsesIsWorn_, 3)
                 .And(MaterialsInInventory)
                 .And(CharacterHasGold_, 100_000L)
-                .And(NextRollWillBe_, 0.30)
+                .And(NextRollsAre_, new[] { 0.05, 0.25, 0.50, 0.95 })
                 .WhenAsync(UnprotectedRarifyIsExecuted)
-                .Then(WearableRarityShouldBe_, (sbyte)3)
+                .Then(WearableRarityShouldBe_, (sbyte)8)
+                .And(TheWearableShouldBeBoundToTheGambler)
                 .And(TheLegendaryAmuletShouldHave_UsesLeft, 2)
+                .And(GoldShouldBe_, 98_000L)
+                .And(CellonRemainingShouldBe_, (short)80)
+                .And(TheLegendaryOptionsShouldHaveBeenRolledForRare_, (sbyte)8)
+                .And(ExactlyOneShopEndShouldBeReturned)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task ALegendaryAmuletChainStopsWhenAmuletExpiresWithoutAutoRefill()
+        {
+            await new Spec("Without auto-refill a chained gamble stops once the Legendary Awakening Amulet expires so the item is not destroyed")
+                .Given(MinRareOnNpcUpgradeIs_, (byte)8)
+                .And(ChampionWearableAtRarity_, (sbyte)0)
+                .And(LegendaryAmuletWith_UsesIsWorn_, 1)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollsWillBe_, 0.05, 0.90)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)1)
+                .And(NoLegendaryAmuletShouldBeCarried)
+                .And(GoldShouldBe_, 99_500L)
+                .And(TheExpiredAmuletMessageShouldBeSent)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task ALegendaryAmuletChainStopsAtTheRoundCap()
+        {
+            await new Spec("With MinRare=8 a Legendary Awakening Amulet chain stops after the 200-round cap when rare 8 is never rolled")
+                .Given(MinRareOnNpcUpgradeIs_, (byte)8)
+                .And(LegendaryRefillIsEnabled)
+                .And(ChampionWearableAtRarity_, (sbyte)0)
+                .And(LegendaryAmuletWith_UsesIsWorn_, 3)
+                .And(CellonInInventory_, (short)2_000)
+                .And(CharacterHasGold_, 200_000L)
+                .And(NextRollWillBe_, 0.05)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)1)
+                .And(GoldShouldBe_, 100_000L)
+                .And(CellonRemainingShouldBe_, (short)1_000)
+                .And(ExactlyOneShopEndShouldBeReturned)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task AChampionItemWithoutAnR8AmuletStopsAtSevenWhenMinimumIsEight()
+        {
+            await new Spec("A champion item without an R8-capable amulet stops at rare 7 even when MinRare is 8")
+                .Given(MinRareOnNpcUpgradeIs_, (byte)8)
+                .And(ChampionWearableAtRarity_, (sbyte)0)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollsWillBe_, 0.30, 0.02)
+                .WhenAsync(ProtectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)7)
+                .And(GoldShouldBe_, 99_000L)
+                .And(CellonRemainingShouldBe_, (short)90)
                 .ExecuteAsync();
         }
         [TestMethod]
@@ -1058,6 +1116,8 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
 
         private void CellonInInventoryNoScroll() => AddStack(CellonVNum, 100, slot: 0);
 
+        private void CellonInInventory_(short amount) => AddStack(CellonVNum, amount, slot: 0);
+
         private void AddStack(short vnum, short amount, short slot)
         {
             var inst = InventoryItemInstance.Create(
@@ -1072,9 +1132,11 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
 
         private void NextRollWillBe_(double roll) => _random.Setup(r => r.NextDouble()).Returns(roll);
 
-        private void NextRollsWillBe_(double first, double second)
+        private void NextRollsWillBe_(double first, double second) => NextRollsAre_([first, second]);
+
+        private void NextRollsAre_(double[] rolls)
         {
-            var queue = new Queue<double>(new[] { first, second });
+            var queue = new Queue<double>(rolls);
             _random.Setup(r => r.NextDouble()).Returns(() => queue.Count > 1 ? queue.Dequeue() : queue.Peek());
         }
 
