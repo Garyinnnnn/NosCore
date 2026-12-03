@@ -57,7 +57,7 @@ public abstract class UpgradeOperation(IRandomProvider random, IGameLanguageLoca
 
     public virtual NpcService? Service => null;
 
-    public async Task<IReadOnlyList<IPacket>> ExecuteAsync(ClientSession session, UpgradePacket packet)
+    public virtual async Task<IReadOnlyList<IPacket>> ExecuteAsync(ClientSession session, UpgradePacket packet)
     {
         if (session.Character.InExchangeOrShop)
         {
@@ -207,7 +207,7 @@ public abstract class UpgradeOperation(IRandomProvider random, IGameLanguageLoca
     protected virtual Game18NConstString MsgMessageFor(UpgradeOutcome outcome) =>
         SayMessageFor(outcome);
 
-    private static bool CanAfford(ClientSession session, UpgradeContext ctx, [NotNullWhen(false)] out InfoiPacket? rejection)
+    protected static bool CanAfford(ClientSession session, UpgradeContext ctx, [NotNullWhen(false)] out InfoiPacket? rejection)
     {
         rejection = null;
         if (session.Character.Gold < ctx.GoldCost)

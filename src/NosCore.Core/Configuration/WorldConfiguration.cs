@@ -142,10 +142,11 @@ namespace NosCore.Core.Configuration
         [Range(1, 1000)]
         public int EquipmentUpgradeSuccessPercent { get; set; } = 100;
 
-        // NPC 衝裝（rarify）稀有度上限：裝備一旦達此 rare 就唔能再衝（唔收費、唔毀裝），亦唔會再骰出更高嘅 rare。
-        // 官服 8（勇者裝可到 rare 8）；設 7 即衝到 rare 7 就停；最低 1。
-        [Range(1, 8)]
-        public byte MaxRareOnNpcUpgrade { get; set; } = 8;
+        // NPC 衝裝（rarify）下限／目標 rare：按一次會連續衝，直至裝備 rare 達到此值先停。
+        // 0＝關閉（官服，一擊一輪）；普通裝備最高 rare 7，故對非勇者裝封頂 7。
+        // 注意：冇保護卷軸／護符時，失敗會毀裝並中止連衝。
+        [Range(0, 8)]
+        public byte MinRareOnNpcUpgrade { get; set; }
 
         // 護符用完（Effect 次數耗盡）後自動補上新一件並重新穿上嘅 vnum 清單（官服留空＝唔補）。
         // 例：[4262]＝勇者祝福護符（隨機）用完會自動補一件 4262。
