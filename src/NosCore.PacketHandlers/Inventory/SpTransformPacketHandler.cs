@@ -8,6 +8,7 @@ using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Infastructure;
 using NosCore.GameObject.Networking.ClientSession;
 using NosCore.GameObject.Services.BattleService;
+using NosCore.GameObject.Services.EquipmentService;
 using NosCore.GameObject.Services.ItemInfoService;
 using NosCore.GameObject.Services.TransformationService;
 using NosCore.Packets.ClientPackets.Specialists;
@@ -18,7 +19,8 @@ using System.Threading.Tasks;
 namespace NosCore.PacketHandlers.Inventory
 {
     public class SpTransformPacketHandler(ISpecialistTransformationService specialistTransformationService,
-            IItemInfoService itemInfoService, IBattleStatsProvider battleStatsProvider)
+            IItemInfoService itemInfoService, IBattleStatsProvider battleStatsProvider,
+            IEquipmentStatsService equipmentStatsService)
         : PacketHandler<SpTransformPacket>, IWorldPacketHandler
     {
         public override Task ExecuteAsync(SpTransformPacket spTransformPacket, ClientSession clientSession)
@@ -72,7 +74,8 @@ namespace NosCore.PacketHandlers.Inventory
                     });
                     break;
                 case SpecialistPointsSpent(var card):
-                    await clientSession.SendPacketAsync(itemInfoService.GenerateInfo(card));
+                    var boost = equipmentStatsService.ResolveShellBoost(clientSession.Character);
+                    await clientSession.SendPacketAsync(itemInfoService.GenerateInfo(card, boost));
                     await clientSession.SendPacketAsync(clientSession.Character.GenerateSc(battleStatsProvider));
                     break;
             }

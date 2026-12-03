@@ -469,6 +469,77 @@ namespace NosCore.GameObject.Tests.Services.BattleService
             Completion: new TaskCompletionSource<HitOutcome>(TaskCreationOptions.RunContinuationsAsynchronously),
             Cancellation: CancellationToken.None);
 
+        [TestMethod]
+        public async Task PvpMpProtectionBlocksWeaponShellMpDrain()
+        {
+            World = await TestWorld.CreateAsync();
+            var attacker = await World.CreateSessionAsync();
+            var defender = await World.CreateSessionAsync();
+            defender.Character.MaxHp = 1000;
+            defender.Character.Hp = 1000;
+            defender.Character.MaxMp = 500;
+            defender.Character.Mp = 500;
+            IAliveEntity attackerEntity = attacker.Character;
+            IAliveEntity defenderEntity = defender.Character;
+
+            var calc = new Mock<IDamageCalculator>();
+            calc.Setup(c => c.Calculate(It.IsAny<CombatStats>(), It.IsAny<CombatStats>(), It.IsAny<SkillInfo>()))
+                .Returns(new DamageResult(100, SuPacketHitMode.SuccessAttack));
+            var stats = new Mock<IBattleStatsProvider>();
+            stats.Setup(s => s.GetStats(attackerEntity)).Returns(new CombatStats
+            {
+                IsPlayer = true, PvpShell = new PvpShellStats(MpDrain: 50),
+            });
+            stats.Setup(s => s.GetStats(defenderEntity)).Returns(new CombatStats
+            {
+                IsPlayer = true, PvpShell = new PvpShellStats(PvpProtectMp: true),
+            });
+
+            var queue = new HitQueue(calc.Object, stats.Object, new Mock<IBuffService>().Object,
+                new Mock<IRegenerationService>().Object, new Mock<IVitalityService>().Object,
+                new Mock<IOnHitBuffService>().Object, new Mock<IDamageLeechService>().Object,
+                ManaShieldMock.Shieldless(), new Mock<IAggroService>().Object, new RandomProvider(),
+                new Mock<ILogger<HitQueue>>().Object, new Mock<ILogLanguageLocalizer<LogLanguageKey>>().Object);
+
+            await queue.EnqueueAsync(Request(attackerEntity, defenderEntity));
+
+            Assert.AreEqual(500, defender.Character.Mp);
+        }
+
+        [TestMethod]
+        public async Task RecoverDamageTakenAsHpArmorShellHealsSurvivingDefender()
+        {
+            World = await TestWorld.CreateAsync();
+            var attacker = await World.CreateSessionAsync();
+            var defender = await World.CreateSessionAsync();
+            defender.Character.MaxHp = 1000;
+            defender.Character.Hp = 1000;
+            IAliveEntity attackerEntity = attacker.Character;
+            IAliveEntity defenderEntity = defender.Character;
+
+            var calc = new Mock<IDamageCalculator>();
+            calc.Setup(c => c.Calculate(It.IsAny<CombatStats>(), It.IsAny<CombatStats>(), It.IsAny<SkillInfo>()))
+                .Returns(new DamageResult(500, SuPacketHitMode.SuccessAttack));
+            var stats = new Mock<IBattleStatsProvider>();
+            stats.Setup(s => s.GetStats(attackerEntity)).Returns(new CombatStats { IsPlayer = true });
+            stats.Setup(s => s.GetStats(defenderEntity)).Returns(new CombatStats
+            {
+                IsPlayer = true, RecoverDamageTakenAsHpPercent = 50,
+            });
+
+            var queue = new HitQueue(calc.Object, stats.Object, new Mock<IBuffService>().Object,
+                new Mock<IRegenerationService>().Object, new Mock<IVitalityService>().Object,
+                new Mock<IOnHitBuffService>().Object, new Mock<IDamageLeechService>().Object,
+                ManaShieldMock.Shieldless(), new Mock<IAggroService>().Object, new RandomProvider(),
+                new Mock<ILogger<HitQueue>>().Object, new Mock<ILogLanguageLocalizer<LogLanguageKey>>().Object);
+
+            var outcome = await queue.EnqueueAsync(Request(attackerEntity, defenderEntity));
+
+            // PvP 減半後傷害 250，50% / 5 = 10% → 回血 25 → 1000 - 250 + 25 = 775。
+            Assert.AreEqual(775, defender.Character.Hp);
+            Assert.AreEqual(775, outcome.HpLeft);
+        }
+
         private static HitQueue BuildQueue(Action<MutableDamage> configure)
         {
             var damageTemplate = new MutableDamage { Damage = 0, HitMode = SuPacketHitMode.SuccessAttack };

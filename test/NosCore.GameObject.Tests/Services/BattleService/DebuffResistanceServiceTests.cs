@@ -138,5 +138,27 @@ namespace NosCore.GameObject.Tests.Services.BattleService
 
             Assert.AreEqual(0, Modifier(new CardDto { CardId = 8, Level = 1, BuffType = BuffType.Good, Kind = CardKind.General }));
         }
+
+        [TestMethod]
+        public void ArmorShellDebuffResistancesCoverClassicAndShellCards()
+        {
+            Equipment.Setup(e => e.Resolve(It.IsAny<IAliveEntity>())).Returns(EquipmentStats.None with
+            {
+                DebuffResistance = new ShellDebuffResistance(
+                    AllNegativeEffects: 50,
+                    AllBleeding: 40,
+                    Freeze: 30),
+            });
+
+            var shellBleeding = new CardDto { CardId = 190, GroupId = 122, Level = 2, BuffType = BuffType.Bad, Kind = CardKind.Disease };
+            var shellFreeze = new CardDto { CardId = 200, GroupId = 125, Level = 2, BuffType = BuffType.Bad, Kind = CardKind.Magic };
+
+            // 1 - (1 - 0.5) * (1 - 0.4) = 70%
+            Assert.AreEqual(-70, Modifier(shellBleeding));
+            // 1 - (1 - 0.5) * (1 - 0.3) = 65%
+            Assert.AreEqual(-65, Modifier(shellFreeze));
+            // 一般負面受全負面 50% 保護
+            Assert.AreEqual(-50, Modifier(Blackout));
+        }
     }
 }

@@ -155,11 +155,31 @@ public sealed class EquipmentStatsService(
                     MapBossDamagePercent = stats.MapBossDamagePercent
                         + options.Where(o => o.WeaponShell() == WeaponShellOptionType.IncreasedDamageToMapBosses).Sum(o => o.Value),
                     PvpShell = AddPvpShell(stats.PvpShell, options),
+                    HpRecoveryPerKill = Math.Max(stats.HpRecoveryPerKill,
+                        MaxWeaponOption(options, WeaponShellOptionType.HpRecoveryPerKill)),
+                    MpRecoveryPerKill = Math.Max(stats.MpRecoveryPerKill,
+                        MaxWeaponOption(options, WeaponShellOptionType.MpRecoveryPerKill)),
                 };
             }
             else if (piece.Item.EquipmentSlot is EquipmentType.Armor)
             {
-                bcards.AddRange(Options(piece).Select(ArmorShellBCard).OfType<BCardDto>());
+                var options = Options(piece);
+                bcards.AddRange(options.Select(ArmorShellBCard).OfType<BCardDto>());
+                stats = stats with
+                {
+                    PvpShell = AddArmorPvpShell(stats.PvpShell, options),
+                    HpRecoveryWhileRestingPercent = stats.HpRecoveryWhileRestingPercent
+                        + SumArmorOption(options, ArmorShellOptionType.IncreasedHpRecoveryWhileResting),
+                    NaturalHpRecoveryPercent = stats.NaturalHpRecoveryPercent
+                        + SumArmorOption(options, ArmorShellOptionType.IncreasedNaturalHpRecovery),
+                    MpRecoveryWhileRestingPercent = stats.MpRecoveryWhileRestingPercent
+                        + SumArmorOption(options, ArmorShellOptionType.IncreasedMpRecoveryWhileResting),
+                    NaturalMpRecoveryPercent = stats.NaturalMpRecoveryPercent
+                        + SumArmorOption(options, ArmorShellOptionType.IncreasedNaturalMpRecovery),
+                    RecoverDamageTakenAsHpPercent = stats.RecoverDamageTakenAsHpPercent
+                        + SumArmorOption(options, ArmorShellOptionType.RecoverDamageTakenAsHp),
+                    DebuffResistance = AddArmorDebuffResistance(stats.DebuffResistance, options),
+                };
             }
 
             stats = stats with
@@ -245,18 +265,33 @@ public sealed class EquipmentStatsService(
         };
     }
 
+    public SpecialistLevelBoost ResolveShellBoost(IAliveEntity entity)
+    {
+        if (entity is not PlayerComponentBundle { InventoryService: not null } character)
+        {
+            return default;
+        }
+
+        return ShellLevelBoost(Worn(character, EquipmentType.MainWeapon), Worn(character, EquipmentType.SecondaryWeapon));
+    }
+
+    // 主副武器各 SL 屬性取較高值（同類不疊加），再與 SL 全屬性（同樣取主副武較高值）相加。
     private SpecialistLevelBoost ShellLevelBoost(params WearableInstance?[] weapons)
     {
         var options = weapons.OfType<WearableInstance>().SelectMany(Options).ToList();
-        int Sum(WeaponShellOptionType type) =>
-            options.Where(o => o.WeaponShell() == type).Sum(o => o.Value);
-        var all = Sum(WeaponShellOptionType.IncreasedSlAll);
+        var all = MaxWeaponOption(options, WeaponShellOptionType.IncreasedSlAll);
         return new SpecialistLevelBoost(
-            Sum(WeaponShellOptionType.IncreasedSlDamage) + all,
-            Sum(WeaponShellOptionType.IncreasedSlDefence) + all,
-            Sum(WeaponShellOptionType.IncreasedSlElement) + all,
-            Sum(WeaponShellOptionType.IncreasedSlEnergy) + all);
+            MaxWeaponOption(options, WeaponShellOptionType.IncreasedSlDamage) + all,
+            MaxWeaponOption(options, WeaponShellOptionType.IncreasedSlDefence) + all,
+            MaxWeaponOption(options, WeaponShellOptionType.IncreasedSlElement) + all,
+            MaxWeaponOption(options, WeaponShellOptionType.IncreasedSlEnergy) + all);
     }
+
+    private static int MaxWeaponOption(IReadOnlyCollection<EquipmentOptionDto> options, WeaponShellOptionType type) =>
+        options.Where(o => o.WeaponShell() == type).Select(o => o.Value).DefaultIfEmpty(0).Max();
+
+    private static int SumArmorOption(IReadOnlyCollection<EquipmentOptionDto> options, ArmorShellOptionType type) =>
+        options.Where(o => o.ArmorShell() == type).Sum(o => o.Value);
 
     // Cellons on jewellery and shells on weapons and armour share one store of options per instance.
     private List<EquipmentOptionDto> Options(WearableInstance piece) =>
@@ -362,6 +397,34 @@ public sealed class EquipmentStatsService(
             : null;
     }
 
+    private static PvpShellStats AddArmorPvpShell(PvpShellStats pvp, IReadOnlyCollection<EquipmentOptionDto> options) =>
+        pvp with
+        {
+            PvpDodgeMelee = pvp.PvpDodgeMelee + SumArmorOption(options, ArmorShellOptionType.PvpDodgeMelee),
+            PvpDodgeRanged = pvp.PvpDodgeRanged + SumArmorOption(options, ArmorShellOptionType.PvpDodgeRanged),
+            PvpDodgeMagic = pvp.PvpDodgeMagic + SumArmorOption(options, ArmorShellOptionType.PvpDodgeMagic),
+            PvpDodgeAll = pvp.PvpDodgeAll + SumArmorOption(options, ArmorShellOptionType.PvpDodgeAll),
+            PvpProtectMp = pvp.PvpProtectMp || options.Any(o => o.ArmorShell() == ArmorShellOptionType.PvpProtectionAgainstManaDamage),
+        };
+
+    private static ShellDebuffResistance AddArmorDebuffResistance(ShellDebuffResistance current, IReadOnlyCollection<EquipmentOptionDto> options) =>
+        current with
+        {
+            MinorBleeding = current.MinorBleeding + SumArmorOption(options, ArmorShellOptionType.ReducedMinorBleeding),
+            Bleeding = current.Bleeding + SumArmorOption(options, ArmorShellOptionType.ReducedBleeding),
+            AllBleeding = current.AllBleeding + SumArmorOption(options, ArmorShellOptionType.ReducedAllBleeding),
+            Blackout = current.Blackout + SumArmorOption(options, ArmorShellOptionType.ReducedBlackout),
+            AllBlackouts = current.AllBlackouts + SumArmorOption(options, ArmorShellOptionType.ReducedAllBlackouts),
+            HandOfDeath = current.HandOfDeath + SumArmorOption(options, ArmorShellOptionType.ReducedHandOfDeath),
+            Freeze = current.Freeze + SumArmorOption(options, ArmorShellOptionType.ReducedFreeze),
+            Blind = current.Blind + SumArmorOption(options, ArmorShellOptionType.ReducedBlind),
+            Bind = current.Bind + SumArmorOption(options, ArmorShellOptionType.ReducedBind),
+            WeakenDefence = current.WeakenDefence + SumArmorOption(options, ArmorShellOptionType.ReducedWeakenDefence),
+            Shock = current.Shock + SumArmorOption(options, ArmorShellOptionType.ReducedShock),
+            Paralysis = current.Paralysis + SumArmorOption(options, ArmorShellOptionType.ReducedParalysis),
+            AllNegativeEffects = current.AllNegativeEffects + SumArmorOption(options, ArmorShellOptionType.ReducedAllNegativeEffects),
+        };
+
     private static BCardDto? ArmorShellBCard(EquipmentOptionDto option) => OptionBCard(option, option.ArmorShell() switch
     {
         ArmorShellOptionType.EnhancedMeleeDefence => BCardEffect.DefenceMeleeIncreased,
@@ -374,6 +437,8 @@ public sealed class EquipmentStatsService(
         ArmorShellOptionType.IncreasedLightResistance => BCardEffect.ElementResistanceLightIncreased,
         ArmorShellOptionType.IncreasedShadowResistance => BCardEffect.ElementResistanceDarkIncreased,
         ArmorShellOptionType.IncreasedAllResistances => BCardEffect.ElementResistanceAllIncreased,
+        ArmorShellOptionType.IncreasedItemRecovery => BCardEffect.LeonaPassiveSkillIncreaseRecoveryItems,
+        ArmorShellOptionType.PvpIncreasedOverallDefence => BCardEffect.LeonaPassiveSkillDefenceIncreasedInPvp,
         _ => null,
     });
 

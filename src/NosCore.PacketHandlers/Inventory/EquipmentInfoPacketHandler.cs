@@ -10,6 +10,7 @@ using NosCore.Data.Enumerations;
 using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Infastructure;
 using NosCore.GameObject.Services.BroadcastService;
+using NosCore.GameObject.Services.EquipmentService;
 using NosCore.GameObject.Services.FamilyService;
 using NosCore.GameObject.Services.WarehouseService;
 using NosCore.Data.Enumerations.Miniland;
@@ -25,46 +26,57 @@ namespace NosCore.PacketHandlers.Inventory
 {
     public class EquipmentInfoPacketHandler(IItemInfoService itemInfoService, IItemCatalog itemCatalog,
             IItemGenerationService itemProvider, ISessionRegistry sessionRegistry,
-            IPersonalWarehouseService personalWarehouse, IFamilyWarehouseService familyWarehouse)
+            IPersonalWarehouseService personalWarehouse, IFamilyWarehouseService familyWarehouse,
+            IEquipmentStatsService equipmentStatsService)
         : PacketHandler<EquipmentInfoPacket>, IWorldPacketHandler
     {
         public override async Task ExecuteAsync(EquipmentInfoPacket packet, ClientSession clientSession)
         {
-            if (await FindAsync(packet, clientSession) is { } item && itemInfoService.GenerateInfo(item) is { } info)
+            var (item, ownedByCharacter) = await FindAsync(packet, clientSession);
+            if (item == null)
+            {
+                return;
+            }
+
+            // 檢視自己的 SP 卡時帶入目前穿戴武器殼的 SL 加成，讓介面顯示 (+N)；交易／個人商店／樣品則不帶。
+            var info = ownedByCharacter && item is SpecialistInstance
+                ? itemInfoService.GenerateInfo(item, equipmentStatsService.ResolveShellBoost(clientSession.Character))
+                : itemInfoService.GenerateInfo(item);
+            if (info != null)
             {
                 await clientSession.SendPacketAsync(info);
             }
         }
 
-        private async Task<IItemInstance?> FindAsync(EquipmentInfoPacket packet, ClientSession clientSession)
+        private async Task<(IItemInstance? Item, bool OwnedByCharacter)> FindAsync(EquipmentInfoPacket packet, ClientSession clientSession)
         {
             var character = clientSession.Character;
             return packet.Type switch
             {
-                EquipmentInfoType.Warehouse => await personalWarehouse.GetItemAsync(clientSession, WarehouseType.Warehouse, packet.Slot),
-                EquipmentInfoType.PartnerWarehouse => await personalWarehouse.GetItemAsync(clientSession, WarehouseType.PetWarehouse, packet.Slot),
-                EquipmentInfoType.FamilyWarehouse => await familyWarehouse.GetItemAsync(clientSession, packet.Slot),
-                EquipmentInfoType.Worn => InPocket(NoscorePocketType.Wear, packet.Slot),
-                EquipmentInfoType.Equipment => InPocket(NoscorePocketType.Equipment, packet.Slot),
-                EquipmentInfoType.Specialist => InPocket(NoscorePocketType.Specialist, packet.Slot),
-                EquipmentInfoType.Costume => InPocket(NoscorePocketType.Costume, packet.Slot),
+                EquipmentInfoType.Warehouse => (await personalWarehouse.GetItemAsync(clientSession, WarehouseType.Warehouse, packet.Slot), true),
+                EquipmentInfoType.PartnerWarehouse => (await personalWarehouse.GetItemAsync(clientSession, WarehouseType.PetWarehouse, packet.Slot), false),
+                EquipmentInfoType.FamilyWarehouse => (await familyWarehouse.GetItemAsync(clientSession, packet.Slot), false),
+                EquipmentInfoType.Worn => (InPocket(NoscorePocketType.Wear, packet.Slot), true),
+                EquipmentInfoType.Equipment => (InPocket(NoscorePocketType.Equipment, packet.Slot), true),
+                EquipmentInfoType.Specialist => (InPocket(NoscorePocketType.Specialist, packet.Slot), true),
+                EquipmentInfoType.Costume => (InPocket(NoscorePocketType.Costume, packet.Slot), true),
                 // The slot is the partner's position counted from 1, the second field its equipment slot.
-                EquipmentInfoType.PartnerEquipment => character.Mates.Values
+                EquipmentInfoType.PartnerEquipment => (character.Mates.Values
                         .FirstOrDefault(m => m.MateType == MateType.Partner && m.PetSlot == packet.Slot - 1)?
                         .EquipmentPocket() is { } pocket
                     ? InPocket(pocket, packet.MateSlot)
-                    : null,
+                    : null, false),
                 // 港版裝備格右鍵送 eqinfo 2，後面的數字是物品編號。身上有同一件就用那一件，強化才對得上；沒有才當商店樣品。
-                EquipmentInfoType.NpcShop => Owned(packet.Slot) ?? Blank(packet.Slot),
+                EquipmentInfoType.NpcShop => Owned(packet.Slot) is { } owned ? (owned, true) : (Blank(packet.Slot), false),
                 // The slot is the cell of the partner's offer, in the order it was offered.
-                EquipmentInfoType.Exchange => character.Exchange is { } exchange && exchange.PartnerId == packet.ShopOwnerId
+                EquipmentInfoType.Exchange => (character.Exchange is { } exchange && exchange.PartnerId == packet.ShopOwnerId
                     ? exchange.Partner.ExchangeItems.Keys.ElementAtOrDefault(packet.Slot)?.ItemInstance
-                    : null,
-                EquipmentInfoType.PersonalShop => sessionRegistry.TryGetCharacter(
+                    : null, false),
+                EquipmentInfoType.PersonalShop => (sessionRegistry.TryGetCharacter(
                         s => s.VisualId == packet.ShopOwnerId && s.MapInstanceId == character.MapInstanceId, out var owner)
                     ? owner.Shop?.ShopItems.Values.FirstOrDefault(i => i.Slot == packet.Slot)?.ItemInstance
-                    : null,
-                _ => null
+                    : null, false),
+                _ => (null, false)
             };
 
             IItemInstance? InPocket(NoscorePocketType pocket, short slot) =>

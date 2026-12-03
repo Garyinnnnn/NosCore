@@ -12,6 +12,8 @@ using Moq;
 using NosCore.Data.Enumerations;
 using NosCore.Data.StaticEntities;
 using NosCore.Data.Enumerations.Miniland;
+using NosCore.GameObject.Ecs.Interfaces;
+using NosCore.GameObject.Services.EquipmentService;
 using NosCore.GameObject.Services.ExchangeService;
 using NosCore.GameObject.Services.FamilyService;
 using NosCore.GameObject.Services.InventoryService;
@@ -19,6 +21,7 @@ using NosCore.GameObject.Services.ItemInfoService;
 using NosCore.GameObject.Services.ItemGenerationService;
 using NosCore.GameObject.Services.ItemGenerationService.Item;
 using NosCore.GameObject.Services.ShopService;
+using NosCore.GameObject.Services.SpecialistCardService;
 using NosCore.GameObject.Services.WarehouseService;
 using NosCore.PacketHandlers.Inventory;
 using NosCore.Packets.ClientPackets.Player;
@@ -33,14 +36,19 @@ namespace NosCore.PacketHandlers.Tests.Inventory
     public class EquipmentInfoPacketHandlerTests : SpecBase
     {
         private readonly EInfoWeaponPacket _info = new() { ItemVNum = 1 };
+        private readonly SlInfoPacket _spInfo = new() { ItemVnum = 912, ShellElement = 17 };
+        private Mock<IItemInfoService> _itemInfoService;
+        private Mock<IEquipmentStatsService> _equipmentStatsService;
         private EquipmentInfoPacketHandler _handler;
 
         [TestInitialize]
         public override async Task SetupAsync()
         {
             await base.SetupAsync();
-            var itemInfoService = new Mock<IItemInfoService>();
-            itemInfoService.Setup(s => s.GenerateInfo(It.Is<IItemInstance>(i => i.ItemVNum == 1 || i.ItemVNum == 912))).Returns(_info);
+            _itemInfoService = new Mock<IItemInfoService>();
+            _itemInfoService.Setup(s => s.GenerateInfo(It.Is<IItemInstance>(i => i.ItemVNum == 1 || i.ItemVNum == 912))).Returns(_info);
+            _itemInfoService.Setup(s => s.GenerateInfo(It.Is<IItemInstance>(i => i.ItemVNum == 912), It.IsAny<SpecialistLevelBoost>())).Returns(_spInfo);
+            _equipmentStatsService = new Mock<IEquipmentStatsService>();
             var itemCatalog = new Mock<IItemCatalog>();
             itemCatalog.Setup(c => c.GetItem(1)).Returns(new Item { VNum = 1 });
             var personalWarehouse = new Mock<IPersonalWarehouseService>();
@@ -48,8 +56,8 @@ namespace NosCore.PacketHandlers.Tests.Inventory
             personalWarehouse.Setup(w => w.GetItemAsync(Session, WarehouseType.PetWarehouse, 5)).ReturnsAsync(ItemProvider.Create(1, 1));
             var familyWarehouse = new Mock<IFamilyWarehouseService>();
             familyWarehouse.Setup(w => w.GetItemAsync(Session, 6)).ReturnsAsync(ItemProvider.Create(1, 1));
-            _handler = new EquipmentInfoPacketHandler(itemInfoService.Object, itemCatalog.Object, ItemProvider, World.SessionRegistry,
-                personalWarehouse.Object, familyWarehouse.Object);
+            _handler = new EquipmentInfoPacketHandler(_itemInfoService.Object, itemCatalog.Object, ItemProvider, World.SessionRegistry,
+                personalWarehouse.Object, familyWarehouse.Object, _equipmentStatsService.Object);
         }
 
         [TestMethod]
@@ -96,11 +104,46 @@ namespace NosCore.PacketHandlers.Tests.Inventory
         [TestMethod]
         public async Task RightClickingAnItemInTheCardInventoryShowsItsDetails()
         {
-            await new Spec("Right clicking an item in the card inventory shows its details")
-                .Given(Item_IsIn_Slot_, (short)912, NoscorePocketType.Specialist, (short)2)
-                .WhenAsync(AskingForInfoOn_Slot_, EquipmentInfoType.Specialist, (short)2)
-                .Then(TheDetailsAreSent)
-                .ExecuteAsync();
+            var expectedBoost = new SpecialistLevelBoost(0, 0, 17, 0);
+            IAliveEntity viewer = Session.Character;
+            _equipmentStatsService.Setup(s => s.ResolveShellBoost(viewer)).Returns(expectedBoost);
+            Item_IsIn_Slot_(912, NoscorePocketType.Specialist, 2);
+
+            await AskingForInfoOn_Slot_(EquipmentInfoType.Specialist, 2);
+
+            Assert.AreSame(_spInfo, GetLastPacket<SlInfoPacket>());
+            _itemInfoService.Verify(s => s.GenerateInfo(It.Is<IItemInstance>(i => i.ItemVNum == 912), expectedBoost), Times.Once);
+        }
+
+        [TestMethod]
+        public async Task RightClickingAWornSpecialistViaNpcShopFormatIncludesWeaponShellSl()
+        {
+            var expectedBoost = new SpecialistLevelBoost(10, 0, 17, 0);
+            IAliveEntity viewer = Session.Character;
+            _equipmentStatsService.Setup(s => s.ResolveShellBoost(viewer)).Returns(expectedBoost);
+            Item_IsIn_Slot_(912, NoscorePocketType.Wear, (short)EquipmentType.Sp);
+
+            await AskingForInfoOn_Slot_(EquipmentInfoType.NpcShop, 912);
+
+            Assert.AreSame(_spInfo, GetLastPacket<SlInfoPacket>());
+            _itemInfoService.Verify(s => s.GenerateInfo(It.Is<IItemInstance>(i => i.ItemVNum == 912), expectedBoost), Times.Once);
+        }
+
+        [TestMethod]
+        public async Task InspectingAnotherPlayersSpecialistDoesNotApplyViewersWeaponShellSl()
+        {
+            IAliveEntity viewer = Session.Character;
+            _equipmentStatsService.Setup(s => s.ResolveShellBoost(viewer)).Returns(new SpecialistLevelBoost(0, 0, 17, 0));
+            var seller = await World.CreateSessionAsync();
+            _sellerId = seller.Character.VisualId;
+            var shop = new Shop();
+            shop.ShopItems[0] = new ShopItem { Slot = 1, ItemInstance = ItemProvider.Create(912, 1), Price = 10, Amount = 1 };
+            seller.Character.Shop = shop;
+
+            await AskingAboutSlot_OfTheShop(1);
+
+            _itemInfoService.Verify(s => s.GenerateInfo(It.Is<IItemInstance>(i => i.ItemVNum == 912)), Times.Once);
+            _itemInfoService.Verify(s => s.GenerateInfo(It.IsAny<IItemInstance>(), It.IsAny<SpecialistLevelBoost>()), Times.Never);
         }
 
         [TestMethod]

@@ -466,6 +466,25 @@ namespace NosCore.GameObject.Tests.Services.ItemInfoService
         }
 
         [TestMethod]
+        public void ASpecialistCardShowsWeaponShellSlBonuses()
+        {
+            var card = new SpecialistInstance(new Item { VNum = 902, ItemType = ItemType.Specialist, EquipmentSlot = EquipmentType.Sp, Morph = 3 })
+            {
+                SpLevel = 40,
+                SlElement = 2,
+            };
+
+            var info = _service.GenerateInfo(card, new SpecialistLevelBoost(Attack: 11, Defence: 9, Element: 17, HpMp: 10)) as SlInfoPacket;
+
+            Assert.IsNotNull(info);
+            Assert.AreEqual(2, info.SlElement);
+            Assert.AreEqual(11, info.ShellHit);
+            Assert.AreEqual(9, info.ShellDefense);
+            Assert.AreEqual(17, info.ShellElement);
+            Assert.AreEqual(10, info.ShellHpMp);
+        }
+
+        [TestMethod]
         public void AWeaponListsItsShellOptions()
         {
             var sword = Wearable(new Item

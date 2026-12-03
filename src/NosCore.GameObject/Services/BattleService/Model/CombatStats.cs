@@ -115,7 +115,8 @@ public readonly record struct CombatStats(
     // Type 6: the critical chance of this entity's hits, and of hits it takes, replaced outright;
     // 0 is "never" and outweighs the other side's override.
     int? CriticalChanceOverride = null,
-    int? CriticalReceivedChanceOverride = null);
+    int? CriticalReceivedChanceOverride = null,
+    int RecoverDamageTakenAsHpPercent = 0);
 
 // Type 5 subtypes 3 and 4: each hit rolls Chance percent to change its damage by Percent.
 public readonly record struct ChanceDamage(int Chance, int Percent);

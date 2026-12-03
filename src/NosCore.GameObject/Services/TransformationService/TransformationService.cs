@@ -49,7 +49,8 @@ namespace NosCore.GameObject.Services.TransformationService
             BattleService.IBattleStatsProvider battleStatsProvider,
             BattleService.IBuffService buffService,
             BattleService.ICardCatalog cardCatalog,
-            ISpecialistWingsService specialistWingsService)
+            ISpecialistWingsService specialistWingsService,
+            BattleService.IVitalityService vitalityService)
         : ITransformationService
     {
         public async Task RemoveSpAsync(ClientSession session)
@@ -62,6 +63,8 @@ namespace NosCore.GameObject.Services.TransformationService
 
             await skillService.UnloadSpecialistSkillsAsync(character);
             await specialistWingsService.RefreshAsync(character);
+            // 變身／解除變身會影響 SP 能量點數與殼 SL 能量加成，須同步重算 MaxHP／MaxMP。
+            vitalityService.Refresh(character);
             // 解除 SP 變身後遺症冷卻（秒）；私服改短至 5。
             character.SpCooldown = 5;
             character.Speed = speedCalculationService.CalculateSpeed(character);
@@ -139,6 +142,7 @@ namespace NosCore.GameObject.Services.TransformationService
             character.MorphDesign = (byte)sp.Design;
 
             await specialistWingsService.RefreshAsync(character);
+            vitalityService.Refresh(character);
             character.Speed = speedCalculationService.CalculateSpeed(character);
 
             var mapInstance = character.MapInstance;

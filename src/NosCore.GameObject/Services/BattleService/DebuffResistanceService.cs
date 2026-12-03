@@ -56,7 +56,9 @@ public sealed class DebuffResistanceService(
 
         if (target is PlayerComponentBundle character)
         {
-            modifier += Sum(equipmentStatsService.Resolve(character).BCards, card);
+            var gear = equipmentStatsService.Resolve(character);
+            modifier += Sum(gear.BCards, card);
+            modifier -= gear.DebuffResistance.ReductionPercent(card);
             modifier += Sum(passiveSkillService.GetBCards(character), card);
         }
 

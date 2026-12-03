@@ -683,6 +683,38 @@ namespace NosCore.GameObject.Tests.Services.BattleService
             Assert.AreEqual(299, Hit(attacker, Chicken(), MeleeSkill, roll: 0.5));
         }
 
+        [TestMethod]
+        public void PvpArmorShellDodgeCanMissMeleeRangedMagicAndAllAttacksInPvp()
+        {
+            var calc = new DamageCalculator(Rng(doubles: new[] { 0.05, 0.05, 0.05, 0.05 }).Object,
+                new MonsterLevelDamageService(), new UpgradeBonusService(), new DodgeChanceService());
+            var attacker = StatsBuilder.Default() with { IsPlayer = true, Class = CharacterClassType.Swordsman, HitRate = 999 };
+            var rangedSkill = MeleeSkill with { Type = 1 };
+
+            var meleeDefender = StatsBuilder.Default() with { IsPlayer = true, PvpShell = new PvpShellStats(PvpDodgeMelee: 15) };
+            Assert.AreEqual(SuPacketHitMode.Miss, calc.Calculate(attacker, meleeDefender, MeleeSkill).HitMode);
+
+            var rangedDefender = StatsBuilder.Default() with { IsPlayer = true, PvpShell = new PvpShellStats(PvpDodgeRanged: 15) };
+            Assert.AreEqual(SuPacketHitMode.Miss, calc.Calculate(attacker, rangedDefender, rangedSkill).HitMode);
+
+            var magicDefender = StatsBuilder.Default() with { IsPlayer = true, PvpShell = new PvpShellStats(PvpDodgeMagic: 15) };
+            Assert.AreEqual(SuPacketHitMode.Miss, calc.Calculate(attacker with { Class = CharacterClassType.Mage }, magicDefender, MagicSkill).HitMode);
+
+            var allDefender = StatsBuilder.Default() with { IsPlayer = true, PvpShell = new PvpShellStats(PvpDodgeAll: 20) };
+            Assert.AreEqual(SuPacketHitMode.Miss, calc.Calculate(attacker, allDefender, MeleeSkill).HitMode);
+        }
+
+        [TestMethod]
+        public void PvpArmorShellMagicDodgeDoesNotApplyAgainstMonsters()
+        {
+            var calc = new DamageCalculator(Rng(doubles: new[] { 0.0 }).Object,
+                new MonsterLevelDamageService(), new UpgradeBonusService(), new DodgeChanceService());
+            var monster = StatsBuilder.Default() with { IsPlayer = false, Class = CharacterClassType.Mage, MinHit = 50, MaxHit = 50 };
+            var defender = StatsBuilder.Default() with { IsPlayer = true, PvpShell = new PvpShellStats(PvpDodgeMagic: 100) };
+
+            Assert.AreNotEqual(SuPacketHitMode.Miss, calc.Calculate(monster, defender, MagicSkill).HitMode);
+        }
+
         private static class StatsBuilder
         {
             // Sane defaults that produce a hit at parity under the cubic dodge curve

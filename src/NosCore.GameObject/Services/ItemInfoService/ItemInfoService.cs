@@ -50,12 +50,14 @@ public sealed class ItemInfoService(
     private const byte MagicianClass = 8;
     private const byte UsesAmuletLeftType = 100;
 
-    public IPacket? GenerateInfo(IItemInstance itemInstance)
+    public IPacket? GenerateInfo(IItemInstance itemInstance) => GenerateInfo(itemInstance, default);
+
+    public IPacket? GenerateInfo(IItemInstance itemInstance, SpecialistLevelBoost shellBoost)
     {
         return itemInstance switch
         {
             SpecialistInstance { Item.ItemSubType: PartnerSpecialistSubType } partnerCard => GeneratePartnerSpecialistInfo(partnerCard),
-            SpecialistInstance specialist => GenerateSpecialistInfo(specialist),
+            SpecialistInstance specialist => GenerateSpecialistInfo(specialist, shellBoost),
             BoxInstance holder when specialistHolderService.IsSpecialistHolder(holder) => GenerateHolderInfo(holder),
             BoxInstance bead when fairyBeadService.IsFairyBead(bead) => GenerateFairyBeadInfo(bead),
             WearableInstance { Item.ItemType: ItemType.Shell } shell => GenerateShellInfo(shell),
@@ -357,7 +359,7 @@ public sealed class ItemInfoService(
         };
     }
 
-    public SlInfoPacket GenerateSpecialistInfo(SpecialistInstance specialist)
+    public SlInfoPacket GenerateSpecialistInfo(SpecialistInstance specialist, SpecialistLevelBoost shellBoost = default)
     {
         var item = specialist.Item;
         var cardSkills = skills
@@ -396,6 +398,10 @@ public sealed class ItemInfoService(
             SlHp = specialistPointService.GetHpMpLevel(specialist.SlHp),
             Upgrade = specialist.Upgrade,
             IsSpDestroyed = specialist.Rare == -2,
+            ShellHit = shellBoost.Attack,
+            ShellDefense = shellBoost.Defence,
+            ShellElement = shellBoost.Element,
+            ShellHpMp = shellBoost.HpMp,
             SpStoneUpgrade = specialist.SpStoneUpgrade,
             AttackPoints = specialist.SpDamage,
             DefensePoints = specialist.SpDefence,

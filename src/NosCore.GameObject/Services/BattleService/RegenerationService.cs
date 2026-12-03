@@ -24,10 +24,10 @@ public sealed class RegenerationService(
     IRecoveryRateService recoveryRates) : IRegenerationService, ISingletonService
 {
     // Flat points added to each regeneration tick, sitting or standing alike.
-    private (int Hp, int Mp) RecoveryBonus(PlayerComponentBundle character)
+    private (int Hp, int Mp) RecoveryBonus(PlayerComponentBundle character, EquipmentService.EquipmentStats gear)
     {
         int hp = 0, mp = 0;
-        var cards = equipmentStatsService.Resolve(character).BCards
+        var cards = gear.BCards
             .Concat(buffService.GetActiveBuffs(character).SelectMany(b => b.BCards))
             .Concat(passiveSkillService.GetBCards(character));
         foreach (var card in cards)
@@ -56,15 +56,37 @@ public sealed class RegenerationService(
             return;
         }
 
+        var gear = equipmentStatsService.Resolve(character);
         var hpRate = recoveryRates.GetRestingHpRate(character.Class);
         var mpRate = recoveryRates.GetRestingMpRate(character.Class);
-        if (!character.IsSitting)
+        if (character.IsSitting)
+        {
+            if (gear.HpRecoveryWhileRestingPercent > 0)
+            {
+                hpRate = (int)((long)hpRate * (100 + gear.HpRecoveryWhileRestingPercent) / 100);
+            }
+
+            if (gear.MpRecoveryWhileRestingPercent > 0)
+            {
+                mpRate = (int)((long)mpRate * (100 + gear.MpRecoveryWhileRestingPercent) / 100);
+            }
+        }
+        else
         {
             hpRate = recoveryRates.GetStandingRate(hpRate, character.Level);
             mpRate = recoveryRates.GetStandingRate(mpRate, character.Level);
+            if (gear.NaturalHpRecoveryPercent > 0)
+            {
+                hpRate = (int)((long)hpRate * (100 + gear.NaturalHpRecoveryPercent) / 100);
+            }
+
+            if (gear.NaturalMpRecoveryPercent > 0)
+            {
+                mpRate = (int)((long)mpRate * (100 + gear.NaturalMpRecoveryPercent) / 100);
+            }
         }
 
-        var (hpBonus, mpBonus) = RecoveryBonus(character);
+        var (hpBonus, mpBonus) = RecoveryBonus(character, gear);
         hpRate += hpBonus;
         mpRate += mpBonus;
 

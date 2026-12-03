@@ -92,5 +92,43 @@ namespace NosCore.GameObject.Tests.Services.BattleService
 
             Assert.IsTrue(Session.Character.Hp > 1);
         }
+
+        [TestMethod]
+        public async Task ArmorShellRecoveryPercentagesBoostRestingAndStandingTicks()
+        {
+            Session.Character.MaxHp = 10000;
+            Session.Character.MaxMp = 10000;
+            Session.Character.Hp = 1;
+            Session.Character.Mp = 1;
+            Session.Character.IsSitting = true;
+            await Regeneration.RegenerateAsync(Session.Character);
+            var baseRestingHp = Session.Character.Hp - 1;
+            var baseRestingMp = Session.Character.Mp - 1;
+
+            World.Freeze<Mock<IEquipmentStatsService>>()
+                .Setup(e => e.Resolve(It.IsAny<IAliveEntity>()))
+                .Returns(EquipmentStats.None with
+                {
+                    HpRecoveryWhileRestingPercent = 200,
+                    MpRecoveryWhileRestingPercent = 100,
+                    NaturalHpRecoveryPercent = 100,
+                    NaturalMpRecoveryPercent = 50,
+                });
+
+            Session.Character.Hp = 1;
+            Session.Character.Mp = 1;
+            await Regeneration.RegenerateAsync(Session.Character);
+            Assert.AreEqual(baseRestingHp * 3, Session.Character.Hp - 1);
+            Assert.AreEqual(baseRestingMp * 2, Session.Character.Mp - 1);
+
+            Session.Character.IsSitting = false;
+            Session.Character.Hp = 1;
+            Session.Character.Mp = 1;
+            await Regeneration.RegenerateAsync(Session.Character);
+            var expectedStandingHp = new RecoveryRateService().GetStandingRate(baseRestingHp, Session.Character.Level) * 2;
+            var expectedStandingMp = new RecoveryRateService().GetStandingRate(baseRestingMp, Session.Character.Level) * 150 / 100;
+            Assert.AreEqual(expectedStandingHp, Session.Character.Hp - 1);
+            Assert.AreEqual(expectedStandingMp, Session.Character.Mp - 1);
+        }
     }
 }

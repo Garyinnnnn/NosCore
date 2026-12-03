@@ -6,8 +6,7 @@
 
 namespace NosCore.GameObject.Services.BattleService.Model;
 
-// The weapon shell options that act only when a player hits a player. The resistance
-// reductions are negative, like the type 14 effects they add to.
+// 武器與防具的 PvP 專用殼屬性。抗性減少以負值存放，與 Type 14 效果一致。
 public readonly record struct PvpShellStats(
     int EnemyDefenceReduction = 0,
     int EnemyFireResistance = 0,
@@ -20,4 +19,9 @@ public readonly record struct PvpShellStats(
     bool IgnoresWaterResistance = false,
     bool IgnoresLightResistance = false,
     bool IgnoresDarkResistance = false,
-    int OccasionalDamagePercent = 0);
+    int OccasionalDamagePercent = 0,
+    int PvpDodgeMelee = 0,
+    int PvpDodgeRanged = 0,
+    int PvpDodgeMagic = 0,
+    int PvpDodgeAll = 0,
+    bool PvpProtectMp = false);

@@ -724,5 +724,89 @@ namespace NosCore.GameObject.Tests.Services.EquipmentService
 
             Assert.AreEqual(EquipmentStats.None, _service.Resolve(_session.Character));
         }
+
+        [TestMethod]
+        public void DualWeaponSlOptionsTakeMaxPerStatAndAddSlAll()
+        {
+            var main = Wear(EquipmentType.MainWeapon, MainWeaponVnum);
+            var secondary = Wear(EquipmentType.SecondaryWeapon, SecondaryWeaponVnum);
+            AddOption(main, WeaponShellOptionType.IncreasedSlElement, 17);
+            AddOption(secondary, WeaponShellOptionType.IncreasedSlElement, 12);
+            AddOption(secondary, WeaponShellOptionType.IncreasedSlAll, 10);
+
+            var boost = _service.ResolveShellBoost(_session.Character);
+
+            Assert.AreEqual(new SpecialistLevelBoost(Attack: 10, Defence: 10, Element: 27, HpMp: 10), boost);
+        }
+
+        [TestMethod]
+        public void SlElementShellBonusRaisesTransformedElementRateInCombatStats()
+        {
+            var buffs = new Mock<IBuffService>();
+            buffs.Setup(b => b.GetActiveBuffs(It.IsAny<IAliveEntity>())).Returns(new List<BuffInstance>());
+            var provider = BattleStats.Provider(buffs.Object, _service);
+
+            var card = WearSpecialist();
+            card.SlElement = 2;
+            _session.Character.UseSp = true;
+            var weapon = Wear(EquipmentType.MainWeapon, MainWeaponVnum);
+            var without = provider.GetStats(_session.Character).ElementRateSp;
+            ((WearableInstance)weapon).EquipmentOptions = null;
+            AddOption(weapon, WeaponShellOptionType.IncreasedSlElement, 17);
+
+            var with = provider.GetStats(_session.Character).ElementRateSp;
+
+            var cards = new SpecialistCardService(new SpecialistPointService());
+            var expectedDelta = cards.GetBonus(card, new SpecialistLevelBoost(0, 0, 17, 0)).ElementRate
+                - cards.GetBonus(card).ElementRate;
+            Assert.IsTrue(expectedDelta > 0);
+            Assert.AreEqual(without + expectedDelta, with);
+        }
+
+        [TestMethod]
+        public void WeaponKillRecoveryAndArmorShellOptionsAreResolved()
+        {
+            var main = Wear(EquipmentType.MainWeapon, MainWeaponVnum);
+            var secondary = Wear(EquipmentType.SecondaryWeapon, SecondaryWeaponVnum);
+            AddOption(main, WeaponShellOptionType.HpRecoveryPerKill, 180);
+            AddOption(secondary, WeaponShellOptionType.HpRecoveryPerKill, 120);
+            AddOption(main, WeaponShellOptionType.MpRecoveryPerKill, 150);
+
+            var armour = Wear(EquipmentType.Armor, ArmourVnum);
+            AddOption(armour, ArmorShellOptionType.PvpIncreasedOverallDefence, 35);
+            AddOption(armour, ArmorShellOptionType.IncreasedItemRecovery, 20);
+            AddOption(armour, ArmorShellOptionType.PvpDodgeMelee, 14);
+            AddOption(armour, ArmorShellOptionType.PvpDodgeRanged, 15);
+            AddOption(armour, ArmorShellOptionType.PvpDodgeMagic, 12);
+            AddOption(armour, ArmorShellOptionType.PvpDodgeAll, 21);
+            AddOption(armour, ArmorShellOptionType.PvpProtectionAgainstManaDamage, 1);
+            AddOption(armour, ArmorShellOptionType.IncreasedHpRecoveryWhileResting, 200);
+            AddOption(armour, ArmorShellOptionType.IncreasedNaturalHpRecovery, 80);
+            AddOption(armour, ArmorShellOptionType.IncreasedMpRecoveryWhileResting, 150);
+            AddOption(armour, ArmorShellOptionType.IncreasedNaturalMpRecovery, 60);
+            AddOption(armour, ArmorShellOptionType.RecoverDamageTakenAsHp, 55);
+            AddOption(armour, ArmorShellOptionType.ReducedAllNegativeEffects, 45);
+            AddOption(armour, ArmorShellOptionType.ReducedAllBleeding, 40);
+
+            var stats = _service.Resolve(_session.Character);
+            var effects = stats.BCards.ToDictionary(b => b.Effect(), b => b.FirstData);
+
+            Assert.AreEqual(180, stats.HpRecoveryPerKill);
+            Assert.AreEqual(150, stats.MpRecoveryPerKill);
+            Assert.AreEqual(35, effects[BCardEffect.LeonaPassiveSkillDefenceIncreasedInPvp]);
+            Assert.AreEqual(20, effects[BCardEffect.LeonaPassiveSkillIncreaseRecoveryItems]);
+            Assert.AreEqual(14, stats.PvpShell.PvpDodgeMelee);
+            Assert.AreEqual(15, stats.PvpShell.PvpDodgeRanged);
+            Assert.AreEqual(12, stats.PvpShell.PvpDodgeMagic);
+            Assert.AreEqual(21, stats.PvpShell.PvpDodgeAll);
+            Assert.IsTrue(stats.PvpShell.PvpProtectMp);
+            Assert.AreEqual(200, stats.HpRecoveryWhileRestingPercent);
+            Assert.AreEqual(80, stats.NaturalHpRecoveryPercent);
+            Assert.AreEqual(150, stats.MpRecoveryWhileRestingPercent);
+            Assert.AreEqual(60, stats.NaturalMpRecoveryPercent);
+            Assert.AreEqual(55, stats.RecoverDamageTakenAsHpPercent);
+            Assert.AreEqual(45, stats.DebuffResistance.AllNegativeEffects);
+            Assert.AreEqual(40, stats.DebuffResistance.AllBleeding);
+        }
     }
 }

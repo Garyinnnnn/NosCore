@@ -59,7 +59,8 @@ namespace NosCore.GameObject.Tests.Services.TransformationService
                     new Mock<NosCore.GameObject.Services.BattleService.IBattleStatsProvider>().Object,
                     World.Create<NosCore.GameObject.Services.BattleService.BuffService>(),
                     new Mock<NosCore.GameObject.Services.BattleService.ICardCatalog>().Object,
-                    new Mock<ISpecialistWingsService>().Object),
+                    new Mock<ISpecialistWingsService>().Object,
+                    new Mock<NosCore.GameObject.Services.BattleService.IVitalityService>().Object),
                 new SpecialistCardService(new SpecialistPointService()),
                 new Mock<NosCore.GameObject.Services.BattleService.IVitalityService>().Object,
                 World.WorldConfiguration);

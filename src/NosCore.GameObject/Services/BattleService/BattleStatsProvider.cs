@@ -96,6 +96,7 @@ public sealed class BattleStatsProvider(
             RaceDamage = gear.RaceDamage,
             MapBossDamagePercent = gear.MapBossDamagePercent,
             PvpShell = gear.PvpShell,
+            RecoverDamageTakenAsHpPercent = gear.RecoverDamageTakenAsHpPercent,
         };
 
     private CombatStats ResolveBaseStats(IAliveEntity entity) => entity switch

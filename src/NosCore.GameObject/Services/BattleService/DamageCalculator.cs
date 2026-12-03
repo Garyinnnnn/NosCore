@@ -61,6 +61,16 @@ public sealed class DamageCalculator(IRandomProvider random, IMonsterLevelDamage
         // rate and base damage.
         var morale = attacker.Morale;
 
+        // PvP 防具殼的「無視魔法攻擊」只在玩家對戰魔法攻擊時判定，不影響一般魔法必中規則。
+        var isPvp = attacker.IsPlayer && defender.IsPlayer;
+        if (isPvp && !defender.CannotDodge && context.Kind == AttackKind.Magical
+            && !attacker.PvpShell.AlwaysHits
+            && defender.PvpShell.PvpDodgeMagic > 0
+            && random.NextDouble() * 100 < defender.PvpShell.PvpDodgeMagic)
+        {
+            return new DamageResult(0, SuPacketHitMode.Miss);
+        }
+
         // Dodge phase: only melee/ranged skills can miss. Magicians never dodge.
         if ((skill.Type == 0 || skill.Type == 1) && attacker.Class != CharacterClassType.Mage && !defender.CannotDodge)
         {
@@ -78,6 +88,22 @@ public sealed class DamageCalculator(IRandomProvider random, IMonsterLevelDamage
 
             if (!alwaysHits)
             {
+                if (isPvp)
+                {
+                    var pvpTypeDodge = context.Kind == AttackKind.Melee
+                        ? defender.PvpShell.PvpDodgeMelee
+                        : defender.PvpShell.PvpDodgeRanged;
+                    if (pvpTypeDodge > 0 && random.NextDouble() * 100 < pvpTypeDodge)
+                    {
+                        return new DamageResult(0, SuPacketHitMode.Miss);
+                    }
+
+                    if (defender.PvpShell.PvpDodgeAll > 0 && random.NextDouble() * 100 < defender.PvpShell.PvpDodgeAll)
+                    {
+                        return new DamageResult(0, SuPacketHitMode.Miss);
+                    }
+                }
+
                 if (defender.GuaranteedDodgeChance > 0
                     && random.NextDouble() * 100 <= defender.GuaranteedDodgeChance)
                 {

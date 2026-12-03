@@ -15,6 +15,9 @@ public interface IEquipmentStatsService
 {
     /// <summary>The sum of the worn equipment, or zeros if nothing is worn.</summary>
     EquipmentStats Resolve(IAliveEntity entity);
+
+    /// <summary>解析角色穿戴主／副武器殼提供的 SP SL 加成（同類型取較高值，再疊加 SL 全屬性）。</summary>
+    SpecialistCardService.SpecialistLevelBoost ResolveShellBoost(IAliveEntity entity);
 }
 
 public readonly record struct EquipmentStats(
@@ -57,7 +60,15 @@ public readonly record struct EquipmentStats(
     int SpecialistHpMpPercent = 0,
     IReadOnlyList<BattleService.Model.RaceDamage>? RaceDamage = null,
     int MapBossDamagePercent = 0,
-    BattleService.Model.PvpShellStats PvpShell = default)
+    BattleService.Model.PvpShellStats PvpShell = default,
+    int HpRecoveryPerKill = 0,
+    int MpRecoveryPerKill = 0,
+    int HpRecoveryWhileRestingPercent = 0,
+    int NaturalHpRecoveryPercent = 0,
+    int MpRecoveryWhileRestingPercent = 0,
+    int NaturalMpRecoveryPercent = 0,
+    int RecoverDamageTakenAsHpPercent = 0,
+    BattleService.Model.ShellDebuffResistance DebuffResistance = default)
 {
     public static EquipmentStats None => new() { BCards = System.Array.Empty<BCardDto>() };
 }

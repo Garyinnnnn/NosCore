@@ -230,14 +230,39 @@ public sealed class HitQueue(
                 await buffService.InflictCardsAsync(target, request.Origin, request.Skill.BCards);
             }
 
-            if (isPvp && !killed && attackerStats.PvpShell.MpDrain > 0)
+            if (isPvp && !killed && attackerStats.PvpShell.MpDrain > 0 && !defenderStats.PvpShell.PvpProtectMp)
             {
-                target.Mp = Math.Max(0, target.Mp - attackerStats.PvpShell.MpDrain);
+                var drainedMp = Math.Max(0, target.Mp - attackerStats.PvpShell.MpDrain);
+                if (drainedMp != target.Mp)
+                {
+                    target.Mp = drainedMp;
+                    if (target is PlayerComponentBundle drainedPlayer)
+                    {
+                        await drainedPlayer.SendPacketAsync(drainedPlayer.GenerateStat());
+                    }
+                }
+            }
+
+            var hpLost = hpBefore - newHp;
+
+            // 防具殼「防禦時 HP 再生」：受擊後存活時回復傷害的 value% / 5（對應 40–70% 轉為 8–14% 實際回復）。
+            if (!killed && defenderStats.RecoverDamageTakenAsHpPercent > 0 && hpDamage > 0 && target.IsAlive)
+            {
+                var defenceHeal = (int)((long)hpDamage * defenderStats.RecoverDamageTakenAsHpPercent / 500);
+                if (defenceHeal > 0 && target.Hp < target.MaxHp)
+                {
+                    newHp = Math.Min(target.MaxHp, target.Hp + defenceHeal);
+                    target.Hp = newHp;
+                    if (target is PlayerComponentBundle healedPlayer)
+                    {
+                        await healedPlayer.SendPacketAsync(healedPlayer.GenerateStat());
+                    }
+                }
             }
 
             await onHitBuffService.TriggerAsync(request.Origin, target, killed, request.Skill.BCards,
                 request.Skill.UsesSecondaryWeapon);
-            await damageLeechService.ApplyAsync(request.Origin, hpBefore - newHp);
+            await damageLeechService.ApplyAsync(request.Origin, hpLost);
             if (!killed)
             {
                 await damageLeechService.DrainAsync(request.Origin, target, request.Skill.BCards);

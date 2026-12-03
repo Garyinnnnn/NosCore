@@ -87,7 +87,8 @@ namespace NosCore.GameObject.Tests.Services.TransformationService
                 new Mock<NosCore.GameObject.Services.BattleService.IBattleStatsProvider>().Object,
                 Buffs,
                 cards.Object,
-                Wings.Object);
+                Wings.Object,
+                new Mock<NosCore.GameObject.Services.BattleService.IVitalityService>().Object);
         }
 
         [TestMethod]
