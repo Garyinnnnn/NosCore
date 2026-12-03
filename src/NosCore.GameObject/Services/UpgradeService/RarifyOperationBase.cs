@@ -322,9 +322,17 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         var vnum = amulet.ItemInstance.ItemVNum;
         if (amulet.ItemInstance.Item.IsStackableMainAmulet())
         {
-            // 主要格可疊加護符（4261／4262）：每次衝裝同步扣主要格堆疊 1 個；歸零時依設定補發或自動卸除護符格。
-            state.AmuletPocketPackets.AddRange(session.Character.InventoryService.RemoveItemAmountByVNum(vnum, 1));
-            if (session.Character.InventoryService.CountItem(vnum) > 0)
+            // 主要格可疊加護符（4261／4262）：每件享有 EffectValue（預設 3）次使用機會。
+            // 啟用代理的 DurabilityPoint 記錄目前啟封件剩餘次數；歸零時才由主要格扣 1 件展開，總次數歸零才補發或卸除。
+            var inventory = session.Character.InventoryService;
+            if (amulet.ItemInstance.DurabilityPoint <= 0)
+            {
+                state.AmuletPocketPackets.AddRange(inventory.RemoveItemAmountByVNum(vnum, 1));
+                amulet.ItemInstance.DurabilityPoint = amulet.ItemInstance.Item.StackableAmuletUsesPerItem();
+            }
+
+            amulet.ItemInstance.DurabilityPoint--;
+            if (inventory.GetStackableAmuletRemainingUses(amulet.ItemInstance) > 0)
             {
                 return;
             }
@@ -336,7 +344,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
                 return;
             }
 
-            session.Character.InventoryService.DeleteFromTypeAndSlot(NoscorePocketType.Wear, EquipmentType.Amulet);
+            inventory.DeleteFromTypeAndSlot(NoscorePocketType.Wear, EquipmentType.Amulet);
             state.AmuletExpired = true;
             return;
         }
@@ -353,8 +361,9 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             return false;
         }
 
+        // 每件主要格護符本身即含 EffectValue 次使用，自動補發只補 1 件（同裝備格護符補 1 件一致）。
         var fresh = itemGeneration.Create(vnum);
-        fresh.Amount = Math.Max((short)1, (short)fresh.Item.EffectValue);
+        fresh.Amount = 1;
         var placed = session.Character.InventoryService.AddItemToPocket(
             InventoryItemInstance.Create(fresh, session.Character.CharacterId));
         if (placed is not { Count: > 0 })
@@ -425,7 +434,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             ItemEffectType.RandomHeroic, ItemEffectType.HeroicProtectionAmulet, ItemEffectType.LegendaryAwakeningAmulet);
         if (amulet is not null
             && amulet.ItemInstance.Item.IsStackableMainAmulet()
-            && session.Character.InventoryService.CountItem(amulet.ItemInstance.ItemVNum) <= 0)
+            && session.Character.InventoryService.GetStackableAmuletRemainingUses(amulet.ItemInstance) <= 0)
         {
             return null;
         }

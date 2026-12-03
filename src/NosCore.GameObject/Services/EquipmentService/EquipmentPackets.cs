@@ -22,7 +22,7 @@ public static class EquipmentPackets
 {
     public const short AmuletBuffCardId = 62;
 
-    // 護符狀態列綠圖示（Card 62）：主要格可疊加護符顯示主要格剩餘堆疊數；次數型護符送 剩餘次數.62.總次數；限時型送 0.62.(剩餘秒數*10)。
+    // 護符狀態列綠圖示（Card 62）：主要格可疊加護符顯示總剩餘次數（主要格件數 * 每件次數 + 啟封件剩餘次數）；次數型護符送 剩餘次數.62.總次數；限時型送 0.62.(剩餘秒數*10)。
     public static BfPacket GenerateAmuletBuff(this PlayerComponentBundle player, IClock? clock = null)
     {
         var amulet = player.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear)?.ItemInstance;
@@ -33,9 +33,10 @@ public static class EquipmentPackets
 
         if (amulet.Item.IsStackableMainAmulet())
         {
-            var stackCount = player.InventoryService.CountItem(amulet.ItemVNum);
-            return stackCount > 0
-                ? BuildAmuletBuff(player, stackCount, stackCount)
+            var remainingUses = player.InventoryService.GetStackableAmuletRemainingUses(amulet);
+            var maxUses = Math.Max(remainingUses, amulet.Item.StackableAmuletUsesPerItem());
+            return remainingUses > 0
+                ? BuildAmuletBuff(player, remainingUses, maxUses)
                 : player.GenerateEmptyAmuletBuff();
         }
 

@@ -991,31 +991,90 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
-        public async Task ActiveStackable4261ConsumesMainStackAndKeepsWearActive()
+        public async Task ActiveStackable4261ConsumesMainStackOncePerThreeUsesAndKeepsWearActive()
         {
             ChampionWearableAtRarity_(3);
             TheItemIsBoundToTheGambler();
             ActivateStackableMainAmulet(LegendaryAmuletVNum, ItemEffectType.LegendaryAwakeningAmulet, amount: 3);
             MaterialsInInventory();
             CharacterHasGold_(100_000L);
-            NextRollWillBe_(0.30);
+            NextRollsAre_([0.30, 0.99, 0.99, 0.30]);
 
+            // 第 1 次：由主要格扣 1 件展開為 3 次，扣完本次剩 DurabilityPoint=2，總剩餘次數 = 2*3 + 2 = 8。
             await UnprotectedRarifyIsExecuted();
-
             Assert.AreEqual(2, _session.Character.InventoryService.CountItem(LegendaryAmuletVNum));
-            Assert.IsNotNull(_session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
+            var worn = _session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear);
+            Assert.IsNotNull(worn);
+            Assert.AreEqual(2, worn.ItemInstance.DurabilityPoint);
             Assert.IsTrue(_result.OfType<NosCore.Packets.ServerPackets.Inventory.IvnPacket>()
                 .Any(p => p.Type == PocketType.Main && p.IvnSubPackets?.Any(s => s?.VNum == LegendaryAmuletVNum && s.RareAmount == 2) == true));
             var buff = _result.OfType<NosCore.Packets.ServerPackets.Battle.BfPacket>().LastOrDefault();
             Assert.IsNotNull(buff?.Buff);
             Assert.AreEqual((short)62, buff.Buff.BuffId);
-            Assert.AreEqual(2, buff.Buff.ChargeValue);
+            Assert.AreEqual(8, buff.Buff.ChargeValue);
             TheLegendaryOptionsShouldHaveBeenRolledForRare_(2);
+            NoExpiredAmuletMessageShouldBeSent();
+
+            // 第 2 次（失敗保底）：唔再扣主要格，只扣 DurabilityPoint 2 -> 1，總剩餘次數 = 7。
+            await UnprotectedRarifyIsExecuted();
+            Assert.AreEqual(2, _session.Character.InventoryService.CountItem(LegendaryAmuletVNum));
+            Assert.AreEqual(1, worn.ItemInstance.DurabilityPoint);
+            Assert.AreEqual(7, _result.OfType<NosCore.Packets.ServerPackets.Battle.BfPacket>().Last().Buff?.ChargeValue);
+            NoExpiredAmuletMessageShouldBeSent();
+
+            // 第 3 次（失敗保底）：唔再扣主要格，DurabilityPoint 1 -> 0，主要格尚有 2 件，總剩餘次數 = 6。
+            await UnprotectedRarifyIsExecuted();
+            Assert.AreEqual(2, _session.Character.InventoryService.CountItem(LegendaryAmuletVNum));
+            Assert.AreEqual(0, worn.ItemInstance.DurabilityPoint);
+            Assert.AreEqual(6, _result.OfType<NosCore.Packets.ServerPackets.Battle.BfPacket>().Last().Buff?.ChargeValue);
+            NoExpiredAmuletMessageShouldBeSent();
+
+            // 第 4 次：再由主要格扣 1 件（2 -> 1），DurabilityPoint = 2，總剩餘次數 = 5。
+            await UnprotectedRarifyIsExecuted();
+            Assert.AreEqual(1, _session.Character.InventoryService.CountItem(LegendaryAmuletVNum));
+            Assert.AreEqual(2, worn.ItemInstance.DurabilityPoint);
+            Assert.AreEqual(5, _result.OfType<NosCore.Packets.ServerPackets.Battle.BfPacket>().Last().Buff?.ChargeValue);
             NoExpiredAmuletMessageShouldBeSent();
         }
 
         [TestMethod]
-        public async Task ActiveStackable4261AutoUnequipsWearSlotAndStopsChainWhenMainStackReachesZero()
+        public async Task SingleStackable4261SurvivesThreeConsecutiveFailuresBeforeExpiring()
+        {
+            World.WorldConfiguration.Value.AutoRefillAmuletVNums = [];
+            ChampionWearableAtRarity_(3);
+            TheItemIsBoundToTheGambler();
+            ActivateStackableMainAmulet(LegendaryAmuletVNum, ItemEffectType.LegendaryAwakeningAmulet, amount: 1);
+            MaterialsInInventory();
+            CharacterHasGold_(100_000L);
+            NextRollsAre_([0.99, 0.99, 0.99]);
+
+            // 第 1 次失敗：主要格 1 -> 0，護符格仍啟用並餘 2 次，裝備無毀。
+            await UnprotectedRarifyIsExecuted();
+            Assert.AreEqual(0, _session.Character.InventoryService.CountItem(LegendaryAmuletVNum));
+            var worn = _session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear);
+            Assert.IsNotNull(worn);
+            Assert.AreEqual(2, worn.ItemInstance.DurabilityPoint);
+            Assert.AreEqual(2, _result.OfType<NosCore.Packets.ServerPackets.Battle.BfPacket>().Last().Buff?.ChargeValue);
+            Assert.IsNotNull(_session.Character.InventoryService.LoadBySlotAndType(_wearable.Slot, _wearable.Type));
+            NoExpiredAmuletMessageShouldBeSent();
+
+            // 第 2 次失敗：護符格仍啟用並餘 1 次，裝備無毀。
+            await UnprotectedRarifyIsExecuted();
+            Assert.IsNotNull(_session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
+            Assert.AreEqual(1, worn.ItemInstance.DurabilityPoint);
+            Assert.AreEqual(1, _result.OfType<NosCore.Packets.ServerPackets.Battle.BfPacket>().Last().Buff?.ChargeValue);
+            Assert.IsNotNull(_session.Character.InventoryService.LoadBySlotAndType(_wearable.Slot, _wearable.Type));
+            NoExpiredAmuletMessageShouldBeSent();
+
+            // 第 3 次失敗：3 次用盡先消失並發送 AmuletExpired，裝備依然保住無毀。
+            await UnprotectedRarifyIsExecuted();
+            Assert.IsNull(_session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
+            Assert.IsNotNull(_session.Character.InventoryService.LoadBySlotAndType(_wearable.Slot, _wearable.Type));
+            TheExpiredAmuletMessageShouldBeSent();
+        }
+
+        [TestMethod]
+        public async Task ActiveStackable4261AutoUnequipsWearSlotAndStopsChainWhenAllThreeUsesReachZero()
         {
             MinRareOnNpcUpgradeIs_(8);
             World.WorldConfiguration.Value.AutoRefillAmuletVNums = [];
@@ -1024,8 +1083,8 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
             ActivateStackableMainAmulet(LegendaryAmuletVNum, ItemEffectType.LegendaryAwakeningAmulet, amount: 1);
             MaterialsInInventory();
             CharacterHasGold_(100_000L);
-            // 第一輪骰到 R3 (< 目標 R8)，堆疊歸零自動卸除護符格後必須立即停手，不可繼續裸衝毀裝。
-            NextRollsWillBe_(0.30, 0.99);
+            // 一件 4261 可連衝 3 輪（第 1 輪 R2、第 2 輪失敗保底、第 3 輪失敗保底），3 次全耗盡卸除護符格後必須立即停手，第 4 輪不可裸衝毀裝。
+            NextRollsAre_([0.30, 0.99, 0.99, 0.99]);
 
             await UnprotectedRarifyIsExecuted();
 
@@ -1033,11 +1092,12 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
             Assert.IsNull(_session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
             Assert.AreEqual((sbyte)2, _wearable.ItemInstance.Rare);
             Assert.IsNotNull(_session.Character.InventoryService.LoadBySlotAndType(_wearable.Slot, _wearable.Type));
+            Assert.AreEqual(100_000L - 3 * RarifyOperationBase.BaseGoldCost, _session.Character.Gold);
             TheExpiredAmuletMessageShouldBeSent();
         }
 
         [TestMethod]
-        public async Task ActiveStackable4261AutoRefillsMainStackAndKeepsWearActiveWhenListed()
+        public async Task ActiveStackable4261AutoRefillsOneAmuletAfterAllThreeUsesAndKeepsWearActiveWhenListed()
         {
             World.WorldConfiguration.Value.AutoRefillAmuletVNums = [LegendaryAmuletVNum];
             var generation = World.Freeze<Mock<IItemGenerationService>>();
@@ -1052,32 +1112,45 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
             ActivateStackableMainAmulet(LegendaryAmuletVNum, ItemEffectType.LegendaryAwakeningAmulet, amount: 1);
             MaterialsInInventory();
             CharacterHasGold_(100_000L);
-            NextRollWillBe_(0.30);
+            NextRollsAre_([0.99, 0.99, 0.30]);
 
+            // 前兩次只消耗啟封件剩餘次數（2 -> 1），唔應提前補發。
             await UnprotectedRarifyIsExecuted();
+            Assert.AreEqual(0, _session.Character.InventoryService.CountItem(LegendaryAmuletVNum));
+            await UnprotectedRarifyIsExecuted();
+            Assert.AreEqual(0, _session.Character.InventoryService.CountItem(LegendaryAmuletVNum));
 
-            Assert.AreEqual(3, _session.Character.InventoryService.CountItem(LegendaryAmuletVNum));
+            // 第 3 次耗盡先自動補發 1 件（享 3 次使用），保持護符格啟用並顯示剩餘 3 次。
+            await UnprotectedRarifyIsExecuted();
+            Assert.AreEqual(1, _session.Character.InventoryService.CountItem(LegendaryAmuletVNum));
             Assert.IsNotNull(_session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
+            Assert.AreEqual(3, _result.OfType<NosCore.Packets.ServerPackets.Battle.BfPacket>().Last().Buff?.ChargeValue);
             NoExpiredAmuletMessageShouldBeSent();
         }
 
         [TestMethod]
-        public async Task ActiveStackable4262ConsumesMainStackRollsShellsAndAutoUnequipsAtZero()
+        public async Task ActiveStackable4262ConsumesThreeUsesPerItemRollsShellsAndAutoUnequipsAtZero()
         {
             World.WorldConfiguration.Value.AutoRefillAmuletVNums = [];
             ChampionWearableAtRarity_(0);
-            ActivateStackableMainAmulet(ChampionAmuletVNum, ItemEffectType.RandomHeroic, amount: 2);
+            ActivateStackableMainAmulet(ChampionAmuletVNum, ItemEffectType.RandomHeroic, amount: 1);
             MaterialsInInventory();
             CharacterHasGold_(100_000L);
-            NextRollsWillBe_(0.0130, 0.0130);
-
-            await UnprotectedRarifyIsExecuted();
-            Assert.AreEqual(1, _session.Character.InventoryService.CountItem(ChampionAmuletVNum));
-            Assert.IsNotNull(_session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
-            TheLegendaryOptionsShouldHaveBeenRolledForRare_(8);
+            NextRollsAre_([0.0130, 0.99, 0.99]);
 
             await UnprotectedRarifyIsExecuted();
             Assert.AreEqual(0, _session.Character.InventoryService.CountItem(ChampionAmuletVNum));
+            var worn = _session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear);
+            Assert.IsNotNull(worn);
+            Assert.AreEqual(2, worn.ItemInstance.DurabilityPoint);
+            TheLegendaryOptionsShouldHaveBeenRolledForRare_(8);
+            NoExpiredAmuletMessageShouldBeSent();
+
+            await UnprotectedRarifyIsExecuted();
+            Assert.AreEqual(1, worn.ItemInstance.DurabilityPoint);
+            NoExpiredAmuletMessageShouldBeSent();
+
+            await UnprotectedRarifyIsExecuted();
             Assert.IsNull(_session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
             TheExpiredAmuletMessageShouldBeSent();
         }

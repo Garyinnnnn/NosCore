@@ -45,8 +45,8 @@ namespace NosCore.PacketHandlers.Inventory
             if (ownedByCharacter && info is NosCore.Packets.ServerPackets.Inventory.EInfoAmuletPacket amuletInfo
                 && item.Item.IsStackableMainAmulet())
             {
-                // 護符格啟用狀態改以主要格目前總堆疊數作為剩餘次數顯示。
-                amuletInfo.RemainingTime = clientSession.Character.InventoryService.CountItem(item.ItemVNum);
+                // 護符格啟用狀態顯示主要格未啟封堆疊與啟用件剩餘次數的總剩餘可用次數。
+                amuletInfo.RemainingTime = clientSession.Character.InventoryService.GetStackableAmuletRemainingUses(item);
             }
             if (info != null)
             {

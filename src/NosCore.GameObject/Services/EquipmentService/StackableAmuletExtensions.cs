@@ -29,6 +29,14 @@ public static class StackableAmuletExtensions
             Effect: ItemEffectType.LegendaryAwakeningAmulet or ItemEffectType.RandomHeroic,
         };
 
+    public static int StackableAmuletUsesPerItem(this ItemDto? item) =>
+        item is { EffectValue: > 0 } ? item.EffectValue : 1;
+
+    // 總剩餘次數 = 主要格未啟封堆疊數 * 每件可用次數 + 目前護符格已啟封實例剩餘次數（DurabilityPoint）。
+    public static int GetStackableAmuletRemainingUses(this IInventoryService inventory, IItemInstance wornAmulet) =>
+        inventory.CountItem(wornAmulet.ItemVNum) * wornAmulet.Item.StackableAmuletUsesPerItem()
+        + (wornAmulet.DurabilityPoint > 0 ? wornAmulet.DurabilityPoint : 0);
+
     public static InventoryItemInstance CreateStackableAmuletProxy(this Item item, long characterId)
     {
         var proxy = new WearableInstance(item)
@@ -39,7 +47,7 @@ public static class StackableAmuletExtensions
         return InventoryItemInstance.Create(proxy, characterId);
     }
 
-    // 載入存檔或防禦檢查時，若護符格啟用代理已無主要格堆疊支撐，直接移除避免殘留幽靈護符。
+    // 載入存檔或防禦檢查時，若護符格啟用代理既無剩餘啟封次數亦無主要格堆疊支撐，直接移除避免殘留幽靈護符。
     public static bool PruneOrphanedStackableAmulet(this IInventoryService inventory)
     {
         var worn = inventory.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear);
@@ -48,7 +56,7 @@ public static class StackableAmuletExtensions
             return false;
         }
 
-        if (inventory.CountItem(item.VNum) > 0)
+        if (inventory.GetStackableAmuletRemainingUses(worn.ItemInstance) > 0)
         {
             return false;
         }
@@ -57,7 +65,7 @@ public static class StackableAmuletExtensions
         return true;
     }
 
-    // 主要格堆疊經丟棄／刪除／出售／交易／倉庫／市集變動後呼叫：歸零時自動卸除護符格，未歸零則同步 Card 62 剩餘堆疊數。
+    // 主要格堆疊經丟棄／刪除／出售／交易／倉庫／市集變動後呼叫：總剩餘次數歸零時自動卸除護符格，否則同步 Card 62 剩餘次數。
     public static async Task SyncStackableAmuletAsync(this PlayerComponentBundle player, short? affectedVNum = null)
     {
         var worn = player.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear);
@@ -71,7 +79,7 @@ public static class StackableAmuletExtensions
             return;
         }
 
-        if (player.InventoryService.CountItem(item.VNum) <= 0)
+        if (player.InventoryService.GetStackableAmuletRemainingUses(worn.ItemInstance) <= 0)
         {
             player.InventoryService.DeleteFromTypeAndSlot(NoscorePocketType.Wear, EquipmentType.Amulet);
             if (player.MapInstance != null)

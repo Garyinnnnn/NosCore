@@ -438,7 +438,7 @@ namespace NosCore.GameObject.Tests.Messaging.Handlers.UseItem
             var buff = _session.LastPackets.OfType<NosCore.Packets.ServerPackets.Battle.BfPacket>().LastOrDefault();
             Assert.IsNotNull(buff?.Buff);
             Assert.AreEqual((short)62, buff.Buff.BuffId);
-            Assert.AreEqual(25, buff.Buff.ChargeValue);
+            Assert.AreEqual(75, buff.Buff.ChargeValue);
         }
 
         [TestMethod]

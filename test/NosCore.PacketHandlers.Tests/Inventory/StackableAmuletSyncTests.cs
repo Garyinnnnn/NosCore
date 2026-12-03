@@ -82,7 +82,29 @@ public class StackableAmuletSyncTests : SpecBase
         var buff = Session.LastPackets.OfType<BfPacket>().LastOrDefault();
         Assert.IsNotNull(buff?.Buff);
         Assert.AreEqual((short)62, buff.Buff.BuffId);
-        Assert.AreEqual(8, buff.Buff.ChargeValue);
+        Assert.AreEqual(24, buff.Buff.ChargeValue);
+    }
+
+    [TestMethod]
+    public async Task DeletingLastMainStackKeepsWearActiveWhenOpenedAmuletStillHasDurability()
+    {
+        var item = CreateMainAmulet(4261, ItemEffectType.LegendaryAwakeningAmulet);
+        PlaceMainStack(item, slot: 0, amount: 2);
+        ActivateProxy(item, durabilityPoint: 2);
+
+        await _biHandler.ExecuteAsync(new BiPacket
+        {
+            PocketType = PocketType.Main,
+            Slot = 0,
+            Option = RequestDeletionType.Confirmed,
+        }, Session);
+
+        Assert.AreEqual(0, Session.Character.InventoryService.CountItem(4261));
+        Assert.IsNotNull(Session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
+        var buff = Session.LastPackets.OfType<BfPacket>().LastOrDefault();
+        Assert.IsNotNull(buff?.Buff);
+        Assert.AreEqual((short)62, buff.Buff.BuffId);
+        Assert.AreEqual(2, buff.Buff.ChargeValue);
     }
 
     [TestMethod]
@@ -104,11 +126,11 @@ public class StackableAmuletSyncTests : SpecBase
     }
 
     [TestMethod]
-    public async Task EquipmentInfoForWornStackableAmuletReportsCurrentMainStackCount()
+    public async Task EquipmentInfoForWornStackableAmuletReportsTotalRemainingUses()
     {
         var item = CreateMainAmulet(4261, ItemEffectType.LegendaryAwakeningAmulet);
         PlaceMainStack(item, slot: 0, amount: 17);
-        ActivateProxy(item);
+        ActivateProxy(item, durabilityPoint: 2);
 
         await _eqInfoHandler.ExecuteAsync(new EquipmentInfoPacket
         {
@@ -120,7 +142,7 @@ public class StackableAmuletSyncTests : SpecBase
         Assert.IsNotNull(info);
         Assert.AreEqual((short)4261, info.ItemVNum);
         Assert.AreEqual((byte)100, info.Unknown);
-        Assert.AreEqual(17L, info.RemainingTime);
+        Assert.AreEqual(53L, info.RemainingTime);
     }
 
     [TestMethod]
@@ -131,6 +153,16 @@ public class StackableAmuletSyncTests : SpecBase
 
         Assert.IsTrue(Session.Character.InventoryService.PruneOrphanedStackableAmulet());
         Assert.IsNull(Session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
+    }
+
+    [TestMethod]
+    public void PruneOrphanedStackableAmuletKeepsOpenedProxyWithRemainingUses()
+    {
+        var item = CreateMainAmulet(4261, ItemEffectType.LegendaryAwakeningAmulet);
+        ActivateProxy(item, durabilityPoint: 2);
+
+        Assert.IsFalse(Session.Character.InventoryService.PruneOrphanedStackableAmulet());
+        Assert.IsNotNull(Session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
     }
 
     private static Item CreateMainAmulet(short vnum, ItemEffectType effect) => new()
@@ -155,9 +187,10 @@ public class StackableAmuletSyncTests : SpecBase
         Session.Character.InventoryService[stack.ItemInstanceId] = stack;
     }
 
-    private void ActivateProxy(Item item)
+    private void ActivateProxy(Item item, int durabilityPoint = 0)
     {
         var proxy = item.CreateStackableAmuletProxy(Session.Character.CharacterId);
+        proxy.ItemInstance.DurabilityPoint = durabilityPoint;
         Session.Character.InventoryService.AddItemToPocket(proxy, NoscorePocketType.Wear, (short)EquipmentType.Amulet);
     }
 }
