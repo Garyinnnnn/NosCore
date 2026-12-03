@@ -87,6 +87,23 @@ public sealed class ShellOptionService(
         }
     }
 
+    public async Task ReplaceAsync(Guid wearableInstanceId, IReadOnlyList<EquipmentOptionDto> options)
+    {
+        var replaced = Load(wearableInstanceId).Select(o => o.Id).ToList();
+        var copies = options.Select(o => o.CopyFor(wearableInstanceId)).ToList();
+        if (copies.Count > 0)
+        {
+            await equipmentOptionDao.TryInsertOrUpdateAsync(copies).OrThrowAsync();
+        }
+
+        if (replaced.Count > 0 && await equipmentOptionDao.TryDeleteAsync(replaced) == null)
+        {
+            // 同 MoveAsync：刪舊失敗就盡力撤回新寫入，避免新舊並存。
+            _ = await equipmentOptionDao.TryDeleteAsync(copies.Select(o => o.Id).ToList());
+            throw new DaoWriteFailedException();
+        }
+    }
+
     public async Task MoveAsync(Guid shellInstanceId, Guid wearableInstanceId)
     {
         var moved = Load(shellInstanceId);

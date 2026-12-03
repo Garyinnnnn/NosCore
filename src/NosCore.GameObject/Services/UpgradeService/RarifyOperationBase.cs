@@ -1,4 +1,4 @@
-﻿//  __  _  __    __   ___ __  ___ ___
+//  __  _  __    __   ___ __  ___ ___
 // |  \| |/__\ /' _/ / _//__\| _ \ __|
 // | | ' | \/ |`._`.| \_| \/ | v / _|
 // |_|\__|\__/ |___/ \__/\__/|_|_\___|
@@ -57,9 +57,15 @@ namespace NosCore.GameObject.Services.UpgradeService;
 // An Amulet for Increasing Rarity carried in the bag replaces the roll: the item gains one rarity
 // level, cannot fail, and the amulet is used up. The champion one only works on champion gear,
 // which it can raise to rare 8; the ordinary one only on other gear, up to rare 7.
+//
+// A Legendary Awakening Amulet carried in the bag also replaces the roll, but only for champion gear bound
+// to its owner: the rarity is re-rolled uniformly (1 to the rare ceiling, whatever it was before), every shell
+// option is re-rolled from the PvP slot table with fixed value ranges, and the gear is never destroyed. It
+// needs no protection scroll, leaves a worn amulet untouched and is used up after its last use.
 public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageLocalizer localizer,
         IItemCatalog itemCatalog, IRarityPointService rarityPoints,
-        IOptions<WorldConfiguration> worldConfiguration, IItemGenerationService itemGeneration, IClock clock)
+        IOptions<WorldConfiguration> worldConfiguration, IItemGenerationService itemGeneration, IClock clock,
+        ILegendaryAwakeningService legendaryAwakening)
     : UpgradeOperation(random, localizer)
 {
     public override NpcService? Service => NpcService.EquipmentRarify;
@@ -119,6 +125,15 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
 
     protected override IReadOnlyList<IPacket>? TryReject(ClientSession session, UpgradePacket packet)
     {
+        // 傳奇覺醒符咒只能用喺已綁定本人嘅勇者裝備；未綁定就拒絕，唔會悄悄當普通衝裝而毀裝。
+        if (LoadSource(session, packet)?.ItemInstance is WearableInstance { Item.IsHeroic: true } champion
+            && IsWeaponOrArmor(champion) && CarriedLegendaryAmulet(session) is not null)
+        {
+            return champion.BoundCharacterId == session.Character.CharacterId
+                ? null
+                : Refusal(Game18NConstString.CanOnlyBeUsedOnBoundItems);
+        }
+
         if (WornBettingAmulet(session) is not { } amulet)
         {
             return null;
@@ -134,14 +149,14 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
                     : amulet.ItemInstance.Item.OnlyForBoundItems && wearable.BoundCharacterId != session.Character.CharacterId
                         ? Game18NConstString.CanOnlyBeUsedOnBoundItems
                         : null;
-        return refusal is { } message
-            ? new IPacket[]
-            {
-                new MsgiPacket { Type = MessageType.Default, Message = message },
-                new ShopEndPacket { Type = ShopEndPacketType.CloseSubWindow },
-            }
-            : null;
+        return refusal is { } message ? Refusal(message) : null;
     }
+
+    private static IPacket[] Refusal(Game18NConstString message) =>
+    [
+        new MsgiPacket { Type = MessageType.Default, Message = message },
+        new ShopEndPacket { Type = ShopEndPacketType.CloseSubWindow },
+    ];
 
     protected override UpgradeContext? TryPrepareContext(ClientSession session, UpgradePacket packet)
     {
@@ -151,8 +166,12 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             return null;
         }
 
-        // 已達設定上限就同官服 rare 8 一樣靜默拒絕，唔收費、唔毀裝。
-        if (wearable.Rare < 0 || wearable.Rare >= RareCeiling)
+        var legendary = wearable.Item.IsHeroic && wearable.BoundCharacterId == session.Character.CharacterId
+            ? CarriedLegendaryAmulet(session)
+            : null;
+
+        // 已達設定上限就同官服 rare 8 一樣靜默拒絕，唔收費、唔毀裝；傳奇覺醒符咒係重擲，唔受此限。
+        if (wearable.Rare < 0 || (legendary is null && wearable.Rare >= RareCeiling))
         {
             return null;
         }
@@ -161,7 +180,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         {
             new(itemCatalog.GetMaterialVNum(MaterialType.CellaPowder), BaseCellonCost),
         };
-        if (IsProtected)
+        if (IsProtected && legendary is null)
         {
             materials.Add(new MaterialCost(itemCatalog.GetMaterialVNum(MaterialType.EquipmentProtectionScroll), 1));
         }
@@ -171,8 +190,10 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             Target: null,
             GoldCost: BaseGoldCost,
             MaterialCosts: materials,
-            ExtraData: new RarifyRollState((sbyte)wearable.Rare, WornBettingAmulet(session),
-                CarriedRisingAmulet(session, wearable)));
+            ExtraData: new RarifyRollState((sbyte)wearable.Rare,
+                legendary is null ? WornBettingAmulet(session) : null,
+                legendary is null ? CarriedRisingAmulet(session, wearable) : null,
+                legendary));
     }
 
     // Walk the bands descending from rare 7. First band the roll falls into whose
@@ -181,6 +202,13 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     protected override UpgradeOutcome DetermineOutcome(double roll, UpgradeContext ctx)
     {
         var state = ctx.Data<RarifyRollState>();
+        if (state.LegendaryAmulet is not null)
+        {
+            // 均勻重擲 R1～上限，同原本稀有度無關。
+            state.NewRare = (sbyte)(1 + Math.Min((int)(roll * RareCeiling), RareCeiling - 1));
+            return UpgradeOutcome.Success;
+        }
+
         if (state.RisingAmulet is not null)
         {
             state.NewRare = (sbyte)Math.Min(state.OriginalRare + 1, RareCeiling);
@@ -217,10 +245,23 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         return IsProtected || state.Amulet is not null ? UpgradeOutcome.ProtectedSave : UpgradeOutcome.Failure;
     }
 
+    protected override async Task StoreOutcomeAsync(UpgradeContext ctx, UpgradeOutcome outcome)
+    {
+        var state = ctx.Data<RarifyRollState>();
+        if (outcome == UpgradeOutcome.Success && state.LegendaryAmulet is not null)
+        {
+            await legendaryAwakening.ApplyAsync((WearableInstance)ctx.Source.ItemInstance, state.NewRare);
+        }
+    }
+
     protected override void ConsumeFixedSlots(ClientSession session, UpgradeContext ctx)
     {
         var state = ctx.Data<RarifyRollState>();
-        if (state.RisingAmulet is { } rising)
+        if (state.LegendaryAmulet is { } legendary)
+        {
+            state.LegendaryExpired = SpendAmuletUse(session, legendary);
+        }
+        else if (state.RisingAmulet is { } rising)
         {
             session.Character.InventoryService.RemoveItemAmountFromInventory(1, rising.ItemInstanceId);
         }
@@ -242,7 +283,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         {
             await AnnounceRefilledAmuletAsync(session, playerPackets);
         }
-        else if (state.AmuletExpired)
+        else if (state.AmuletExpired || state.LegendaryExpired)
         {
             await AnnounceExpiredAmuletAsync(session, playerPackets);
         }
@@ -285,6 +326,11 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         amulet.ItemInstance.Item.Effect
             is ItemEffectType.Heroic or ItemEffectType.RandomHeroic or ItemEffectType.HeroicProtectionAmulet;
 
+    private static InventoryItemInstance? CarriedLegendaryAmulet(ClientSession session) =>
+        session.Character.InventoryService.GetAll()
+            .FirstOrDefault(i => i.Type != NoscorePocketType.Wear
+                && i.ItemInstance.Item.Effect == ItemEffectType.LegendaryAwakeningAmulet);
+
     private InventoryItemInstance? CarriedRisingAmulet(ClientSession session, WearableInstance wearable)
     {
         var (effect, ceiling) = wearable.Item.IsHeroic
@@ -317,6 +363,12 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         if (ctx.Data<RarifyRollState>().RisingAmulet is { } rising)
         {
             yield return ((InventoryItemInstance?)null).GeneratePocketChange(rising.Type.ToPocketType(), rising.Slot);
+        }
+
+        if (ctx.Data<RarifyRollState>() is { LegendaryAmulet: { } legendary } state)
+        {
+            yield return (state.LegendaryExpired ? null : legendary)
+                .GeneratePocketChange(legendary.Type.ToPocketType(), legendary.Slot);
         }
     }
 
@@ -376,11 +428,13 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
 
     private sealed class RarifyRollState
     {
-        public RarifyRollState(sbyte originalRare, InventoryItemInstance? amulet, InventoryItemInstance? risingAmulet)
+        public RarifyRollState(sbyte originalRare, InventoryItemInstance? amulet, InventoryItemInstance? risingAmulet,
+            InventoryItemInstance? legendaryAmulet)
         {
             OriginalRare = originalRare;
             Amulet = amulet;
             RisingAmulet = risingAmulet;
+            LegendaryAmulet = legendaryAmulet;
         }
 
         public sbyte OriginalRare { get; }
@@ -388,6 +442,10 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         public InventoryItemInstance? Amulet { get; }
 
         public InventoryItemInstance? RisingAmulet { get; }
+
+        public InventoryItemInstance? LegendaryAmulet { get; }
+
+        public bool LegendaryExpired { get; set; }
 
         public bool AmuletExpired { get; set; }
 

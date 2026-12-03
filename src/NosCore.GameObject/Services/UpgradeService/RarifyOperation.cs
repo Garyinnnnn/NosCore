@@ -20,8 +20,9 @@ namespace NosCore.GameObject.Services.UpgradeService;
 [UsedImplicitly]
 public sealed class RarifyOperation(IRandomProvider random, IGameLanguageLocalizer localizer,
         IItemCatalog itemCatalog, IRarityPointService rarityPoints,
-        IOptions<WorldConfiguration> worldConfiguration, IItemGenerationService itemGeneration, IClock clock)
-    : RarifyOperationBase(random, localizer, itemCatalog, rarityPoints, worldConfiguration, itemGeneration, clock)
+        IOptions<WorldConfiguration> worldConfiguration, IItemGenerationService itemGeneration, IClock clock,
+        ILegendaryAwakeningService legendaryAwakening)
+    : RarifyOperationBase(random, localizer, itemCatalog, rarityPoints, worldConfiguration, itemGeneration, clock, legendaryAwakening)
 {
     public override UpgradePacketType Kind => UpgradePacketType.RarifyItem;
 
@@ -31,8 +32,9 @@ public sealed class RarifyOperation(IRandomProvider random, IGameLanguageLocaliz
 [UsedImplicitly]
 public sealed class RarifyProtectedOperation(IRandomProvider random, IGameLanguageLocalizer localizer,
         IItemCatalog itemCatalog, IRarityPointService rarityPoints,
-        IOptions<WorldConfiguration> worldConfiguration, IItemGenerationService itemGeneration, IClock clock)
-    : RarifyOperationBase(random, localizer, itemCatalog, rarityPoints, worldConfiguration, itemGeneration, clock)
+        IOptions<WorldConfiguration> worldConfiguration, IItemGenerationService itemGeneration, IClock clock,
+        ILegendaryAwakeningService legendaryAwakening)
+    : RarifyOperationBase(random, localizer, itemCatalog, rarityPoints, worldConfiguration, itemGeneration, clock, legendaryAwakening)
 {
     public override UpgradePacketType Kind => UpgradePacketType.RarifyItemProtected;
 

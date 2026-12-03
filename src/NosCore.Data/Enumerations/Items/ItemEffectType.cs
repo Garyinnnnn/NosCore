@@ -96,6 +96,9 @@ namespace NosCore.Data.Enumerations.Items
         HeroicRarityIncreaseAmulet = 797,
         // The champion gear counterpart of BlueAmulet: protection without the chance bonus.
         HeroicProtectionAmulet = 798,
+        // Legendary Awakening Amulet, carried while gambling champion gear bound to its owner: every use
+        // re-rolls the rarity (1 to 8) and every shell option, and never destroys the gear.
+        LegendaryAwakeningAmulet = 799,
         // Rolls only among the sets the opener can wear; an opener no set fits rolls among them all.
         FamilyExperienceBooster = 825,
         ClassBox = 827,

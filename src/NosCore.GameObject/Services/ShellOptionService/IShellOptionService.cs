@@ -23,6 +23,9 @@ public interface IShellOptionService
 
     Task ClearAsync(Guid wearableInstanceId);
 
+    // Swaps the options of one instance for new ones; the old ones stay when it throws.
+    Task ReplaceAsync(Guid wearableInstanceId, IReadOnlyList<EquipmentOptionDto> options);
+
     // Puts a shell's options on a piece in place of the piece's own; both keep theirs when it throws.
     Task MoveAsync(Guid shellInstanceId, Guid wearableInstanceId);
 

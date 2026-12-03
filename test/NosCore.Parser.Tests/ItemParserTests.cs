@@ -922,6 +922,22 @@ namespace NosCore.Parser.Tests
         }
 
         [TestMethod]
+        public async Task ItemParser_4261IsTheLegendaryAwakeningAmuletAnd4263KeepsTheChampionRarityBoost()
+        {
+            var content = string.Join("\n#========================================================\n",
+                CreateItemData(vnum: 4261, indexType: 0, equipmentSlot: 11),
+                CreateItemData(vnum: 4263, indexType: 0, equipmentSlot: 11));
+            CreateTestFile(content);
+
+            var parser = new ItemParser(_itemDaoMock.Object, _bCardDaoMock.Object, NullLoggerFactory.Instance, _logLanguageMock.Object);
+            await parser.ParseAsync(_tempFolder);
+
+            var legendary = _savedItems.Single(i => i.VNum == 4261);
+            Assert.AreEqual(ItemEffectType.LegendaryAwakeningAmulet, legendary.Effect);
+            Assert.AreEqual(3, legendary.EffectValue);
+            Assert.AreEqual(ItemEffectType.HeroicRarityIncreaseAmulet, _savedItems.Single(i => i.VNum == 4263).Effect);
+        }
+        [TestMethod]
         public async Task ItemParser_VNumRange4101to4105OverridesEquipmentSlotToMainWeapon()
         {
             var content = CreateItemData(vnum: 4101, indexType: 4, equipmentSlot: 10) + "\n#========================================================\n" +

@@ -67,6 +67,34 @@ namespace NosCore.GameObject.Tests.Services.ShellOptionService
                 .ExecuteAsync();
         }
 
+        [TestMethod]
+        public async Task ReplacingOptionsSwapsTheOldOnesForTheNewOnes()
+        {
+            var gearId = System.Guid.NewGuid();
+            _bench.Options.Add(new NosCore.Data.Dto.EquipmentOptionDto { Id = System.Guid.NewGuid(), WearableInstanceId = gearId, Level = 1, Type = 1, Value = 10 });
+            var fresh = new NosCore.Data.Dto.EquipmentOptionDto { Id = System.Guid.NewGuid(), WearableInstanceId = gearId, Level = 2, Type = 4, Value = 20 };
+
+            await _bench.Service.ReplaceAsync(gearId, [fresh]);
+
+            var stored = _bench.Options.Where(o => o.WearableInstanceId == gearId).ToList();
+            Assert.AreEqual(1, stored.Count);
+            Assert.AreEqual((byte)4, stored[0].Type);
+            Assert.AreEqual(20, stored[0].Value);
+        }
+
+        [TestMethod]
+        public async Task ReplacingOptionsKeepsTheOldOnesWhenTheWriteFails()
+        {
+            var gearId = System.Guid.NewGuid();
+            _bench.Options.Add(new NosCore.Data.Dto.EquipmentOptionDto { Id = System.Guid.NewGuid(), WearableInstanceId = gearId, Level = 1, Type = 1, Value = 10 });
+            _bench.WritesFail = true;
+
+            await Assert.ThrowsExactlyAsync<NosCore.Core.Dao.DaoWriteFailedException>(() =>
+                _bench.Service.ReplaceAsync(gearId, [new NosCore.Data.Dto.EquipmentOptionDto { Id = System.Guid.NewGuid(), WearableInstanceId = gearId, Level = 2, Type = 4, Value = 20 }]));
+
+            Assert.AreEqual(1, _bench.Options.Count);
+            Assert.AreEqual((byte)1, _bench.Options[0].Type);
+        }
         private void AWeaponShell_OfRarity_AndLevel_(ShellType type, short rare, byte level) =>
             _shell = (WearableInstance)ShellTestBench.Shell(_session, 0, 0, type, rare, level).ItemInstance;
 

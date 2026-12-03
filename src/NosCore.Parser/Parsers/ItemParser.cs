@@ -716,7 +716,7 @@ namespace NosCore.Parser.Parsers
                 4503 => 4544,
                 5904 => 100,
                 4504 => 4294,
-                var x when x == 282 || x == 283 || x == 284 || x == 4264 || x == 4262 || x == 4194 || x == 1248 || x == 9022
+                var x when x == 282 || x == 283 || x == 284 || x == 4264 || x == 4262 || x == 4261 || x == 4194 || x == 1248 || x == 9022
                     || x == 8541 || x == 8542 || x == 8543 || x == 8544 => 3,
                 498 or 499 => 2,
                 4574 => 1,
@@ -766,7 +766,9 @@ namespace NosCore.Parser.Parsers
                 283 or 499 or 8542 => ItemEffectType.BlueAmulet,
                 284 => ItemEffectType.ReinforcementAmulet,
                 259 => ItemEffectType.RarityIncreaseAmulet,
-                4261 or 4263 => ItemEffectType.HeroicRarityIncreaseAmulet,
+                // 4261 借用客戶端「勇者稀有度提升護符」嘅圖示，改作傳奇覺醒符咒；4263 保留原本 +1 稀有度效果。
+                4261 => ItemEffectType.LegendaryAwakeningAmulet,
+                4263 => ItemEffectType.HeroicRarityIncreaseAmulet,
                 4264 or 8544 => ItemEffectType.Heroic,
                 4262 or 8543 => ItemEffectType.RandomHeroic,
                 4574 => ItemEffectType.HeroicProtectionAmulet,

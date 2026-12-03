@@ -48,6 +48,15 @@ namespace NosCore.GameObject.Tests.Services.ItemGeneration
                 .ExecuteAsync();
         }
 
+        [TestMethod]
+        public async Task ALegendaryAwakeningAmuletIsCreatedWithThreeUses()
+        {
+            await new Spec("A new Legendary Awakening Amulet can re-roll gear as many times as its data says")
+                .Given(The_AmuletIsAnItemWith_Uses, ItemEffectType.LegendaryAwakeningAmulet, 3)
+                .When(TheAmuletIsCreated)
+                .Then(ItShouldHave_UsesLeft, 3)
+                .ExecuteAsync();
+        }
         private void The_AmuletIsAnItemWith_Uses(ItemEffectType effect, int uses) => World.Inject(new List<ItemDto>
         {
             new Item
