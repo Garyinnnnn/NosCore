@@ -67,6 +67,11 @@ SpPerfectionMax: 100
 SpPerfectionSuccessPercent: 100
 EquipmentUpgradeMax: 13
 EquipmentUpgradeSuccessPercent: 100
+# NPC 衝裝稀有度上限（1–8，官服 8）。設 7＝衝到 rare 7 就停，唔會再升 rare 8；已達上限嘅裝備唔能再衝。
+MaxRareOnNpcUpgrade: 8
+# 護符用完（Effect 次數耗盡）後自動補上並穿上新一件嘅 vnum 清單；留空＝官服行為。4262＝勇者祝福護符（隨機）。
+AutoRefillAmuletVNums:
+  - 4262
 AllClassAvailableOnCreate: false
 # Each channel runs its own events. An event starts at the listed times of day (At), or every
 # Every from midnight shifted by Offset; its countdown runs before. A GM can start one with $Event.

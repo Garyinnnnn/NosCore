@@ -1,4 +1,4 @@
-//  __  _  __    __   ___ __  ___ ___
+﻿//  __  _  __    __   ___ __  ___ ___
 // |  \| |/__\ /' _/ / _//__\| _ \ __|
 // | | ' | \/ |`._`.| \_| \/ | v / _|
 // |_|\__|\__/ |___/ \__/\__/|_|_\___|
@@ -8,8 +8,12 @@ using NosCore.Data.Enumerations.Interaction;
 using NosCore.Algorithm.RarityPointService;
 using NosCore.GameObject.Services.ItemGenerationService;
 using NosCore.Data.Enumerations.Items;
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using Microsoft.Extensions.Options;
+using NodaTime;
+using NosCore.Core.Configuration;
 using System.Threading.Tasks;
 using NosCore.Core.I18N;
 using NosCore.Data.Enumerations;
@@ -54,7 +58,8 @@ namespace NosCore.GameObject.Services.UpgradeService;
 // level, cannot fail, and the amulet is used up. The champion one only works on champion gear,
 // which it can raise to rare 8; the ordinary one only on other gear, up to rare 7.
 public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageLocalizer localizer,
-        IItemCatalog itemCatalog, IRarityPointService rarityPoints)
+        IItemCatalog itemCatalog, IRarityPointService rarityPoints,
+        IOptions<WorldConfiguration> worldConfiguration, IItemGenerationService itemGeneration, IClock clock)
     : UpgradeOperation(random, localizer)
 {
     public override NpcService? Service => NpcService.EquipmentRarify;
@@ -86,6 +91,9 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         [((sbyte)8, 1), .. NormalBands];
 
     protected abstract bool IsProtected { get; }
+
+    // 本機可調上限（world.yml MaxRareOnNpcUpgrade）：只會收窄，唔會超過客戶端支援嘅 rare 8。
+    private sbyte RareCeiling => (sbyte)Math.Clamp((int)worldConfiguration.Value.MaxRareOnNpcUpgrade, 1, MaxRarity);
 
     // Trace-driven message ids (NosCore.Packets.Game18NConstString):
     //   147 GambleSuccessful               → "Gamble successful! Rarity level: %d"
@@ -143,7 +151,8 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             return null;
         }
 
-        if (wearable.Rare < 0 || wearable.Rare >= MaxRarity)
+        // 已達設定上限就同官服 rare 8 一樣靜默拒絕，唔收費、唔毀裝。
+        if (wearable.Rare < 0 || wearable.Rare >= RareCeiling)
         {
             return null;
         }
@@ -174,7 +183,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         var state = ctx.Data<RarifyRollState>();
         if (state.RisingAmulet is not null)
         {
-            state.NewRare = (sbyte)(state.OriginalRare + 1);
+            state.NewRare = (sbyte)Math.Min(state.OriginalRare + 1, RareCeiling);
             return UpgradeOutcome.Success;
         }
 
@@ -188,6 +197,11 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         foreach (var (rare, threshold) in champion ? ChampionBands : NormalBands)
         {
             if (rnd >= threshold * chanceFactor)
+            {
+                continue;
+            }
+            // 高於上限嘅 band 唔成立，順延落去下一個 band，結果等同封頂喺上限 rare。
+            if (rare > RareCeiling)
             {
                 continue;
             }
@@ -212,7 +226,10 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         }
         else if (state.Amulet is { } amulet)
         {
+            var vnum = amulet.ItemInstance.ItemVNum;
             state.AmuletExpired = SpendAmuletUse(session, amulet);
+            // 用完嘅護符喺 AutoRefillAmuletVNums 內就即刻補一件新嘅並穿上，玩家唔使再 CreateItem。
+            state.AmuletRefilled = state.AmuletExpired && TryRefillAmulet(session, vnum);
         }
     }
 
@@ -220,10 +237,41 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         UpgradeOutcome outcome, List<IPacket> playerPackets)
     {
         await base.EmitOutcomeEffectsAsync(session, ctx, outcome, playerPackets);
-        if (ctx.Data<RarifyRollState>().AmuletExpired)
+        var state = ctx.Data<RarifyRollState>();
+        if (state.AmuletRefilled)
+        {
+            await AnnounceRefilledAmuletAsync(session, playerPackets);
+        }
+        else if (state.AmuletExpired)
         {
             await AnnounceExpiredAmuletAsync(session, playerPackets);
         }
+    }
+
+    private bool TryRefillAmulet(ClientSession session, short vnum)
+    {
+        if (!worldConfiguration.Value.AutoRefillAmuletVNums.Contains(vnum))
+        {
+            return false;
+        }
+
+        var inventory = session.Character.InventoryService;
+        if (inventory.LoadBySlotAndType((short)EquipmentType.Amulet, NoscorePocketType.Wear) is not null)
+        {
+            return false;
+        }
+
+        var fresh = itemGeneration.Create(vnum);
+        // 同 WearHandler 穿上時一致：綁定角色，限時護符由此刻起計。
+        fresh.BoundCharacterId = session.Character.CharacterId;
+        if (fresh.Item.ItemValidTime > 0)
+        {
+            fresh.ItemDeleteTime = clock.GetCurrentInstant().Plus(Duration.FromSeconds(fresh.Item.ItemValidTime));
+        }
+
+        var placed = inventory.AddItemToPocket(InventoryItemInstance.Create(fresh, session.Character.CharacterId),
+            NoscorePocketType.Wear, (short)EquipmentType.Amulet);
+        return placed is { Count: > 0 };
     }
 
     private bool SavedByAmulet(UpgradeContext ctx, UpgradeOutcome outcome) =>
@@ -237,11 +285,12 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         amulet.ItemInstance.Item.Effect
             is ItemEffectType.Heroic or ItemEffectType.RandomHeroic or ItemEffectType.HeroicProtectionAmulet;
 
-    private static InventoryItemInstance? CarriedRisingAmulet(ClientSession session, WearableInstance wearable)
+    private InventoryItemInstance? CarriedRisingAmulet(ClientSession session, WearableInstance wearable)
     {
         var (effect, ceiling) = wearable.Item.IsHeroic
             ? (ItemEffectType.HeroicRarityIncreaseAmulet, MaxRarity)
             : (ItemEffectType.RarityIncreaseAmulet, (sbyte)(MaxRarity - 1));
+        ceiling = Math.Min(ceiling, RareCeiling);
         return wearable.Rare < ceiling
             ? session.Character.InventoryService.GetAll()
                 .FirstOrDefault(i => i.Type != NoscorePocketType.Wear && i.ItemInstance.Item.Effect == effect)
@@ -341,6 +390,8 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         public InventoryItemInstance? RisingAmulet { get; }
 
         public bool AmuletExpired { get; set; }
+
+        public bool AmuletRefilled { get; set; }
 
         public sbyte NewRare { get; set; }
     }

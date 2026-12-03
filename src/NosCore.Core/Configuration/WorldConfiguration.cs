@@ -142,6 +142,15 @@ namespace NosCore.Core.Configuration
         [Range(1, 1000)]
         public int EquipmentUpgradeSuccessPercent { get; set; } = 100;
 
+        // NPC 衝裝（rarify）稀有度上限：裝備一旦達此 rare 就唔能再衝（唔收費、唔毀裝），亦唔會再骰出更高嘅 rare。
+        // 官服 8（勇者裝可到 rare 8）；設 7 即衝到 rare 7 就停；最低 1。
+        [Range(1, 8)]
+        public byte MaxRareOnNpcUpgrade { get; set; } = 8;
+
+        // 護符用完（Effect 次數耗盡）後自動補上新一件並重新穿上嘅 vnum 清單（官服留空＝唔補）。
+        // 例：[4262]＝勇者祝福護符（隨機）用完會自動補一件 4262。
+        public List<short> AutoRefillAmuletVNums { get; set; } = new();
+
         public bool AllClassAvailableOnCreate { get; set; }
 
         // How long one instance script trigger, or one of its effects, may take before the run is

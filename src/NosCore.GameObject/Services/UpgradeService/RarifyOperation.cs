@@ -11,13 +11,17 @@ using JetBrains.Annotations;
 using NosCore.Core.I18N;
 using NosCore.Packets.Enumerations;
 using NosCore.GameObject.Services.BattleService;
+using Microsoft.Extensions.Options;
+using NodaTime;
+using NosCore.Core.Configuration;
 
 namespace NosCore.GameObject.Services.UpgradeService;
 
 [UsedImplicitly]
 public sealed class RarifyOperation(IRandomProvider random, IGameLanguageLocalizer localizer,
-        IItemCatalog itemCatalog, IRarityPointService rarityPoints)
-    : RarifyOperationBase(random, localizer, itemCatalog, rarityPoints)
+        IItemCatalog itemCatalog, IRarityPointService rarityPoints,
+        IOptions<WorldConfiguration> worldConfiguration, IItemGenerationService itemGeneration, IClock clock)
+    : RarifyOperationBase(random, localizer, itemCatalog, rarityPoints, worldConfiguration, itemGeneration, clock)
 {
     public override UpgradePacketType Kind => UpgradePacketType.RarifyItem;
 
@@ -26,8 +30,9 @@ public sealed class RarifyOperation(IRandomProvider random, IGameLanguageLocaliz
 
 [UsedImplicitly]
 public sealed class RarifyProtectedOperation(IRandomProvider random, IGameLanguageLocalizer localizer,
-        IItemCatalog itemCatalog, IRarityPointService rarityPoints)
-    : RarifyOperationBase(random, localizer, itemCatalog, rarityPoints)
+        IItemCatalog itemCatalog, IRarityPointService rarityPoints,
+        IOptions<WorldConfiguration> worldConfiguration, IItemGenerationService itemGeneration, IClock clock)
+    : RarifyOperationBase(random, localizer, itemCatalog, rarityPoints, worldConfiguration, itemGeneration, clock)
 {
     public override UpgradePacketType Kind => UpgradePacketType.RarifyItemProtected;
 

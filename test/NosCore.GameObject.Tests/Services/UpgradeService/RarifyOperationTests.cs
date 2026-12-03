@@ -1,4 +1,4 @@
-//  __  _  __    __   ___ __  ___ ___
+﻿//  __  _  __    __   ___ __  ___ ___
 // |  \| |/__\ /' _/ / _//__\| _ \ __|
 // | | ' | \/ |`._`.| \_| \/ | v / _|
 // |_|\__|\__/ |___/ \__/\__/|_|_\___|
@@ -16,6 +16,7 @@ using NosCore.Data.Enumerations.Items;
 using NosCore.GameObject.Networking;
 using NosCore.GameObject.Networking.ClientSession;
 using NosCore.GameObject.Services.InventoryService;
+using NosCore.GameObject.Services.ItemGenerationService;
 using NosCore.GameObject.Services.ItemGenerationService.Item;
 using NosCore.GameObject.Services.UpgradeService;
 using NosCore.Packets.ClientPackets.Player;
@@ -555,7 +556,129 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
                 .ExecuteAsync();
         }
 
+        [TestMethod]
+        public async Task TheConfiguredCeilingCapsALuckyRollAtRareSeven()
+        {
+            await new Spec("With the NPC rare ceiling at 7 a roll in the rare 8 band lands on rare 7")
+                .Given(MaxRareOnNpcUpgradeIs_, (byte)7)
+                .And(ChampionWearableAtRarity_, (sbyte)0)
+                .And(AmuletWith_UsesIsWorn_, ItemEffectType.Heroic, 3)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.0130)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)7)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task AnItemAtTheConfiguredCeilingIsRejectedWithoutCharges()
+        {
+            await new Spec("With the NPC rare ceiling at 7 a rare 7 item is rejected with no charges")
+                .Given(MaxRareOnNpcUpgradeIs_, (byte)7)
+                .And(ChampionWearableAtRarity_, (sbyte)7)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.0130)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(NoPacketsShouldHaveBeenReturned)
+                .And(WearableRarityShouldBe_, (sbyte)7)
+                .And(GoldShouldBe_, 100_000L)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task TheDefaultCeilingStillAllowsRareEight()
+        {
+            await new Spec("Without a ceiling override a champion item can still reach rare 8")
+                .Given(ChampionWearableAtRarity_, (sbyte)0)
+                .And(AmuletWith_UsesIsWorn_, ItemEffectType.Heroic, 3)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.0130)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)8)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task AChampionRarityAmuletIsNotUsedOnceTheCeilingIsReached()
+        {
+            await new Spec("With the ceiling at 7 a champion item at rare 7 keeps the Champion Amulet for Increasing Rarity")
+                .Given(MaxRareOnNpcUpgradeIs_, (byte)7)
+                .And(ChampionWearableAtRarity_, (sbyte)7)
+                .And(RarityAmuletIsCarried_, ItemEffectType.HeroicRarityIncreaseAmulet)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(NoPacketsShouldHaveBeenReturned)
+                .And(TheRarityAmuletShouldStillBeCarried)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task AListedAmuletIsReplacedAndWornAfterItsLastUse()
+        {
+            await new Spec("A listed random Champion Blessing Amulet is replaced by a fresh worn one after its last use")
+                .Given(AutoRefillIsEnabledFor_, ChampionAmuletVNum)
+                .And(ChampionWearableAtRarity_, (sbyte)0)
+                .And(ListedAmuletWith_UsesIsWorn_, ItemEffectType.RandomHeroic, 1)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.0130)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)8)
+                .And(TheAmuletShouldHave_UsesLeft, FreshAmuletUses)
+                .And(TheWornAmuletShouldBeBoundToTheGambler)
+                .And(TheResultShouldRefreshTheEquipment)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task AnUnlistedAmuletIsNotReplaced()
+        {
+            await new Spec("A random Champion Blessing Amulet outside the refill list is gone after its last use")
+                .Given(AutoRefillIsEnabledFor_, (short)1)
+                .And(ChampionWearableAtRarity_, (sbyte)0)
+                .And(ListedAmuletWith_UsesIsWorn_, ItemEffectType.RandomHeroic, 1)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.0130)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(NoAmuletShouldBeWorn)
+                .ExecuteAsync();
+        }
+
         // --- Givens ---
+
+        private const short ChampionAmuletVNum = 4262;
+        private const int FreshAmuletUses = 5;
+
+        private void MaxRareOnNpcUpgradeIs_(byte ceiling) => World.WorldConfiguration.Value.MaxRareOnNpcUpgrade = ceiling;
+
+        private void AutoRefillIsEnabledFor_(short vnum)
+        {
+            World.WorldConfiguration.Value.AutoRefillAmuletVNums = new List<short> { vnum };
+            var generation = World.Freeze<Mock<IItemGenerationService>>();
+            generation.Setup(g => g.Create(ChampionAmuletVNum)).Returns(() => new WearableInstance(
+                new Item
+                {
+                    VNum = ChampionAmuletVNum,
+                    Type = NoscorePocketType.Equipment,
+                    ItemType = ItemType.Jewelery,
+                    EquipmentSlot = EquipmentType.Amulet,
+                    Effect = ItemEffectType.RandomHeroic,
+                    EffectValue = FreshAmuletUses,
+                },
+                new Mock<ILogger<WearableInstance>>().Object, World.LogLanguageLocalizer)
+            {
+                ItemVNum = ChampionAmuletVNum,
+                Amount = 1,
+                DurabilityPoint = FreshAmuletUses,
+            });
+            _unprotected = World.Create<RarifyOperation>();
+            _protected = World.Create<RarifyProtectedOperation>();
+        }
 
         private void WearableAtRarity_(sbyte rare) => PlaceWearable(rare, EquipmentType.Armor);
 
@@ -573,11 +696,14 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
 
         private void TheItemIsBoundToTheGambler() => _wearable.ItemInstance.BoundCharacterId = _session.Character.CharacterId;
 
-        private void WearAmulet(ItemEffectType effect, int uses, bool onlyForBoundItems)
+        private void ListedAmuletWith_UsesIsWorn_(ItemEffectType effect, int uses) =>
+            WearAmulet(effect, uses, false, ChampionAmuletVNum);
+
+        private void WearAmulet(ItemEffectType effect, int uses, bool onlyForBoundItems, short vnum = 282)
         {
             var item = new Item
             {
-                VNum = 282,
+                VNum = vnum,
                 Type = NoscorePocketType.Equipment,
                 ItemType = ItemType.Fashion,
                 EquipmentSlot = EquipmentType.Amulet,
@@ -711,6 +837,12 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
             Assert.AreEqual(uses, WornAmulet().NotNull().ItemInstance.DurabilityPoint);
 
         private void NoAmuletShouldBeWorn() => Assert.IsNull(WornAmulet());
+
+        private void TheWornAmuletShouldBeBoundToTheGambler() =>
+            Assert.AreEqual(_session.Character.CharacterId, WornAmulet().NotNull().ItemInstance.BoundCharacterId);
+
+        private void TheResultShouldRefreshTheEquipment() =>
+            Assert.IsTrue(_result.OfType<NosCore.Packets.ServerPackets.Inventory.EquipPacket>().Any());
 
         private int CarriedRarityAmulets() => _session.Character.InventoryService.GetAll()
             .Count(i => i.ItemInstance.Item.VNum == RarityAmuletVNum);
