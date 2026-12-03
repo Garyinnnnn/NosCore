@@ -148,7 +148,7 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         [TestMethod]
         public async Task ARareEightChampionItemCanStillBeRerolledWithAWornLegendaryAmulet()
         {
-            await new Spec("A worn Legendary Awakening Amulet re-rolls bound champion gear that is already at rare 8")
+            await new Spec("A worn Legendary Awakening Amulet can still gamble bound champion gear that is already at rare 8")
                 .Given(ChampionWearableAtRarity_, (sbyte)8)
                 .And(TheItemIsBoundToTheGambler)
                 .And(LegendaryAmuletWith_UsesIsWorn_, 3)
@@ -156,7 +156,7 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
                 .And(CharacterHasGold_, 100_000L)
                 .And(NextRollWillBe_, 0.30)
                 .WhenAsync(UnprotectedRarifyIsExecuted)
-                .Then(WearableRarityShouldBe_, (sbyte)3)
+                .Then(WearableRarityShouldBe_, (sbyte)2)
                 .And(TheLegendaryAmuletShouldHave_UsesLeft, 2)
                 .ExecuteAsync();
         }
@@ -310,15 +310,15 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
-        public async Task ALegendaryAmuletRerollsTheRarityDownToRareOneFromRareEight()
+        public async Task ALegendaryAmuletFollowsTheRandomChampionBlessingBands()
         {
-            await new Spec("A worn Legendary Awakening Amulet re-rolls bound champion gear whatever its rare was")
+            await new Spec("A worn Legendary Awakening Amulet lands on rare 1 for a roll in the widened rare 1 band, like 4262")
                 .Given(ChampionWearableAtRarity_, (sbyte)8)
                 .And(TheItemIsBoundToTheGambler)
                 .And(LegendaryAmuletWith_UsesIsWorn_, 3)
                 .And(MaterialsInInventory)
                 .And(CharacterHasGold_, 100_000L)
-                .And(NextRollWillBe_, 0.0)
+                .And(NextRollWillBe_, 0.45)
                 .WhenAsync(UnprotectedRarifyIsExecuted)
                 .Then(WearableRarityShouldBe_, (sbyte)1)
                 .And(TheLegendaryOptionsShouldHaveBeenRolledForRare_, (sbyte)1)
@@ -331,13 +331,13 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         [TestMethod]
         public async Task ALegendaryAmuletRerollReachesRareEight()
         {
-            await new Spec("The highest roll of a Legendary Awakening Amulet lands on rare 8")
+            await new Spec("The lowest roll of a Legendary Awakening Amulet lands on rare 8")
                 .Given(ChampionWearableAtRarity_, (sbyte)2)
                 .And(TheItemIsBoundToTheGambler)
                 .And(LegendaryAmuletWith_UsesIsWorn_, 3)
                 .And(MaterialsInInventory)
                 .And(CharacterHasGold_, 100_000L)
-                .And(NextRollWillBe_, 0.999)
+                .And(NextRollWillBe_, 0.0)
                 .WhenAsync(UnprotectedRarifyIsExecuted)
                 .Then(WearableRarityShouldBe_, (sbyte)8)
                 .And(TheLegendaryOptionsShouldHaveBeenRolledForRare_, (sbyte)8)
@@ -346,19 +346,65 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
-        public async Task ALegendaryAmuletNeverDestroysTheGearAndNeedsNoScroll()
+        public async Task ALegendaryAmuletKeepsTheGearOnAFailedGamble()
         {
-            await new Spec("A legendary re-roll works with the protected variant without a scroll and keeps the item")
+            await new Spec("A failed gamble with a Legendary Awakening Amulet keeps the item like 4262 and rolls no shell options")
                 .Given(ChampionWearableAtRarity_, (sbyte)5)
                 .And(TheItemIsBoundToTheGambler)
                 .And(LegendaryAmuletWith_UsesIsWorn_, 3)
-                .And(CellonInInventoryNoScroll)
+                .And(MaterialsInInventory)
                 .And(CharacterHasGold_, 100_000L)
-                .And(NextRollWillBe_, 0.60)
-                .WhenAsync(ProtectedRarifyIsExecuted)
+                .And(NextRollWillBe_, 0.90)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
                 .Then(WearableRarityShouldBe_, (sbyte)5)
                 .And(TheLegendaryAmuletShouldHave_UsesLeft, 2)
+                .And(TheResultShouldSay_, Game18NConstString.ItemSurvivedWithProtection)
+                .And(TheLegendaryOptionsShouldNotHaveBeenRolled)
                 .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task ALegendaryAmuletIsRefusedWithAProtectionScroll()
+        {
+            await new Spec("A scroll gamble while wearing a Legendary Awakening Amulet is refused like with 4262")
+                .Given(ChampionWearableAtRarity_, (sbyte)5)
+                .And(LegendaryAmuletWith_UsesIsWorn_, 3)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.0)
+                .WhenAsync(ProtectedRarifyIsExecuted)
+                .Then(TheRefusalShouldBe_, Game18NConstString.UnequipTheAmuletFirstThenYou)
+                .And(WearableRarityShouldBe_, (sbyte)5)
+                .And(GoldShouldBe_, 100_000L)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        [DataRow(ItemEffectType.RandomHeroic, 0.0, (sbyte)8)]
+        [DataRow(ItemEffectType.LegendaryAwakeningAmulet, 0.0, (sbyte)8)]
+        [DataRow(ItemEffectType.RandomHeroic, 0.02, (sbyte)7)]
+        [DataRow(ItemEffectType.LegendaryAwakeningAmulet, 0.02, (sbyte)7)]
+        [DataRow(ItemEffectType.RandomHeroic, 0.10, (sbyte)4)]
+        [DataRow(ItemEffectType.LegendaryAwakeningAmulet, 0.10, (sbyte)4)]
+        [DataRow(ItemEffectType.RandomHeroic, 0.54, (sbyte)1)]
+        [DataRow(ItemEffectType.LegendaryAwakeningAmulet, 0.54, (sbyte)1)]
+        [DataRow(ItemEffectType.RandomHeroic, 0.56, (sbyte)3)]
+        [DataRow(ItemEffectType.LegendaryAwakeningAmulet, 0.56, (sbyte)3)]
+        [DataRow(ItemEffectType.RandomHeroic, 0.90, (sbyte)3)]
+        [DataRow(ItemEffectType.LegendaryAwakeningAmulet, 0.90, (sbyte)3)]
+        public async Task TheLegendaryAndRandomChampionBlessingAmuletsShareTheSameBands(ItemEffectType effect,
+            double roll, sbyte expectedRare)
+        {
+            ChampionWearableAtRarity_(3);
+            TheItemIsBoundToTheGambler();
+            AmuletWith_UsesIsWorn_(effect, 3);
+            MaterialsInInventory();
+            CharacterHasGold_(100_000L);
+            NextRollWillBe_(roll);
+
+            await UnprotectedRarifyIsExecuted();
+
+            WearableRarityShouldBe_(expectedRare);
         }
 
         [TestMethod]
@@ -384,7 +430,7 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
                 .And(LegendaryAmuletWith_UsesIsWorn_, 3)
                 .And(MaterialsInInventory)
                 .And(CharacterHasGold_, 100_000L)
-                .And(NextRollWillBe_, 0.99)
+                .And(NextRollWillBe_, 0.0)
                 .WhenAsync(UnprotectedRarifyIsExecuted)
                 .Then(WearableRarityShouldBe_, (sbyte)8)
                 .And(TheWearableShouldBeBoundToTheGambler)
@@ -395,19 +441,19 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
-        public async Task ALegendaryAmuletOnChampionGearBoundToAnotherPlayerOnlyProtectsIt()
+        public async Task ALegendaryAmuletOnChampionGearBoundToAnotherPlayerBehavesLikeTheRandomBlessing()
         {
-            await new Spec("Champion gear bound to another player is not refused: the amulet stops the destroy but does not re-roll")
+            await new Spec("Champion gear bound to another player is not refused and succeeds like 4262, keeping its binding")
                 .Given(ChampionWearableAtRarity_, (sbyte)3)
                 .And(TheItemIsBoundToCharacter_, 999L)
                 .And(LegendaryAmuletWith_UsesIsWorn_, 3)
                 .And(MaterialsInInventory)
                 .And(CharacterHasGold_, 100_000L)
-                .And(NextRollWillBe_, 0.99)
+                .And(NextRollWillBe_, 0.0)
                 .WhenAsync(UnprotectedRarifyIsExecuted)
-                .Then(WearableRarityShouldBe_, (sbyte)3)
+                .Then(WearableRarityShouldBe_, (sbyte)8)
                 .And(TheLegendaryAmuletShouldHave_UsesLeft, 2)
-                .And(TheLegendaryOptionsShouldNotHaveBeenRolled)
+                .And(TheLegendaryOptionsShouldHaveBeenRolledForRare_, (sbyte)8)
                 .ExecuteAsync();
         }
 
@@ -437,7 +483,7 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
                 .And(LegendaryAmuletWith_UsesIsWorn_, 3)
                 .And(MaterialsInInventory)
                 .And(CharacterHasGold_, 100_000L)
-                .And(NextRollsAre_, new[] { 0.05, 0.25, 0.50, 0.95 })
+                .And(NextRollsAre_, new[] { 0.30, 0.45, 0.95, 0.0 })
                 .WhenAsync(UnprotectedRarifyIsExecuted)
                 .Then(WearableRarityShouldBe_, (sbyte)8)
                 .And(TheWearableShouldBeBoundToTheGambler)
@@ -458,7 +504,7 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
                 .And(LegendaryAmuletWith_UsesIsWorn_, 1)
                 .And(MaterialsInInventory)
                 .And(CharacterHasGold_, 100_000L)
-                .And(NextRollsWillBe_, 0.05, 0.90)
+                .And(NextRollsWillBe_, 0.45, 0.90)
                 .WhenAsync(UnprotectedRarifyIsExecuted)
                 .Then(WearableRarityShouldBe_, (sbyte)1)
                 .And(NoLegendaryAmuletShouldBeCarried)
@@ -477,7 +523,7 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
                 .And(LegendaryAmuletWith_UsesIsWorn_, 3)
                 .And(CellonInInventory_, (short)2_000)
                 .And(CharacterHasGold_, 200_000L)
-                .And(NextRollWillBe_, 0.05)
+                .And(NextRollWillBe_, 0.45)
                 .WhenAsync(UnprotectedRarifyIsExecuted)
                 .Then(WearableRarityShouldBe_, (sbyte)1)
                 .And(GoldShouldBe_, 100_000L)
@@ -964,7 +1010,7 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
             Assert.IsNotNull(buff?.Buff);
             Assert.AreEqual((short)62, buff.Buff.BuffId);
             Assert.AreEqual(2, buff.Buff.ChargeValue);
-            TheLegendaryOptionsShouldHaveBeenRolledForRare_(3);
+            TheLegendaryOptionsShouldHaveBeenRolledForRare_(2);
             NoExpiredAmuletMessageShouldBeSent();
         }
 
@@ -985,7 +1031,7 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
 
             Assert.AreEqual(0, _session.Character.InventoryService.CountItem(LegendaryAmuletVNum));
             Assert.IsNull(_session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear));
-            Assert.AreEqual((sbyte)3, _wearable.ItemInstance.Rare);
+            Assert.AreEqual((sbyte)2, _wearable.ItemInstance.Rare);
             Assert.IsNotNull(_session.Character.InventoryService.LoadBySlotAndType(_wearable.Slot, _wearable.Type));
             TheExpiredAmuletMessageShouldBeSent();
         }

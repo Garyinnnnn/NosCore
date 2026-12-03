@@ -37,7 +37,7 @@ namespace NosCore.PacketHandlers.Command
             }
 
             configuration.MinRareOnNpcUpgrade = requested;
-            return Say(session, $"NPC 衝裝下限已設為 {Describe(requested)}：按一次連續衝到 rare 達標先停（重啟 World 後回復 world.yml）",
+            return Say(session, $"NPC 衝裝下限已設為 {Describe(requested)}：按一次連續衝到 rare 達標先停",
                 SayColorType.Green);
         }
 

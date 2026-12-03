@@ -60,12 +60,10 @@ namespace NosCore.GameObject.Services.UpgradeService;
 // level, cannot fail, and the amulet is used up. The champion one only works on champion gear,
 // which it can raise to rare 8; the ordinary one only on other gear, up to rare 7.
 //
-// A worn Legendary Awakening Amulet (4261) takes any weapon or armor. On unbound champion gear or
-// champion gear bound to its owner it replaces the roll: the rarity is re-rolled uniformly (1 to
-// the rare ceiling, whatever it was before), the gear is bound to the gambler, every shell option
-// is re-rolled from the PvP slot table with fixed value ranges, and the gear is never destroyed;
-// no protection scroll is needed. On any other gear (including gear bound to another player) it is
-// not refused: it just acts as a protection amulet (the failure is saved, no re-roll).
+// A worn Legendary Awakening Amulet (4261) rolls exactly like the Random Champion Blessing Amulet
+// (4262): same bands, same 10% widening, failure saved by the amulet, rare 8 band on champion gear.
+// It also takes ordinary gear (acting as a Blessing Amulet without the rare 8 band). On a successful
+// champion gear roll it re-rolls every shell option from the PvP slot table and binds the gear, like 4262.
 // Each gamble spends one of its uses like the other worn amulets, and AutoRefillAmuletVNums wears a fresh one.
 public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageLocalizer localizer,
         IItemCatalog itemCatalog, IRarityPointService rarityPoints,
@@ -112,9 +110,8 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     private sbyte TargetRare(WearableInstance wearable, RarifyRollState state)
     {
         var canReachMax = wearable.Item.IsHeroic
-            && (state.LegendaryAmulet is not null
-                || state.RisingAmulet is not null
-                || (state.Amulet is { } worn && IsChampionAmulet(worn)));
+            && (state.RisingAmulet is not null
+                || (state.Amulet is { } worn && ReachesRareEight(worn)));
         return (sbyte)Math.Min((int)worldConfiguration.Value.MinRareOnNpcUpgrade,
             canReachMax ? MaxRarity : MaxRarity - 1);
     }
@@ -188,10 +185,10 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             return null;
         }
 
-        // 傳奇覺醒符咒（4261）對任何武器／防具都可用：勇者綁定裝走重擲，其餘當防爆護符，所以唔受下面嘅限制。
+        // 4261 對任何武器／防具都可用（唔受裝備類別限制），但跟 4262 一樣唔可以同保護卷並用。
         if (amulet.ItemInstance.Item.Effect == ItemEffectType.LegendaryAwakeningAmulet)
         {
-            return null;
+            return IsProtected ? Refusal(Game18NConstString.UnequipTheAmuletFirstThenYou) : null;
         }
 
         var wearable = LoadSource(session, packet)?.ItemInstance as WearableInstance;
@@ -221,14 +218,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             return null;
         }
 
-        // 讀「身上穿著」嗰件：未綁定或已綁定本人嘅勇者裝走傳奇重擲（重擲後自動綁定）；
-        // 綁定其他人或非勇者裝時，4261 只當防爆護符（走 Amulet）。
         var worn = WornBettingAmulet(session);
-        var ownedOrUnbound = wearable.BoundCharacterId is null || wearable.BoundCharacterId == session.Character.CharacterId;
-        var legendary = worn is { ItemInstance.Item.Effect: ItemEffectType.LegendaryAwakeningAmulet }
-            && wearable.Item.IsHeroic && ownedOrUnbound
-            ? worn
-            : null;
 
         // 已達 rare 8 同官服一樣靜默拒絕，唔收費、唔毀裝；但身上穿住 4261（傳奇覺醒）或勇者祝福護符（4262／4264）時仍可再衝，
         // 否則 R8 裝備有符咒都被 NPC 擋死，傳奇重擲亦唔受此限。
@@ -243,7 +233,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         {
             new(itemCatalog.GetMaterialVNum(MaterialType.CellaPowder), BaseCellonCost),
         };
-        if (IsProtected && legendary is null)
+        if (IsProtected)
         {
             materials.Add(new MaterialCost(itemCatalog.GetMaterialVNum(MaterialType.EquipmentProtectionScroll), 1));
         }
@@ -253,10 +243,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             Target: null,
             GoldCost: BaseGoldCost,
             MaterialCosts: materials,
-            ExtraData: new RarifyRollState((sbyte)wearable.Rare,
-                legendary is null ? worn : null,
-                legendary is null ? CarriedRisingAmulet(session, wearable) : null,
-                legendary));
+            ExtraData: new RarifyRollState((sbyte)wearable.Rare, worn, CarriedRisingAmulet(session, wearable)));
     }
 
     // Walk the bands descending from rare 7. First band the roll falls into whose
@@ -265,13 +252,6 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     protected override UpgradeOutcome DetermineOutcome(double roll, UpgradeContext ctx)
     {
         var state = ctx.Data<RarifyRollState>();
-        if (state.LegendaryAmulet is not null)
-        {
-            // 均勻重擲 R1～上限，同原本稀有度無關。
-            state.NewRare = (sbyte)(1 + Math.Min((int)(roll * MaxRarity), MaxRarity - 1));
-            return UpgradeOutcome.Success;
-        }
-
         if (state.RisingAmulet is not null)
         {
             state.NewRare = (sbyte)(state.OriginalRare + 1);
@@ -279,9 +259,11 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         }
 
         var rnd = roll * 80.0;
-        var champion = state.Amulet is { } worn && IsChampionAmulet(worn);
+        var heroicGear = ((WearableInstance)ctx.Source.ItemInstance).Item.IsHeroic;
+        var champion = state.Amulet is { } worn && (IsChampionAmulet(worn) || (IsLegendaryAmulet(worn) && heroicGear));
         var chanceFactor = state.Amulet?.ItemInstance.Item.Effect
             is ItemEffectType.RedAmulet or ItemEffectType.Heroic or ItemEffectType.RandomHeroic
+            or ItemEffectType.LegendaryAwakeningAmulet
             ? BlessingAmuletChanceFactor
             : 1;
 
@@ -311,13 +293,12 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             return;
         }
 
-        // 4261（傳奇覺醒符咒）及 4262（勇者祝福護符 隨機）成功時一併重擲殼屬性並綁定裝備，
-        // 避免未穿戴過的勇者裝或 4262 衝裝後冇殼效（4264 固定護符保留原有殼效不進入此分支）。
-        var shouldRollShells = state.LegendaryAmulet is not null
-            || state.Amulet is { ItemInstance.Item.Effect: ItemEffectType.RandomHeroic };
+        // 4261 與 4262 成功時一併重擲殼屬性並綁定裝備（4264 固定護符保留原有殼效不進入此分支）；4261 只對勇者裝重擲。
+        var wearable = (WearableInstance)ctx.Source.ItemInstance;
+        var shouldRollShells = state.Amulet is { ItemInstance.Item.Effect: ItemEffectType.RandomHeroic }
+            || (state.Amulet is { } worn && IsLegendaryAmulet(worn) && wearable.Item.IsHeroic);
         if (shouldRollShells)
         {
-            var wearable = (WearableInstance)ctx.Source.ItemInstance;
             wearable.BoundCharacterId ??= ctx.Source.CharacterId;
             await legendaryAwakening.ApplyAsync(wearable, state.NewRare);
         }
@@ -326,11 +307,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     protected override void ConsumeFixedSlots(ClientSession session, UpgradeContext ctx)
     {
         var state = ctx.Data<RarifyRollState>();
-        if (state.LegendaryAmulet is { } legendary)
-        {
-            SpendBettingAmulet(session, state, legendary);
-        }
-        else if (state.RisingAmulet is { } rising)
+        if (state.RisingAmulet is { } rising)
         {
             session.Character.InventoryService.RemoveItemAmountFromInventory(1, rising.ItemInstanceId);
         }
@@ -406,7 +383,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         {
             await AnnounceExpiredAmuletAsync(session, playerPackets);
         }
-        else if (state.LegendaryAmulet is not null || state.Amulet is not null)
+        else if (state.Amulet is not null)
         {
             // 護符扣減次數後即時更新 Card 62 狀態圖示剩餘次數。
             playerPackets.Add(session.Character.GenerateAmuletBuff(clock));
@@ -459,6 +436,12 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     private static bool IsChampionAmulet(InventoryItemInstance amulet) =>
         amulet.ItemInstance.Item.Effect
             is ItemEffectType.Heroic or ItemEffectType.RandomHeroic or ItemEffectType.HeroicProtectionAmulet;
+
+    private static bool IsLegendaryAmulet(InventoryItemInstance amulet) =>
+        amulet.ItemInstance.Item.Effect == ItemEffectType.LegendaryAwakeningAmulet;
+
+    private static bool ReachesRareEight(InventoryItemInstance amulet) =>
+        IsChampionAmulet(amulet) || IsLegendaryAmulet(amulet);
 
     private InventoryItemInstance? CarriedRisingAmulet(ClientSession session, WearableInstance wearable)
     {
@@ -556,13 +539,11 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
 
     private sealed class RarifyRollState
     {
-        public RarifyRollState(sbyte originalRare, InventoryItemInstance? amulet, InventoryItemInstance? risingAmulet,
-            InventoryItemInstance? legendaryAmulet)
+        public RarifyRollState(sbyte originalRare, InventoryItemInstance? amulet, InventoryItemInstance? risingAmulet)
         {
             OriginalRare = originalRare;
             Amulet = amulet;
             RisingAmulet = risingAmulet;
-            LegendaryAmulet = legendaryAmulet;
         }
 
         public sbyte OriginalRare { get; }
@@ -570,8 +551,6 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         public InventoryItemInstance? Amulet { get; }
 
         public InventoryItemInstance? RisingAmulet { get; }
-
-        public InventoryItemInstance? LegendaryAmulet { get; }
 
         public bool AmuletExpired { get; set; }
 
