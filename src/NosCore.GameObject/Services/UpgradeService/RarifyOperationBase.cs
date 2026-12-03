@@ -206,8 +206,11 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             ? worn
             : null;
 
-        // 已達 rare 8 同官服一樣靜默拒絕，唔收費、唔毀裝；傳奇覺醒符咒係重擲，唔受此限。
-        if (wearable.Rare < 0 || (legendary is null && wearable.Rare >= MaxRarity))
+        // 已達 rare 8 同官服一樣靜默拒絕，唔收費、唔毀裝；但身上穿住 4261（傳奇覺醒）或勇者祝福護符（4262／4264）時仍可再衝，
+        // 否則 R8 裝備有符咒都被 NPC 擋死，傳奇重擲亦唔受此限。
+        var reachesAboveCeiling = worn is not null
+            && (worn.ItemInstance.Item.Effect == ItemEffectType.LegendaryAwakeningAmulet || IsChampionAmulet(worn));
+        if (wearable.Rare < 0 || (!reachesAboveCeiling && wearable.Rare >= MaxRarity))
         {
             return null;
         }

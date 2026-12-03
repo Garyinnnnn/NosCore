@@ -146,6 +146,37 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
+        public async Task ARareEightChampionItemCanStillBeRerolledWithAWornLegendaryAmulet()
+        {
+            await new Spec("A worn Legendary Awakening Amulet re-rolls bound champion gear that is already at rare 8")
+                .Given(ChampionWearableAtRarity_, (sbyte)8)
+                .And(TheItemIsBoundToTheGambler)
+                .And(LegendaryAmuletWith_UsesIsWorn_, 3)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.30)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)3)
+                .And(TheLegendaryAmuletShouldHave_UsesLeft, 2)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task ARareEightChampionItemIsNotStoppedByAWornChampionBlessingAmulet()
+        {
+            await new Spec("A rare 8 champion item can still be gambled with the random Champion Blessing Amulet worn")
+                .Given(ChampionWearableAtRarity_, (sbyte)8)
+                .And(AmuletWith_UsesIsWorn_, ItemEffectType.RandomHeroic, 3)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.90)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)8)
+                .And(TheAmuletShouldHave_UsesLeft, 2)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
         public async Task NegativeRarityIsRejectedSilently()
         {
             await new Spec("Cursed (negative-rarity) item cannot be rarified")
