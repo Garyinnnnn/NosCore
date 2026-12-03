@@ -1,22 +1,23 @@
 ﻿//  __  _  __    __   ___ __  ___ ___
 // |  \| |/__\ /' _/ / _//__\| _ \ __|
-// | | ' | \/ |._.| \_| \/ | v / _|
+// | | ' | \/ |`._`.| \_| \/ | v / _|
 // |_|\__|\__/ |___/ \__/\__/|_|_\___|
 //
+
 using NosCore.Packets.Attributes;
 using NosCore.Shared.Enumerations;
 
 namespace NosCore.Data.CommandPackets
 {
-    [CommandPacketHeader("$SetMaxRare", AuthorityType.GameMaster)]
-    public class SetMaxRarePacket : CommandPacket
+    [CommandPacketHeader("$SetMinRare", AuthorityType.GameMaster)]
+    public class SetMinRarePacket : CommandPacket
     {
         [PacketIndex(0)]
-        public byte? MaxRare { get; set; }
+        public byte? MinRare { get; set; }
 
         public override string Help()
         {
-            return "$SetMaxRare [1-8]";
+            return "$SetMinRare [0-8]";
         }
     }
 }

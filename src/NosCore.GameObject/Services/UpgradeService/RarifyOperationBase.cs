@@ -92,8 +92,41 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
 
     protected abstract bool IsProtected { get; }
 
-    // 本機可調上限（world.yml MaxRareOnNpcUpgrade）：只會收窄，唔會超過客戶端支援嘅 rare 8。
-    private sbyte RareCeiling => (sbyte)Math.Clamp((int)worldConfiguration.Value.MaxRareOnNpcUpgrade, 1, MaxRarity);
+    // 單次請求最多連衝幾輪，避免下限無法達到（例如全靠護符保底）時無限迴圈。
+    private const int MaxChainRounds = 200;
+
+    // world.yml MinRareOnNpcUpgrade：衝裝下限（目標 rare）。0＝關閉（官服，一擊一輪）。
+    // 普通裝備最高只能到 rare 7，所以下限對非勇者裝會封頂喺 7，否則永遠達唔到。
+    private sbyte TargetRare(WearableInstance wearable) =>
+        (sbyte)Math.Min((int)worldConfiguration.Value.MinRareOnNpcUpgrade, wearable.Item.IsHeroic ? MaxRarity : MaxRarity - 1);
+
+    // 玩家按一次就連續衝，直至 rare 達到下限先停；毀裝、買唔起材料／金幣、被護符規則拒絕都會停。
+    // 每輪都係完整一輪（扣料、扣金、骰點），只係唔使玩家逐次再按。
+    public override async Task<IReadOnlyList<IPacket>> ExecuteAsync(ClientSession session, UpgradePacket packet)
+    {
+        var packets = new List<IPacket>(await base.ExecuteAsync(session, packet));
+        for (var round = 1; round < MaxChainRounds && ShouldChain(session, packet); round++)
+        {
+            // 只保留最後一輪嘅關閉視窗封包。
+            packets.RemoveAll(p => p is ShopEndPacket);
+            packets.AddRange(await base.ExecuteAsync(session, packet));
+        }
+
+        return packets;
+    }
+
+    private bool ShouldChain(ClientSession session, UpgradePacket packet)
+    {
+        if (worldConfiguration.Value.MinRareOnNpcUpgrade == 0 || TryReject(session, packet) is not null)
+        {
+            return false;
+        }
+
+        var ctx = TryPrepareContext(session, packet);
+        return ctx?.Source.ItemInstance is WearableInstance wearable
+            && wearable.Rare < TargetRare(wearable)
+            && CanAfford(session, ctx, out _);
+    }
 
     // Trace-driven message ids (NosCore.Packets.Game18NConstString):
     //   147 GambleSuccessful               → "Gamble successful! Rarity level: %d"
@@ -151,8 +184,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             return null;
         }
 
-        // 已達設定上限就同官服 rare 8 一樣靜默拒絕，唔收費、唔毀裝。
-        if (wearable.Rare < 0 || wearable.Rare >= RareCeiling)
+        if (wearable.Rare < 0 || wearable.Rare >= MaxRarity)
         {
             return null;
         }
@@ -183,7 +215,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         var state = ctx.Data<RarifyRollState>();
         if (state.RisingAmulet is not null)
         {
-            state.NewRare = (sbyte)Math.Min(state.OriginalRare + 1, RareCeiling);
+            state.NewRare = (sbyte)(state.OriginalRare + 1);
             return UpgradeOutcome.Success;
         }
 
@@ -197,11 +229,6 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         foreach (var (rare, threshold) in champion ? ChampionBands : NormalBands)
         {
             if (rnd >= threshold * chanceFactor)
-            {
-                continue;
-            }
-            // 高於上限嘅 band 唔成立，順延落去下一個 band，結果等同封頂喺上限 rare。
-            if (rare > RareCeiling)
             {
                 continue;
             }
@@ -290,7 +317,6 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         var (effect, ceiling) = wearable.Item.IsHeroic
             ? (ItemEffectType.HeroicRarityIncreaseAmulet, MaxRarity)
             : (ItemEffectType.RarityIncreaseAmulet, (sbyte)(MaxRarity - 1));
-        ceiling = Math.Min(ceiling, RareCeiling);
         return wearable.Rare < ceiling
             ? session.Character.InventoryService.GetAll()
                 .FirstOrDefault(i => i.Type != NoscorePocketType.Wear && i.ItemInstance.Item.Effect == effect)

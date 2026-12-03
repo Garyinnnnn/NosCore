@@ -29,30 +29,36 @@ namespace NosCore.PacketHandlers.Tests.Command
         }
 
         [TestMethod]
-        public async Task SetMaxRareChangesTheCeiling()
+        public async Task SetMinRareChangesTheFloor()
         {
-            await World.Create<SetMaxRarePacketHandler>().ExecuteAsync(new SetMaxRarePacket { MaxRare = 7 }, Session);
-            Assert.AreEqual((byte)7, World.WorldConfiguration.Value.MaxRareOnNpcUpgrade);
+            await World.Create<SetMinRarePacketHandler>().ExecuteAsync(new SetMinRarePacket { MinRare = 7 }, Session);
+            Assert.AreEqual((byte)7, World.WorldConfiguration.Value.MinRareOnNpcUpgrade);
             Assert.IsTrue(Session.LastPackets.OfType<SayPacket>().Any());
         }
 
         [TestMethod]
-        public async Task SetMaxRareRejectsOutOfRangeValues()
+        public async Task SetMinRareZeroTurnsItOff()
         {
-            var handler = World.Create<SetMaxRarePacketHandler>();
-            await handler.ExecuteAsync(new SetMaxRarePacket { MaxRare = 9 }, Session);
-            await handler.ExecuteAsync(new SetMaxRarePacket { MaxRare = 0 }, Session);
-            Assert.AreEqual((byte)8, World.WorldConfiguration.Value.MaxRareOnNpcUpgrade);
+            var handler = World.Create<SetMinRarePacketHandler>();
+            await handler.ExecuteAsync(new SetMinRarePacket { MinRare = 7 }, Session);
+            await handler.ExecuteAsync(new SetMinRarePacket { MinRare = 0 }, Session);
+            Assert.AreEqual((byte)0, World.WorldConfiguration.Value.MinRareOnNpcUpgrade);
         }
 
         [TestMethod]
-        public async Task SetMaxRareWithoutValueOnlyReports()
+        public async Task SetMinRareRejectsValuesAboveEight()
         {
-            await World.Create<SetMaxRarePacketHandler>().ExecuteAsync(new SetMaxRarePacket(), Session);
-            Assert.AreEqual((byte)8, World.WorldConfiguration.Value.MaxRareOnNpcUpgrade);
-            Assert.IsTrue(Session.LastPackets.OfType<SayPacket>().Any());
+            await World.Create<SetMinRarePacketHandler>().ExecuteAsync(new SetMinRarePacket { MinRare = 9 }, Session);
+            Assert.AreEqual((byte)0, World.WorldConfiguration.Value.MinRareOnNpcUpgrade);
         }
 
+        [TestMethod]
+        public async Task SetMinRareWithoutValueOnlyReports()
+        {
+            await World.Create<SetMinRarePacketHandler>().ExecuteAsync(new SetMinRarePacket(), Session);
+            Assert.AreEqual((byte)0, World.WorldConfiguration.Value.MinRareOnNpcUpgrade);
+            Assert.IsTrue(Session.LastPackets.OfType<SayPacket>().Any());
+        }
         [TestMethod]
         public async Task AutoRefillAmuletAddsAndRemovesAVNum()
         {

@@ -557,65 +557,97 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
-        public async Task TheConfiguredCeilingCapsALuckyRollAtRareSeven()
+        public async Task AMinimumRareKeepsRarifyingUntilItIsReached()
         {
-            await new Spec("With the NPC rare ceiling at 7 a roll in the rare 8 band lands on rare 7")
-                .Given(MaxRareOnNpcUpgradeIs_, (byte)7)
-                .And(ChampionWearableAtRarity_, (sbyte)0)
-                .And(AmuletWith_UsesIsWorn_, ItemEffectType.Heroic, 3)
+            await new Spec("With the NPC minimum rare at 7 one click chains rounds until the item reaches rare 7")
+                .Given(MinRareOnNpcUpgradeIs_, (byte)7)
+                .And(WearableAtRarity_, (sbyte)0)
                 .And(MaterialsInInventory)
                 .And(CharacterHasGold_, 100_000L)
-                .And(NextRollWillBe_, 0.0130)
-                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .And(NextRollsWillBe_, 0.30, 0.02)
+                .WhenAsync(ProtectedRarifyIsExecuted)
                 .Then(WearableRarityShouldBe_, (sbyte)7)
+                .And(CellonRemainingShouldBe_, (short)90)
+                .And(GoldShouldBe_, 99_000L)
+                .And(ExactlyOneShopEndShouldBeReturned)
                 .ExecuteAsync();
         }
 
         [TestMethod]
-        public async Task AnItemAtTheConfiguredCeilingIsRejectedWithoutCharges()
+        public async Task WithoutAMinimumRareOneClickIsOneRound()
         {
-            await new Spec("With the NPC rare ceiling at 7 a rare 7 item is rejected with no charges")
-                .Given(MaxRareOnNpcUpgradeIs_, (byte)7)
-                .And(ChampionWearableAtRarity_, (sbyte)7)
+            await new Spec("Without a minimum rare a click is a single round")
+                .Given(WearableAtRarity_, (sbyte)0)
                 .And(MaterialsInInventory)
                 .And(CharacterHasGold_, 100_000L)
-                .And(NextRollWillBe_, 0.0130)
+                .And(NextRollsWillBe_, 0.30, 0.02)
+                .WhenAsync(ProtectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)2)
+                .And(GoldShouldBe_, 99_500L)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task TheChainStopsWhenTheItemIsDestroyed()
+        {
+            await new Spec("A failed unprotected round destroys the item and ends the chain")
+                .Given(MinRareOnNpcUpgradeIs_, (byte)7)
+                .And(WearableAtRarity_, (sbyte)0)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.50)
                 .WhenAsync(UnprotectedRarifyIsExecuted)
-                .Then(NoPacketsShouldHaveBeenReturned)
-                .And(WearableRarityShouldBe_, (sbyte)7)
-                .And(GoldShouldBe_, 100_000L)
+                .Then(SourceSlotShouldBeEmpty)
+                .And(GoldShouldBe_, 99_500L)
                 .ExecuteAsync();
         }
 
         [TestMethod]
-        public async Task TheDefaultCeilingStillAllowsRareEight()
+        public async Task TheChainStopsQuietlyWhenTheGoldRunsOut()
         {
-            await new Spec("Without a ceiling override a champion item can still reach rare 8")
-                .Given(ChampionWearableAtRarity_, (sbyte)0)
-                .And(AmuletWith_UsesIsWorn_, ItemEffectType.Heroic, 3)
+            await new Spec("The chain stops without a rejection once the next round cannot be paid")
+                .Given(MinRareOnNpcUpgradeIs_, (byte)7)
+                .And(WearableAtRarity_, (sbyte)0)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 700L)
+                .And(NextRollsWillBe_, 0.30, 0.02)
+                .WhenAsync(ProtectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)2)
+                .And(GoldShouldBe_, 200L)
+                .And(NoRejectionShouldBeReturned)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task AMinimumAboveSevenStopsOrdinaryGearAtSeven()
+        {
+            await new Spec("A minimum of 8 cannot be reached by ordinary gear, so it stops at rare 7")
+                .Given(MinRareOnNpcUpgradeIs_, (byte)8)
+                .And(WearableAtRarity_, (sbyte)0)
                 .And(MaterialsInInventory)
                 .And(CharacterHasGold_, 100_000L)
-                .And(NextRollWillBe_, 0.0130)
+                .And(NextRollWillBe_, 0.02)
+                .WhenAsync(ProtectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)7)
+                .And(GoldShouldBe_, 99_500L)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task AChampionItemChainsUpToRareEight()
+        {
+            await new Spec("A champion item with a minimum of 8 keeps going past rare 7")
+                .Given(MinRareOnNpcUpgradeIs_, (byte)8)
+                .And(ChampionWearableAtRarity_, (sbyte)0)
+                .And(AmuletWith_UsesIsWorn_, ItemEffectType.Heroic, 5)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollsWillBe_, 0.02, 0.0130)
                 .WhenAsync(UnprotectedRarifyIsExecuted)
                 .Then(WearableRarityShouldBe_, (sbyte)8)
+                .And(TheAmuletShouldHave_UsesLeft, 3)
                 .ExecuteAsync();
         }
-
-        [TestMethod]
-        public async Task AChampionRarityAmuletIsNotUsedOnceTheCeilingIsReached()
-        {
-            await new Spec("With the ceiling at 7 a champion item at rare 7 keeps the Champion Amulet for Increasing Rarity")
-                .Given(MaxRareOnNpcUpgradeIs_, (byte)7)
-                .And(ChampionWearableAtRarity_, (sbyte)7)
-                .And(RarityAmuletIsCarried_, ItemEffectType.HeroicRarityIncreaseAmulet)
-                .And(MaterialsInInventory)
-                .And(CharacterHasGold_, 100_000L)
-                .WhenAsync(UnprotectedRarifyIsExecuted)
-                .Then(NoPacketsShouldHaveBeenReturned)
-                .And(TheRarityAmuletShouldStillBeCarried)
-                .ExecuteAsync();
-        }
-
         [TestMethod]
         public async Task AListedAmuletIsReplacedAndWornAfterItsLastUse()
         {
@@ -654,7 +686,7 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         private const short ChampionAmuletVNum = 4262;
         private const int FreshAmuletUses = 5;
 
-        private void MaxRareOnNpcUpgradeIs_(byte ceiling) => World.WorldConfiguration.Value.MaxRareOnNpcUpgrade = ceiling;
+        private void MinRareOnNpcUpgradeIs_(byte floor) => World.WorldConfiguration.Value.MinRareOnNpcUpgrade = floor;
 
         private void AutoRefillIsEnabledFor_(short vnum)
         {
@@ -792,6 +824,12 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
 
         private void NextRollWillBe_(double roll) => _random.Setup(r => r.NextDouble()).Returns(roll);
 
+        private void NextRollsWillBe_(double first, double second)
+        {
+            var queue = new Queue<double>(new[] { first, second });
+            _random.Setup(r => r.NextDouble()).Returns(() => queue.Count > 1 ? queue.Dequeue() : queue.Peek());
+        }
+
         // --- Whens ---
 
         private async Task UnprotectedRarifyIsExecuted() => _result = await _unprotected.ExecuteAsync(
@@ -880,6 +918,10 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         private void GoldShouldBe_(long expected) => Assert.AreEqual(expected, _session.Character.Gold);
 
         private void NoPacketsShouldHaveBeenReturned() => Assert.AreEqual(0, _result?.Count ?? 0);
+
+        private void ExactlyOneShopEndShouldBeReturned() => Assert.AreEqual(1, _result.OfType<ShopEndPacket>().Count());
+
+        private void NoRejectionShouldBeReturned() => Assert.AreEqual(0, _result.OfType<NosCore.Packets.ServerPackets.UI.InfoiPacket>().Count());
 
         private void SingleRejectionPacketShouldBeReturned() => Assert.AreEqual(1, _result?.Count ?? 0);
 
