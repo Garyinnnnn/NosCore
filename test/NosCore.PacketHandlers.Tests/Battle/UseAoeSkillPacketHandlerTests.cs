@@ -153,6 +153,35 @@ namespace NosCore.PacketHandlers.Tests.Battle
                 .ExecuteAsync();
         }
 
+        [TestMethod]
+        public async Task ConcurrentAoeCastDuringCastTimeIsCancelledAndGateReleasesAfterwards()
+        {
+            TheCharacterKnowsAGroundSkillOfRange_MpCost_Cooldown_(5, 20, 50);
+            TheCharacterHas_Mp(50);
+
+            var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _battleService.Setup(b => b.HitArea(It.IsAny<IAliveEntity>(), It.IsAny<short>(), It.IsAny<short>(), It.IsAny<HitArguments>()))
+                .Returns(gate.Task);
+
+            var firstCast = CastingAt_(4);
+            Assert.IsFalse(firstCast.IsCompleted);
+
+            await CastingAt_(4);
+            TheCastShouldBeCancelled();
+            _battleService.Verify(b => b.HitArea(It.IsAny<IAliveEntity>(), It.IsAny<short>(), It.IsAny<short>(), It.IsAny<HitArguments>()), Times.Once);
+
+            gate.SetResult(true);
+            await firstCast;
+            Assert.AreEqual(30, _session.Character.Mp);
+
+            World.Clock.AdvanceSeconds(6);
+            _battleService.Setup(b => b.HitArea(It.IsAny<IAliveEntity>(), It.IsAny<short>(), It.IsAny<short>(), It.IsAny<HitArguments>()))
+                .ReturnsAsync(true);
+            await CastingAt_(4);
+            _battleService.Verify(b => b.HitArea(It.IsAny<IAliveEntity>(), It.IsAny<short>(), It.IsAny<short>(), It.IsAny<HitArguments>()), Times.Exactly(2));
+            Assert.AreEqual(10, _session.Character.Mp);
+        }
+
         private void TheCharacterKnowsAGroundSkillOfRange_MpCost_Cooldown_(byte range, short mpCost, short cooldown)
         {
             _skill = new CharacterSkill

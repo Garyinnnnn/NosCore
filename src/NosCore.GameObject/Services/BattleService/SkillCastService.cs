@@ -30,7 +30,16 @@ public sealed class SkillCastService(IClock clock, IEquipmentStatsService equipm
     {
         mpCost = 0;
         var now = clock.GetCurrentInstant();
-        if (skill.Skill == null || skill.LastUse is { } lastUse && lastUse.Plus(Cooldown(character, skill.Skill.Cooldown)) >= now)
+        if (skill.Skill == null)
+        {
+            return SkillCastRefusal.OnCooldown;
+        }
+
+        // 優先比對本次施放鎖定的 CooldownUntil，與 SkillResetSystem (readyAt <= now) 嚴格互補；
+        // 若僅設定了 LastUse（例如既有測試），改用嚴格大於（>），避免 sr 解鎖當下邊界誤判冷卻中。
+        var readyAt = skill.CooldownUntil
+            ?? (skill.LastUse is { } lastUse ? lastUse.Plus(Cooldown(character, skill.Skill.Cooldown)) : (Instant?)null);
+        if (readyAt is { } until && until > now)
         {
             return SkillCastRefusal.OnCooldown;
         }
@@ -56,7 +65,29 @@ public sealed class SkillCastService(IClock clock, IEquipmentStatsService equipm
 
     public async Task SpendAsync(PlayerComponentBundle character, CharacterSkill skill, int mpCost)
     {
-        skill.LastUse = clock.GetCurrentInstant();
+        var now = clock.GetCurrentInstant();
+        skill.LastUse = now;
+        if (skill.Skill != null)
+        {
+            // 與 BattleService.ScheduleCooldownReset 排入的 PendingResets 共用同一截止時間，
+            // 防止 SpendAsync 較晚寫入時間戳導致伺服器冷卻晚於客戶端 sr 解鎖，並同步留存跨 SP 切換冷卻。
+            var readyAt = character.PendingResets.TryGetValue(skill.Skill.CastId, out var scheduled) && scheduled >= now
+                ? scheduled
+                : now.Plus(Cooldown(character, skill.Skill.Cooldown));
+            skill.CooldownUntil = readyAt;
+            if (character.SkillCooldowns != null)
+            {
+                if (readyAt > now)
+                {
+                    character.SkillCooldowns[skill.SkillVNum] = readyAt;
+                }
+                else
+                {
+                    character.SkillCooldowns.TryRemove(skill.SkillVNum, out _);
+                }
+            }
+        }
+
         if (skill.Skill is { ItemVNum: > 0 } withReagent)
         {
             await character.SendPacketsAsync(character.InventoryService.RemoveItemAmountByVNum(withReagent.ItemVNum, ReagentsPerCast));

@@ -64,7 +64,7 @@ namespace NosCore.GameObject.Services.BattleService
 
         public async Task<bool> Hit(IAliveEntity origin, IAliveEntity target, HitArguments arguments)
         {
-            if (await RefusesFollowUpAsync(origin, arguments))
+            if (await IsFollowUpRefusedAsync(origin, arguments))
             {
                 return false;
             }
@@ -72,13 +72,13 @@ namespace NosCore.GameObject.Services.BattleService
             if (origin is PlayerComponentBundle or MateComponentBundle && CanCast(origin) && !IsStunned(origin)
                 && Resolve(origin, arguments) is { SkillVnum: not 0, TargetType: not SkillReach.TargetedSkill and not SkillReach.GroundSkill } supportSkill)
             {
-                return await CastOnSelfOrAllyAsync(origin, target, supportSkill, arguments.SkillId);
+                return await CastOnSelfOrAllyAsync(origin, target, supportSkill, arguments);
             }
 
             if (origin is MonsterComponentBundle or NpcComponentBundle && CanCast(origin) && !IsStunned(origin)
                 && Resolve(origin, arguments) is { SupportsItsSide: true } ownSkill)
             {
-                return await CastOnSelfOrAllyAsync(origin, target, ownSkill, arguments.SkillId);
+                return await CastOnSelfOrAllyAsync(origin, target, ownSkill, arguments);
             }
 
             if (!CanAttack(origin, target) || IsStunned(origin))
@@ -108,6 +108,11 @@ namespace NosCore.GameObject.Services.BattleService
                     return false;
                 }
 
+                if (await RefusesFollowUpAsync(origin, arguments))
+                {
+                    return false;
+                }
+
                 ScheduleCooldownReset(origin, skill);
                 await StartCooldownAsync(origin, skill);
                 return true;
@@ -117,6 +122,12 @@ namespace NosCore.GameObject.Services.BattleService
             if (!await CastAsync(origin, target, skill))
             {
                 await CancelAsync(origin, arguments.SkillId, AttackRefusal(origin, target));
+                return false;
+            }
+
+            // 確認通過前置檢查與詠唱後才消費或收回後續技能狀態，避免失敗／暈眩／詠唱中斷誤清後續技能或殘留 OriginCastId。
+            if (await RefusesFollowUpAsync(origin, arguments))
+            {
                 return false;
             }
 
@@ -223,7 +234,7 @@ namespace NosCore.GameObject.Services.BattleService
 
         public async Task<bool> HitArea(IAliveEntity origin, short mapX, short mapY, HitArguments arguments)
         {
-            if (await RefusesFollowUpAsync(origin, arguments))
+            if (await IsFollowUpRefusedAsync(origin, arguments))
             {
                 return false;
             }
@@ -240,6 +251,12 @@ namespace NosCore.GameObject.Services.BattleService
             if (!await CastAsync(origin, null, skill))
             {
                 await CancelAsync(origin, arguments.SkillId, CancelPacketType.CancelAutoAttack);
+                return false;
+            }
+
+            // 確認通過前置檢查與詠唱後才消費或收回後續技能狀態。
+            if (await RefusesFollowUpAsync(origin, arguments))
+            {
                 return false;
             }
 
@@ -277,8 +294,9 @@ namespace NosCore.GameObject.Services.BattleService
 
         // A skill aimed at the caster or a friendly player: a buff for them, a buff for everyone
         // around, or a blow to every enemy around the caster, by its hit type.
-        private async Task<bool> CastOnSelfOrAllyAsync(IAliveEntity origin, IAliveEntity target, SkillInfo skill, long castId)
+        private async Task<bool> CastOnSelfOrAllyAsync(IAliveEntity origin, IAliveEntity target, SkillInfo skill, HitArguments arguments)
         {
+            var castId = arguments.SkillId;
             var mapInstance = origin.MapInstance;
             var recipient = skill.TargetType == SkillReach.AllySkill ? target : origin;
             var aroundCaster = skill.TargetType == SkillReach.SelfSkill && skill.HitType == TargetHitType.SingleTargetHitCombo;
@@ -291,6 +309,12 @@ namespace NosCore.GameObject.Services.BattleService
                 || !ReferenceEquals(recipient, origin) && CanAttack(origin, recipient) || !await CastAsync(origin, null, skill))
             {
                 await CancelAsync(origin, castId, CancelPacketType.CancelAutoAttack);
+                return false;
+            }
+
+            // 確認通過前置檢查與詠唱後才消費或收回後續技能狀態。
+            if (await RefusesFollowUpAsync(origin, arguments))
+            {
                 return false;
             }
 
@@ -665,6 +689,8 @@ namespace NosCore.GameObject.Services.BattleService
         // After the hits, so a cast never lands on the adds it calls.
         private async Task FinishCastAsync(IAliveEntity origin, SkillInfo skill)
         {
+            // 先排程冷卻重置再跑附加效果，避免附加效果耗時或失敗導致客戶端收不到 sr 而永久鎖住。
+            ScheduleCooldownReset(origin, skill);
             await buffService.InflictCasterCardsAsync(origin, skill.BCards);
             await summonService.SummonAsync(origin, skill.BCards);
             if (origin is PlayerComponentBundle player)
@@ -672,7 +698,6 @@ namespace NosCore.GameObject.Services.BattleService
                 await followUpSkills.OfferAsync(player, skill);
             }
 
-            ScheduleCooldownReset(origin, skill);
             await DisappearAfterHittingAsync(origin);
         }
 
@@ -720,8 +745,20 @@ namespace NosCore.GameObject.Services.BattleService
         {
             if (origin is not PlayerComponentBundle character) return;
 
-            var readyAt = clock.GetCurrentInstant().Plus(skillCastService.Cooldown(character, skill.Cooldown));
+            var now = clock.GetCurrentInstant();
+            var readyAt = now.Plus(skillCastService.Cooldown(character, skill.Cooldown));
             character.PendingResets[skill.CastId] = readyAt;
+            if (skill.SkillVnum > 0 && character.SkillCooldowns != null)
+            {
+                if (readyAt > now)
+                {
+                    character.SkillCooldowns[skill.SkillVnum] = readyAt;
+                }
+                else
+                {
+                    character.SkillCooldowns.TryRemove(skill.SkillVnum, out _);
+                }
+            }
         }
 
         // NoAttack is a state-only gate (locked / sleeping / vehicled); the faction
@@ -807,6 +844,20 @@ namespace NosCore.GameObject.Services.BattleService
                 : CancelPacketType.CancelAutoAttack;
 
         // 伺服器自行代入的技能（例如老鷹突襲）不屬於玩家主動施放，不走後續技能檢查。
+        // 此處僅做唯讀快速攔截，避免未開放的後續技能進入詠唱，同時不破壞任何現有狀態。
+        private async Task<bool> IsFollowUpRefusedAsync(IAliveEntity origin, HitArguments arguments)
+        {
+            if (origin is not PlayerComponentBundle player || arguments.Skill != null
+                || !followUpSkills.IsRefused(player, arguments.SkillId))
+            {
+                return false;
+            }
+
+            await CancelAsync(origin, arguments.SkillId, CancelPacketType.CancelAutoAttack);
+            return true;
+        }
+
+        // 施放確定落地前呼叫，負責消費已開放的後續技或收回未使用的後續機會。
         private async Task<bool> RefusesFollowUpAsync(IAliveEntity origin, HitArguments arguments)
         {
             if (origin is not PlayerComponentBundle player || arguments.Skill != null

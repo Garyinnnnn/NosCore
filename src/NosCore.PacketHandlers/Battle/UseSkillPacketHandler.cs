@@ -72,52 +72,67 @@ namespace NosCore.PacketHandlers.Battle
             // The reported cell only sticks when the cast goes through, so refused casts can't
             // be used to step the character around.
             var character = clientSession.Character;
-            var (previousX, previousY) = (character.PositionX, character.PositionY);
-            var moved = AcceptReportedPosition(character, packet);
-
-            if (!TryConsumeSkill(clientSession, packet.CastId, target, out var consumed, out var refusal, out var itemVNum))
+            // 防止 CastTime 詠唱期間連發封包併發進入，避免繞過冷卻／MP 檢核或交錯破壞施放狀態。
+            var castGate = character.CastGate;
+            if (castGate != null && !castGate.TryEnter())
             {
-                (character.PositionX, character.PositionY) = (previousX, previousY);
-                var cancel = CancelPacketType.CancelAutoAttack;
-                switch (refusal)
-                {
-                    case SkillCastRefusal.OnCooldown:
-                        cancel = CancelPacketType.CancelCast;
-                        break;
-                    case SkillCastRefusal.NotEnoughMp:
-                        await UseAoeSkillPacketHandler.NotEnoughMpAsync(character);
-                        break;
-                    case SkillCastRefusal.MissingItem:
-                        await UseAoeSkillPacketHandler.MissingItemAsync(character, itemVNum);
-                        break;
-                }
-                await UseAoeSkillPacketHandler.CancelAsync(clientSession, packet.CastId, cancel);
+                await UseAoeSkillPacketHandler.CancelAsync(clientSession, packet.CastId, CancelPacketType.CancelCast);
                 return;
             }
 
-            var accepted = await battleService.Hit(character, target, new HitArguments
+            try
             {
-                SkillId = packet.CastId,
-                ListedTargets = ListedTargetsInReach(clientSession, packet.CastId, listed),
-            });
+                var (previousX, previousY) = (character.PositionX, character.PositionY);
+                var moved = AcceptReportedPosition(character, packet);
 
-            // A cast BattleService refuses spends neither mana nor cooldown, so the player can
-            // retry straight away.
-            if (accepted)
-            {
-                if (consumed != null)
+                if (!TryConsumeSkill(clientSession, packet.CastId, target, out var consumed, out var refusal, out var itemVNum))
                 {
-                    await consumed();
+                    (character.PositionX, character.PositionY) = (previousX, previousY);
+                    var cancel = CancelPacketType.CancelAutoAttack;
+                    switch (refusal)
+                    {
+                        case SkillCastRefusal.OnCooldown:
+                            cancel = CancelPacketType.CancelCast;
+                            break;
+                        case SkillCastRefusal.NotEnoughMp:
+                            await UseAoeSkillPacketHandler.NotEnoughMpAsync(character);
+                            break;
+                        case SkillCastRefusal.MissingItem:
+                            await UseAoeSkillPacketHandler.MissingItemAsync(character, itemVNum);
+                            break;
+                    }
+                    await UseAoeSkillPacketHandler.CancelAsync(clientSession, packet.CastId, cancel);
+                    return;
                 }
-                if (moved)
+
+                var accepted = await battleService.Hit(character, target, new HitArguments
                 {
-                    await character.MapInstance.SendPacketAsync(character.GenerateMove(),
-                        new EveryoneBut(clientSession.ConnectedChannel.Id));
+                    SkillId = packet.CastId,
+                    ListedTargets = ListedTargetsInReach(clientSession, packet.CastId, listed),
+                });
+
+                // A cast BattleService refuses spends neither mana nor cooldown, so the player can
+                // retry straight away.
+                if (accepted)
+                {
+                    if (consumed != null)
+                    {
+                        await consumed();
+                    }
+                    if (moved)
+                    {
+                        await character.MapInstance.SendPacketAsync(character.GenerateMove(),
+                            new EveryoneBut(clientSession.ConnectedChannel.Id));
+                    }
+                }
+                else
+                {
+                    (character.PositionX, character.PositionY) = (previousX, previousY);
                 }
             }
-            else
+            finally
             {
-                (character.PositionX, character.PositionY) = (previousX, previousY);
+                castGate?.Exit();
             }
         }
 

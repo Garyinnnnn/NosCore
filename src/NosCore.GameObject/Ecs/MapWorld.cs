@@ -354,7 +354,7 @@ public class MapWorld : IDisposable
             new AggroComponent(VisualType.Object, 0, 0, Instant.MinValue),
             new ChasePathComponent(null),
             new SkillCooldownComponent(mate.SkillsReadyAt, Instant.MinValue),
-            new SkillResetComponent(new ConcurrentDictionary<long, Instant>()),
+            SkillResetComponent.Create(),
             new MateStateComponent(mate, mate.CharacterId),
             new FactionComponent(default),
             new HitListComponent(new ConcurrentDictionary<Entity, int>())
@@ -418,7 +418,7 @@ public class MapWorld : IDisposable
         );
         _world.Add(entity, new HitListComponent(new ConcurrentDictionary<Entity, int>()));
         _world.Add(entity, new BaseMapPositionComponent(0, 0, 0));
-        _world.Add(entity, new SkillResetComponent(new ConcurrentDictionary<long, Instant>()));
+        _world.Add(entity, SkillResetComponent.Create());
         _world.Add(entity, new FactionComponent(default));
         _world.Add(entity, new WalkTrailComponent(0, 0));
         _world.Add(entity, new SkillComboComponent(0, 0));

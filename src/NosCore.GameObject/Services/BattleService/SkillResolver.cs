@@ -109,7 +109,7 @@ public sealed class SkillResolver : ISkillResolver
         // the class's otherwise.
         var transformed = character.UseSp;
         var owned = character.Skills?.Values
-            .Where(s => s.Skill != null && !s.Skill.IsPassive() && s.Skill.CastId == castId
+            .Where(s => s.Skill != null && !s.Skill.IsPassive() && !s.Skill.IsMateSkill() && s.Skill.CastId == castId
                 && s.Skill.IsSpecialist() == transformed)
             .ToList();
         if (owned == null) return null;

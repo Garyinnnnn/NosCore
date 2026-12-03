@@ -229,6 +229,69 @@ namespace NosCore.GameObject.Tests.Services.BattleService
                 .ExecuteAsync();
         }
 
+        [TestMethod]
+        public async Task SecondCycleOfferClearsPreviousFollowUpCooldownAndResetsClient()
+        {
+            // 1115（CD 7s）→ 1127（CD 7s）：第一輪施放完 1127 後仍在冷卻中，第二輪再次觸發 1127 時應清除其冷卻並補送 sr。
+            var deathShot = Player.Skills[DeathShot];
+            deathShot.Skill.Cooldown = 70;
+            deathShot.LastUse = World.Clock.GetCurrentInstant();
+            deathShot.CooldownUntil = World.Clock.GetCurrentInstant().Plus(Duration.FromSeconds(7));
+            Player.PendingResets[DeathShotCastId] = deathShot.CooldownUntil.Value;
+            Assert.IsNotNull(Player.SkillCooldowns);
+            Player.SkillCooldowns[DeathShot] = deathShot.CooldownUntil.Value;
+
+            World.Clock.Advance(Duration.FromSeconds(4));
+            _session.LastPackets.Clear();
+
+            await Service.OfferAsync(Player, Skill(FalconAssault, FalconAssaultCastId, new[] { FollowUpCard(100, DeathShot) }));
+
+            Assert.IsNull(deathShot.LastUse);
+            Assert.IsNull(deathShot.CooldownUntil);
+            Assert.IsFalse(Player.PendingResets.ContainsKey(DeathShotCastId));
+            Assert.IsFalse(Player.SkillCooldowns.ContainsKey(DeathShot));
+
+            var sent = _session.LastPackets.ToList();
+            var sr = sent.OfType<SkillResetPacket>().Single();
+            Assert.AreEqual((long)DeathShotCastId, sr.CastId);
+            var mslot = sent.OfType<MslotPacket>().Single();
+            Assert.IsTrue(sent.IndexOf(sr) < sent.IndexOf(mslot), "應先送 sr 解鎖客戶端，再送 mslot 顯示後續技");
+
+            var castService = new SkillCastService(World.Clock,
+                new Mock<NosCore.GameObject.Services.EquipmentService.IEquipmentStatsService> { DefaultValue = DefaultValue.Empty }.Object,
+                World.Create<BuffService>());
+            Assert.AreEqual(SkillCastRefusal.None, castService.Check(Player, deathShot, out _));
+        }
+
+        [TestMethod]
+        public async Task FailedCastDoesNotWithdrawActiveFollowUpOrLeakOriginCastId()
+        {
+            // 若後續技能開放期間施放被拒（如目標已死或詠唱被打斷），不應提早清除 FollowUpSkillVnum 或留下髒 FollowUpOriginCastId。
+            Skill_IsOnTheQuicklistAt__(FalconAssaultCastId, 0, 3);
+            await Service.OfferAsync(Player, Skill(FalconAssault, FalconAssaultCastId, new[] { FollowUpCard(100, DeathShot) }));
+
+            var deadMonster = Player.MapInstance.SpawnMonster(new NpcMonsterDto { NpcMonsterVNum = 1, MaxHp = 1000 }, 5, 5, false);
+            deadMonster.IsAlive = false;
+
+            World.Freeze<Mock<ISkillResolver>>()
+                .Setup(s => s.Resolve(It.IsAny<IAliveEntity>(), It.IsAny<long>()))
+                .Returns<IAliveEntity, long>((_, id) => Skill(id == DeathShotCastId ? DeathShot : FalconAssault, (short)id, Array.Empty<BCardDto>()));
+            World.Freeze<Mock<IBattleStatsProvider>>()
+                .Setup(s => s.GetStats(It.IsAny<IAliveEntity>()))
+                .Returns(new CombatStats());
+            World.Freeze<Mock<IBuffService>>();
+            World.UseReal<IFollowUpSkillService, FollowUpSkillService>();
+
+            _session.LastPackets.Clear();
+            var accepted = await World.Create<GameObject.Services.BattleService.BattleService>()
+                .Hit(Player, deadMonster, new HitArguments { SkillId = DeathShotCastId });
+
+            Assert.IsFalse(accepted);
+            Assert.AreEqual(DeathShot, Player.FollowUpSkillVnum, "失敗施放不應提早沒收後續技能機會");
+            Assert.AreEqual(FalconAssaultCastId, Player.FollowUpOriginCastId);
+            Assert.AreEqual(0, _session.LastPackets.OfType<MscPacket>().Count());
+        }
+
         private static BCardDto FollowUpCard(int chance, short followUp) => new()
         {
             Type = BCardType.CardType.MeditationSkill, SubType = 11, FirstData = chance, SecondData = followUp,

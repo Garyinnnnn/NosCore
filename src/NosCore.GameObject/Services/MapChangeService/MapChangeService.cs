@@ -447,7 +447,7 @@ namespace NosCore.GameObject.Services.MapChangeService
                     oldWorld.TryGetComponent<DigestionComponent>(oldEntity) ?? new DigestionComponent(new DigestionState()),
                     oldWorld.TryGetComponent<HitListComponent>(oldEntity) ?? new HitListComponent(new()),
                     oldWorld.TryGetComponent<BaseMapPositionComponent>(oldEntity) ?? default,
-                    oldWorld.TryGetComponent<SkillResetComponent>(oldEntity) ?? new SkillResetComponent(new()),
+                    oldWorld.TryGetComponent<SkillResetComponent>(oldEntity) ?? SkillResetComponent.Create(),
                     oldWorld.TryGetComponent<FactionComponent>(oldEntity) ?? default,
                     oldWorld.TryGetComponent<ChargeComponent>(oldEntity) ?? default,
                     oldWorld.TryGetComponent<FollowUpSkillComponent>(oldEntity) ?? default);

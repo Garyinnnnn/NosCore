@@ -18,6 +18,7 @@ using NosCore.Packets.ServerPackets.UI;
 using NosCore.Networking;
 using NosCore.Packets.ServerPackets.Player;
 using NosCore.Shared.Enumerations;
+using NodaTime;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -28,8 +29,11 @@ namespace NosCore.GameObject.Services.SkillService
     public class SkillService(IDao<CharacterSkillDto, Guid> characterSkillDao, List<SkillDto> skills, ISkillCatalog skillCatalog,
         IVitalityService vitalityService, IBattleStatsProvider battleStatsProvider,
         IExperienceService experienceService, IJobExperienceService jobExperienceService,
-        IHeroExperienceService heroExperienceService, ISpExperienceService spExperienceService, ISkillPointService skillPointService) : ISkillService
+        IHeroExperienceService heroExperienceService, ISpExperienceService spExperienceService, ISkillPointService skillPointService,
+        IClock? clock = null) : ISkillService
     {
+        private const long StartCooldownMark = -10;
+        private readonly IClock? _clock = clock;
         public async Task LoadSkill(PlayerComponentBundle character)
         {
             // Characters who changed class before the deletion below existed are still carrying
@@ -51,9 +55,11 @@ namespace NosCore.GameObject.Services.SkillService
         public async Task LoadSpecialistSkillsAsync(PlayerComponentBundle character, short morph, byte spLevel)
         {
             await ClearFollowUpOfferAsync(character);
+            SnapshotAndClearPendingResets(character);
             RemoveSpecialistSkills(character);
 
             foreach (var skill in skills.Where(s => s.IsSpecialist()
+                                                    && !s.IsMateSkill()
                                                     && s.UpgradeType == morph
                                                     && s.LevelMinimum <= spLevel))
             {
@@ -68,15 +74,89 @@ namespace NosCore.GameObject.Services.SkillService
             }
 
             await SendSkillListAsync(character, useSpecialist: true);
+            await RestoreActiveCooldownsAsync(character, useSpecialist: true);
             await character.SendPacketsAsync(character.GenerateQuicklist());
         }
 
         public async Task UnloadSpecialistSkillsAsync(PlayerComponentBundle character)
         {
             await ClearFollowUpOfferAsync(character);
+            SnapshotAndClearPendingResets(character);
             RemoveSpecialistSkills(character);
             await SendSkillListAsync(character, useSpecialist: false);
+            await RestoreActiveCooldownsAsync(character, useSpecialist: false);
             await character.SendPacketsAsync(character.GenerateQuicklist());
+        }
+
+        // 切換或解除變身卡前，保留所有尚未到期的技能冷卻至 SkillCooldowns（依 SkillVNum），
+        // 並清空 PendingResets，避免舊型態殘留的 sr <CastId> 在切換後誤觸發或覆蓋新型態同 CastId 排程。
+        private void SnapshotAndClearPendingResets(PlayerComponentBundle character)
+        {
+            var now = _clock?.GetCurrentInstant();
+            if (character.SkillCooldowns != null)
+            {
+                foreach (var entry in character.Skills.Values)
+                {
+                    if (entry.Skill == null)
+                    {
+                        continue;
+                    }
+
+                    var readyAt = entry.CooldownUntil
+                        ?? (entry.LastUse is { } lastUse
+                            ? lastUse.Plus(Duration.FromMilliseconds(entry.Skill.Cooldown * 100L))
+                            : (Instant?)null);
+                    if (readyAt is { } until && (now == null || until > now.Value))
+                    {
+                        character.SkillCooldowns[entry.SkillVNum] = until;
+                    }
+                }
+            }
+
+            character.PendingResets.Clear();
+        }
+
+        // 切換到目標型態後，還原尚未到期的技能冷卻與 PendingResets，並以 sr -10 同步客戶端剩餘冷卻條，
+        // 避免卸下／重穿 SP 洗掉冷卻或使客戶端與伺服器狀態脫節。
+        private async Task RestoreActiveCooldownsAsync(PlayerComponentBundle character, bool useSpecialist)
+        {
+            if (character.SkillCooldowns == null || character.SkillCooldowns.IsEmpty)
+            {
+                return;
+            }
+
+            var now = _clock?.GetCurrentInstant();
+            foreach (var entry in character.Skills.Values.Where(s => s.Skill != null
+                         && !s.Skill.IsMateSkill() && s.Skill.IsSpecialist() == useSpecialist))
+            {
+                if (!character.SkillCooldowns.TryGetValue(entry.SkillVNum, out var readyAt))
+                {
+                    continue;
+                }
+
+                if (now != null && readyAt <= now.Value)
+                {
+                    entry.CooldownUntil = null;
+                    character.SkillCooldowns.TryRemove(entry.SkillVNum, out _);
+                    continue;
+                }
+
+                entry.CooldownUntil = readyAt;
+                character.PendingResets[entry.Skill.CastId] = readyAt;
+                if (now != null)
+                {
+                    var remainingDeciseconds = (short)Math.Ceiling((readyAt - now.Value).TotalMilliseconds / 100d);
+                    if (remainingDeciseconds > 0)
+                    {
+                        await character.SendPacketAsync(new SkillResetPacket
+                        {
+                            CastId = StartCooldownMark,
+                            Unknown1 = entry.Skill.CastId,
+                            Unknown2 = remainingDeciseconds,
+                        });
+                    }
+                }
+            }
         }
 
         // 切換或解除變身卡時清除尚未逾時的後續技能狀態，避免解除 SP 後仍殘留或延遲送出 ms_c。

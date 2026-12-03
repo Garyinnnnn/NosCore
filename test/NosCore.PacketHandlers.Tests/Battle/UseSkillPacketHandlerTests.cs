@@ -176,6 +176,42 @@ namespace NosCore.PacketHandlers.Tests.Battle
         }
 
         [TestMethod]
+        public async Task ConcurrentCastDuringCastTimeIsCancelledAndGateReleasesAfterwards()
+        {
+            CharacterIsOnMap();
+            TargetIsOnSameMap();
+            CharacterHasLearnedSkillWithCastId_MpCost_Cooldown_(1, 15, 10);
+            CharacterHasMp_(50);
+
+            var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            BattleService.Setup(x => x.Hit(It.IsAny<NosCore.GameObject.Ecs.Interfaces.IAliveEntity>(),
+                It.IsAny<NosCore.GameObject.Ecs.Interfaces.IAliveEntity>(), It.IsAny<HitArguments>()))
+                .Returns(gate.Task);
+
+            var firstCast = UsingSkillOnExistingPlayer();
+            Assert.IsFalse(firstCast.IsCompleted);
+
+            // 詠唱期間連發第二筆施放應立即被 CancelCast 擋下，不進入 BattleService。
+            await UsingSkillOnExistingPlayer();
+            TheCastShouldBeCancelled();
+            BattleServiceShouldBeCalled_Times(1);
+            Assert.AreEqual(50, Session.Character.Mp);
+
+            gate.SetResult(true);
+            await firstCast;
+            Assert.AreEqual(35, Session.Character.Mp);
+
+            // 冷卻結束後 CastGate 已釋放，可以正常施放第二次。
+            World.Clock.AdvanceSeconds(2);
+            BattleService.Setup(x => x.Hit(It.IsAny<NosCore.GameObject.Ecs.Interfaces.IAliveEntity>(),
+                It.IsAny<NosCore.GameObject.Ecs.Interfaces.IAliveEntity>(), It.IsAny<HitArguments>()))
+                .ReturnsAsync(true);
+            await UsingSkillOnExistingPlayer();
+            BattleServiceShouldBeCalled_Times(2);
+            Assert.AreEqual(20, Session.Character.Mp);
+        }
+
+        [TestMethod]
         public async Task UsingKnownSkillOnCooldownSendsCancelAndSkipsBattleService()
         {
             await new Spec("A skill whose cooldown has not elapsed since LastUse sends a cancel and does not call Hit")

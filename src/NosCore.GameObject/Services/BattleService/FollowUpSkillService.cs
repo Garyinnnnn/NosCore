@@ -20,6 +20,9 @@ namespace NosCore.GameObject.Services.BattleService;
 
 public interface IFollowUpSkillService
 {
+    // 純檢查是否被後續技能規則拒絕，不清除任何狀態（供前置驗證與詠唱前快速攔截，避免失敗施放誤清機會或殘留 OriginCastId）。
+    bool IsRefused(PlayerComponentBundle player, long castId) => false;
+
     // 玩家施放技能前檢查：後續技能只能在觸發有效窗內施放；
     // 改放普攻以外的其他技能時會收回本次後續技能機會。
     Task<bool> RefusesAsync(PlayerComponentBundle player, long castId);
@@ -39,6 +42,16 @@ public sealed class FollowUpSkillService(INpcCombatCatalog catalog, IRandomProvi
     private static readonly Duration Window = Duration.FromSeconds(5);
 
     private const short BasicAttackCastId = 0;
+
+    public bool IsRefused(PlayerComponentBundle player, long castId)
+    {
+        if (castId == BasicAttackCastId || SkillResolver.FindLearned(player, castId)?.Skill is not { } skill)
+        {
+            return false;
+        }
+
+        return !IsOffered(player, skill.SkillVNum) && IsFollowUp(player, skill.SkillVNum);
+    }
 
     public async Task<bool> RefusesAsync(PlayerComponentBundle player, long castId)
     {
@@ -68,9 +81,24 @@ public sealed class FollowUpSkillService(INpcCombatCatalog catalog, IRandomProvi
         foreach (var card in skill.BCards.Where(b => b.Effect() == BCardEffect.MeditationSkillCausingChance))
         {
             if (card.FirstData <= 0 || random.Next(0, 100) >= card.FirstData
-                || player.Skills.Values.FirstOrDefault(s => s.Skill?.SkillVNum == card.SecondData)?.Skill is not { } followUp)
+                || player.Skills.Values.FirstOrDefault(s => s.Skill?.SkillVNum == card.SecondData) is not { Skill: { } followUp } followUpEntry)
             {
                 continue;
+            }
+
+            // 後續技能僅能由前置技觸發施放；若前一輪施放的冷卻尚未結束（例如後續技 CD >= 前置技 CD 的 1115→1127、
+            // 1963→1973、1584→1636），再次開放時必須清掉殘留冷卻並補送 sr，否則第 2 輪 5 秒視窗內將永遠卡在冷卻中。
+            var hadCooldown = followUpEntry.LastUse != null
+                || followUpEntry.CooldownUntil != null
+                || player.PendingResets.ContainsKey(followUp.CastId)
+                || (player.SkillCooldowns?.ContainsKey(followUp.SkillVNum) ?? false);
+            followUpEntry.LastUse = null;
+            followUpEntry.CooldownUntil = null;
+            player.PendingResets.TryRemove(followUp.CastId, out _);
+            player.SkillCooldowns?.TryRemove(followUp.SkillVNum, out _);
+            if (hadCooldown)
+            {
+                await player.SendPacketAsync(new SkillResetPacket { CastId = followUp.CastId });
             }
 
             var originCastId = player.FollowUpOriginCastId != 0 ? player.FollowUpOriginCastId : (short)skill.CastId;

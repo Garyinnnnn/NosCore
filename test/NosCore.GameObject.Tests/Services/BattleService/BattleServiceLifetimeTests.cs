@@ -99,5 +99,83 @@ namespace NosCore.GameObject.Tests.Services.BattleService
             system.TakeReady(map.EcsWorld, clock.GetCurrentInstant(), ready);
             Assert.AreEqual(0, ready.Count, "handed out once");
         }
+
+        [TestMethod]
+        public async Task RecastAtExactResetBoundaryAndAfterBuffExpiryIsAccepted()
+        {
+            World = await TestWorld.CreateAsync();
+            var session = await World.CreateSessionAsync();
+            var map = World.GetBaseMap(0);
+            session.Character.MapInstance = map;
+            map.LoadMonsters(
+                new System.Collections.Generic.List<NosCore.Data.Dto.MapMonsterDto> { new() { MapMonsterId = 201, MapId = 0, MapX = 5, MapY = 4, VNum = 1 } },
+                new NosCore.GameObject.Services.BattleService.NpcMonsterCatalog(new System.Collections.Generic.List<NpcMonsterDto> { new() { NpcMonsterVNum = 1, MaxHp = 100, MaxMp = 50, Level = 5 } }));
+            var monster = map.EnumerateMonsters().Single();
+
+            var clock = new FakeClock(Instant.FromUtc(2026, 1, 1, 0, 0));
+            var gear = new Mock<NosCore.GameObject.Services.EquipmentService.IEquipmentStatsService>();
+            // 施放當下裝備提供 50% 冷卻縮短：原 10 秒技能變成 5 秒。
+            gear.Setup(g => g.Resolve(It.IsAny<IAliveEntity>())).Returns(
+                NosCore.GameObject.Services.EquipmentService.EquipmentStats.None with
+                {
+                    BCards = new[]
+                    {
+                        new BCardDto
+                        {
+                            Type = NosCore.Data.Enumerations.Buff.BCardType.CardType.Morale,
+                            SubType = 42,
+                            FirstData = 50,
+                        }
+                    }
+                });
+
+            var buffs = World.Create<BuffService>();
+            var castService = new SkillCastService(clock, gear.Object, buffs);
+            var skillDto = new SkillDto { SkillVNum = 10, CastId = 7, Cooldown = 100, SkillType = 1 };
+            var learned = new CharacterSkill { SkillVNum = 10, Skill = skillDto };
+            session.Character.Skills[10] = learned;
+
+            var skill = new SkillInfo(
+                SkillVnum: 10, CastId: 7, Cooldown: 100, AttackAnimation: 0, CastEffect: 0, Effect: 0,
+                Type: 0, HitType: TargetHitType.SingleTargetHit, Range: 0, TargetRange: 0, TargetType: 0,
+                Element: 0, Duration: 0, MpCost: 0, BCards: Array.Empty<BCardDto>());
+            var skillResolver = new Mock<ISkillResolver>();
+            skillResolver.Setup(r => r.Resolve(It.IsAny<IAliveEntity>(), 7L)).Returns(skill);
+            var targetResolver = new Mock<ITargetResolver>();
+            targetResolver.Setup(r => r.Resolve(It.IsAny<IAliveEntity>(), It.IsAny<IAliveEntity>(), skill))
+                .Returns(new[] { (IAliveEntity)monster });
+            var hitQueue = new Mock<IHitQueue>();
+            hitQueue.Setup(q => q.EnqueueAsync(It.IsAny<HitRequest>()))
+                .ReturnsAsync(new HitOutcome(HitStatus.Landed, 1, SuPacketHitMode.SuccessAttack, false));
+            var service = new GameObject.Services.BattleService.BattleService(
+                skillResolver.Object, targetResolver.Object, hitQueue.Object, new Mock<IGameEventDispatcher>().Object,
+                World.SessionRegistry, clock, new Mock<ICaptureService>().Object,
+                new Mock<ICastDelayService>().Object,
+                buffs,
+                castService,
+                new Mock<ISkillComboService>().Object,
+                new Mock<ISummonService>().Object,
+                new Mock<IFollowUpSkillService>().Object,
+                new Mock<IOnyxDragonService>().Object,
+                new Mock<IBattleStatsProvider>().Object,
+                new Mock<IRandomProvider>().Object,
+                NullLogger<GameObject.Services.BattleService.BattleService>.Instance, new Mock<ILogLanguageLocalizer<LogLanguageKey>>().Object);
+
+            Assert.IsTrue(await service.Hit(session.Character, monster, new HitArguments { SkillId = 7 }));
+            // 模擬 SpendAsync 在 Hit 結束後稍微晚一點執行。
+            clock.Advance(Duration.FromMilliseconds(50));
+            await castService.SpendAsync(session.Character, learned, 0);
+
+            // 冷卻中途卸掉縮短冷卻裝備（動態冷卻變回 10 秒）。
+            gear.Setup(g => g.Resolve(It.IsAny<IAliveEntity>())).Returns(NosCore.GameObject.Services.EquipmentService.EquipmentStats.None);
+
+            // 推進到 5 秒整（sr 觸發當下）：sr 與伺服器 Check 必須同步放行。
+            clock.Advance(Duration.FromMilliseconds(4950));
+            var system = new SkillResetSystem();
+            var ready = new System.Collections.Generic.List<(Arch.Core.Entity Entity, long CastId)>();
+            system.TakeReady(map.EcsWorld, clock.GetCurrentInstant(), ready);
+            CollectionAssert.AreEqual(new[] { (session.Character.Entity, 7L) }, ready);
+            Assert.AreEqual(SkillCastRefusal.None, castService.Check(session.Character, learned, out _));
+        }
     }
 }

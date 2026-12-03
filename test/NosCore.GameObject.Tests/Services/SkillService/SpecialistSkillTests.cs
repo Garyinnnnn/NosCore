@@ -17,8 +17,10 @@ using NosCore.Data.StaticEntities;
 using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Networking.ClientSession;
 using NosCore.Packets.Enumerations;
+using NosCore.Packets.ServerPackets.Battle;
 using NosCore.Packets.ServerPackets.Quicklist;
 using NosCore.Tests.Shared;
+using NodaTime;
 
 namespace NosCore.GameObject.Tests.Services.SkillService
 {
@@ -45,6 +47,8 @@ namespace NosCore.GameObject.Tests.Services.SkillService
             new SkillDto { SkillVNum = 902, Class = 71, UpgradeType = MorphOfCard, LevelMinimum = 50, CastId = 9 },
             // the other card: its class is precisely the one 31 + 42 went for
             new SkillDto { SkillVNum = 950, Class = (byte)ClassTheOldRuleWouldPick, UpgradeType = 46, LevelMinimum = 1, CastId = 0 },
+            // partner specialist skill sharing the same Morph/CastId (SkillType = 5)
+            new SkillDto { SkillVNum = 4007, Class = 70, UpgradeType = MorphOfCard, LevelMinimum = 1, CastId = 0, SkillType = 5 },
         };
 
         [TestInitialize]
@@ -56,7 +60,8 @@ namespace NosCore.GameObject.Tests.Services.SkillService
                 new Mock<IDao<CharacterSkillDto, Guid>>().Object, Catalog, new NosCore.GameObject.Services.SkillService.SkillCatalog(Catalog),
                 new Mock<IVitalityService>().Object, new Mock<IBattleStatsProvider>().Object,
                 new NosCore.Algorithm.ExperienceService.ExperienceService(), new NosCore.Algorithm.JobExperienceService.JobExperienceService(),
-                new NosCore.Algorithm.HeroExperienceService.HeroExperienceService(), new NosCore.Algorithm.SpExperienceService.SpExperienceService(), new NosCore.Algorithm.SkillPointService.SkillPointService());
+                new NosCore.Algorithm.HeroExperienceService.HeroExperienceService(), new NosCore.Algorithm.SpExperienceService.SpExperienceService(), new NosCore.Algorithm.SkillPointService.SkillPointService(),
+                World.Clock);
         }
 
         [TestMethod]
@@ -169,6 +174,52 @@ namespace NosCore.GameObject.Tests.Services.SkillService
 
             PacketAssert.AreEqual(new QsetClientSubPacket { Type = QSetType.Reset, OriginQuickList = -1, OriginQuickListSlot = -1 },
                 QuickBarSlot(1, 2));
+        }
+
+        [TestMethod]
+        public async Task PartnerSpecialistSkillsAreNeverLoadedForPlayers()
+        {
+            await _service.LoadSpecialistSkillsAsync(_session.Character, MorphOfCard, spLevel: 99);
+
+            CollectionAssert.DoesNotContain(_session.Character.Skills.Keys.ToList(), (short)4007);
+            CollectionAssert.Contains(_session.Character.Skills.Keys.ToList(), (short)900);
+        }
+
+        [TestMethod]
+        public async Task UnloadingClearsPendingResetsAndReTransformingPreservesActiveCooldown()
+        {
+            await _service.LoadSpecialistSkillsAsync(_session.Character, MorphOfCard, spLevel: 99);
+            var readyAt = World.Clock.GetCurrentInstant().Plus(Duration.FromSeconds(30));
+            _session.Character.Skills[900].CooldownUntil = readyAt;
+            _session.Character.PendingResets[0] = readyAt;
+
+            // 解除變身後 PendingResets 必須清空，避免 SP 的 sr 0 誤解鎖本職 CastId 0。
+            await _service.UnloadSpecialistSkillsAsync(_session.Character);
+            Assert.IsTrue(_session.Character.PendingResets.IsEmpty);
+            Assert.IsNotNull(_session.Character.SkillCooldowns);
+            Assert.AreEqual(readyAt, _session.Character.SkillCooldowns[900]);
+
+            // 10 秒後再穿回同一張 SP，應還原剩餘 20 秒冷卻並補送 sr -10 0 200。
+            World.Clock.Advance(Duration.FromSeconds(10));
+            _session.LastPackets.Clear();
+            await _service.LoadSpecialistSkillsAsync(_session.Character, MorphOfCard, spLevel: 99);
+
+            Assert.AreEqual(readyAt, _session.Character.Skills[900].CooldownUntil);
+            Assert.AreEqual(readyAt, _session.Character.PendingResets[0]);
+            var sr = _session.LastPackets.OfType<SkillResetPacket>().Single();
+            Assert.AreEqual(-10L, sr.CastId);
+            Assert.AreEqual((short)0, sr.Unknown1);
+            Assert.AreEqual((short)200, sr.Unknown2);
+
+            // 再過 25 秒（已超過原本 30 秒冷卻）卸下再穿回，冷卻已過期應可立刻施放且不送 sr -10。
+            await _service.UnloadSpecialistSkillsAsync(_session.Character);
+            World.Clock.Advance(Duration.FromSeconds(25));
+            _session.LastPackets.Clear();
+            await _service.LoadSpecialistSkillsAsync(_session.Character, MorphOfCard, spLevel: 99);
+
+            Assert.IsNull(_session.Character.Skills[900].CooldownUntil);
+            Assert.IsTrue(_session.Character.PendingResets.IsEmpty);
+            Assert.AreEqual(0, _session.LastPackets.OfType<SkillResetPacket>().Count());
         }
 
         private void WearTheCard()

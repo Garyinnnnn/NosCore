@@ -16,7 +16,7 @@ public static class SkillPackets
     {
         // The client takes the first listed skill for the basic attack, so passives go last.
         var ordered = characterEntity.Skills.Values
-            .Where(s => s.Skill != null && s.Skill.IsSpecialist() == useSpecialist)
+            .Where(s => s.Skill != null && !s.Skill.IsMateSkill() && s.Skill.IsSpecialist() == useSpecialist)
             .OrderBy(s => s.Skill.IsPassive())
             .ThenBy(s => s.Skill.CastId)
             .Select(s => s.SkillVNum)

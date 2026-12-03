@@ -46,33 +46,48 @@ namespace NosCore.PacketHandlers.Battle
                 await character.RestAsync();
             }
 
-            var skill = skillCastService.FindLearned(character, packet.CastId);
-            var distance = (int)distanceCalculator.GetDistance((character.PositionX, character.PositionY), (packet.MapX, packet.MapY));
-            if (skill?.Skill == null || !SkillReach.IsTargetInReach(skill.Skill.Range, distance,
-                    rangeBonus: SkillReach.RangeBonus(buffService, character)))
+            // 防止 CastTime 詠唱期間連發範圍施放封包併發進入，避免繞過冷卻／MP 檢核或狀態錯亂。
+            var castGate = character.CastGate;
+            if (castGate != null && !castGate.TryEnter())
             {
-                await CancelAsync(clientSession, packet.CastId, CancelPacketType.CancelAutoAttack);
+                await CancelAsync(clientSession, packet.CastId, CancelPacketType.CancelCast);
                 return;
             }
 
-            switch (skillCastService.Check(character, skill, out var mpCost))
+            try
             {
-                case SkillCastRefusal.NotEnoughMp:
-                    await NotEnoughMpAsync(character);
+                var skill = skillCastService.FindLearned(character, packet.CastId);
+                var distance = (int)distanceCalculator.GetDistance((character.PositionX, character.PositionY), (packet.MapX, packet.MapY));
+                if (skill?.Skill == null || !SkillReach.IsTargetInReach(skill.Skill.Range, distance,
+                        rangeBonus: SkillReach.RangeBonus(buffService, character)))
+                {
                     await CancelAsync(clientSession, packet.CastId, CancelPacketType.CancelAutoAttack);
                     return;
-                case SkillCastRefusal.MissingItem:
-                    await MissingItemAsync(character, skill.Skill.ItemVNum);
-                    await CancelAsync(clientSession, packet.CastId, CancelPacketType.CancelAutoAttack);
-                    return;
-                case SkillCastRefusal.OnCooldown:
-                    await CancelAsync(clientSession, packet.CastId, CancelPacketType.CancelCast);
-                    return;
-            }
+                }
 
-            if (await battleService.HitArea(character, packet.MapX, packet.MapY, new HitArguments { SkillId = packet.CastId }))
+                switch (skillCastService.Check(character, skill, out var mpCost))
+                {
+                    case SkillCastRefusal.NotEnoughMp:
+                        await NotEnoughMpAsync(character);
+                        await CancelAsync(clientSession, packet.CastId, CancelPacketType.CancelAutoAttack);
+                        return;
+                    case SkillCastRefusal.MissingItem:
+                        await MissingItemAsync(character, skill.Skill.ItemVNum);
+                        await CancelAsync(clientSession, packet.CastId, CancelPacketType.CancelAutoAttack);
+                        return;
+                    case SkillCastRefusal.OnCooldown:
+                        await CancelAsync(clientSession, packet.CastId, CancelPacketType.CancelCast);
+                        return;
+                }
+
+                if (await battleService.HitArea(character, packet.MapX, packet.MapY, new HitArguments { SkillId = packet.CastId }))
+                {
+                    await skillCastService.SpendAsync(character, skill, mpCost);
+                }
+            }
+            finally
             {
-                await skillCastService.SpendAsync(character, skill, mpCost);
+                castGate?.Exit();
             }
         }
 
