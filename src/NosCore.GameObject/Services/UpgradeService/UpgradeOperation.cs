@@ -270,14 +270,16 @@ public abstract class UpgradeOperation(IRandomProvider random, IGameLanguageLoca
     {
         await session.Character.MapInstance.SendPacketAsync(session.Character.GenerateEq());
         playerPackets.Add(session.Character.GenerateEquipment());
+        playerPackets.Add(session.Character.GenerateEmptyAmuletBuff());
         playerPackets.Add(session.Character.GenerateSayi(SayColorType.Red, Game18NConstString.AmuletExpired));
     }
 
-    // 護符用完後自動補上新一件：刷新外觀／裝備欄，唔提示『護符已用完』。
+    // 護符用完後自動補上新一件：刷新外觀／裝備欄／護符剩餘次數圖示，唔提示『護符已用完』。
     protected static async Task AnnounceRefilledAmuletAsync(ClientSession session, List<IPacket> playerPackets)
     {
         await session.Character.MapInstance.SendPacketAsync(session.Character.GenerateEq());
         playerPackets.Add(session.Character.GenerateEquipment());
+        playerPackets.Add(session.Character.GenerateAmuletBuff());
         playerPackets.Add(session.Character.GenerateEff(39));
     }
 

@@ -4,12 +4,15 @@
 // |_|\__|\__/ |___/ \__/\__/|_|_\___|
 //
 
+using System;
+using NodaTime;
 using NosCore.Data.Enumerations;
 using NosCore.GameObject.Ecs;
 using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Services.InventoryService;
 using NosCore.GameObject.Services.ItemGenerationService.Item;
 using NosCore.Packets.Enumerations;
+using NosCore.Packets.ServerPackets.Battle;
 using NosCore.Packets.ServerPackets.Inventory;
 using NosCore.Shared.Enumerations;
 
@@ -17,6 +20,47 @@ namespace NosCore.GameObject.Services.EquipmentService;
 
 public static class EquipmentPackets
 {
+    public const short AmuletBuffCardId = 62;
+
+    // 護符狀態列綠圖示（Card 62）：次數型護符送 剩餘次數.62.總次數，限時型送 0.62.(剩餘秒數*10)。
+    public static BfPacket GenerateAmuletBuff(this PlayerComponentBundle player, IClock? clock = null)
+    {
+        var amulet = player.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear)?.ItemInstance;
+        if (amulet is null)
+        {
+            return player.GenerateEmptyAmuletBuff();
+        }
+
+        if (amulet.DurabilityPoint > 0)
+        {
+            var maxUses = Math.Max(amulet.DurabilityPoint, amulet.Item.EffectValue);
+            return BuildAmuletBuff(player, amulet.DurabilityPoint, maxUses);
+        }
+
+        if (amulet.ItemDeleteTime is { } deleteTime && clock is not null)
+        {
+            var tenths = (int)Math.Clamp((long)(deleteTime - clock.GetCurrentInstant()).TotalSeconds * 10, 0, int.MaxValue);
+            return BuildAmuletBuff(player, 0, tenths);
+        }
+
+        return player.GenerateEmptyAmuletBuff();
+    }
+
+    public static BfPacket GenerateEmptyAmuletBuff(this PlayerComponentBundle player) =>
+        BuildAmuletBuff(player, 0, 0);
+
+    private static BfPacket BuildAmuletBuff(PlayerComponentBundle player, int chargeValue, int duration) => new()
+    {
+        VisualType = VisualType.Player,
+        VisualId = player.VisualId,
+        Buff = new BfPacket.BuffElementSubPacket
+        {
+            ChargeValue = chargeValue,
+            BuffId = AmuletBuffCardId,
+            Duration = duration,
+        },
+        BuffLevel = player.Level,
+    };
     public static UpgradeRareSubPacket GetWeaponUpgradeRareSubPacket(this PlayerComponentBundle player)
     {
         var weapon = player.InventoryService.LoadBySlotAndType(EquipmentType.MainWeapon, NoscorePocketType.Wear);

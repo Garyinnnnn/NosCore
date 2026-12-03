@@ -377,10 +377,29 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
-        public async Task ALegendaryAmuletOnChampionGearNotBoundToTheGamblerOnlyProtectsIt()
+        public async Task ALegendaryAmuletAwakensAndBindsUnboundChampionGear()
         {
-            await new Spec("Champion gear that is not bound is not refused: the amulet stops the destroy but does not re-roll")
+            await new Spec("Unbound champion gear is awakened and bound to the gambler when wearing a Legendary Awakening Amulet")
                 .Given(ChampionWearableAtRarity_, (sbyte)3)
+                .And(LegendaryAmuletWith_UsesIsWorn_, 3)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.99)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)8)
+                .And(TheWearableShouldBeBoundToTheGambler)
+                .And(TheLegendaryAmuletShouldHave_UsesLeft, 2)
+                .And(TheLegendaryOptionsShouldHaveBeenRolledForRare_, (sbyte)8)
+                .And(TheAmuletBuffShouldShow_Of_Uses, 2, 3)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task ALegendaryAmuletOnChampionGearBoundToAnotherPlayerOnlyProtectsIt()
+        {
+            await new Spec("Champion gear bound to another player is not refused: the amulet stops the destroy but does not re-roll")
+                .Given(ChampionWearableAtRarity_, (sbyte)3)
+                .And(TheItemIsBoundToCharacter_, 999L)
                 .And(LegendaryAmuletWith_UsesIsWorn_, 3)
                 .And(MaterialsInInventory)
                 .And(CharacterHasGold_, 100_000L)
@@ -534,7 +553,7 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         [TestMethod]
         public async Task ARandomChampionBlessingAmuletCanReachRareEight()
         {
-            await new Spec("A champion item gambled with the random Champion Blessing Amulet worn can land on rare 8")
+            await new Spec("A champion item gambled with the random Champion Blessing Amulet worn can land on rare 8 and roll shell options")
                 .Given(ChampionWearableAtRarity_, (sbyte)0)
                 .And(AmuletWith_UsesIsWorn_, ItemEffectType.RandomHeroic, 3)
                 .And(MaterialsInInventory)
@@ -542,7 +561,10 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
                 .And(NextRollWillBe_, 0.0130)
                 .WhenAsync(UnprotectedRarifyIsExecuted)
                 .Then(WearableRarityShouldBe_, (sbyte)8)
+                .And(TheWearableShouldBeBoundToTheGambler)
+                .And(TheLegendaryOptionsShouldHaveBeenRolledForRare_, (sbyte)8)
                 .And(TheAmuletShouldHave_UsesLeft, 2)
+                .And(TheAmuletBuffShouldShow_Of_Uses, 2, 3)
                 .ExecuteAsync();
         }
 
@@ -1101,6 +1123,18 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
             Assert.AreEqual(uses, WornAmulet().NotNull().ItemInstance.DurabilityPoint);
 
         private void NoAmuletShouldBeWorn() => Assert.IsNull(WornAmulet());
+
+        private void TheWearableShouldBeBoundToTheGambler() =>
+            Assert.AreEqual(_session.Character.CharacterId, _wearable.ItemInstance.BoundCharacterId);
+
+        private void TheAmuletBuffShouldShow_Of_Uses(int remaining, int max)
+        {
+            var buff = _result.OfType<NosCore.Packets.ServerPackets.Battle.BfPacket>()
+                .Last(p => p.Buff?.BuffId == NosCore.GameObject.Services.EquipmentService.EquipmentPackets.AmuletBuffCardId)
+                .Buff.NotNull();
+            Assert.AreEqual(remaining, buff.ChargeValue);
+            Assert.AreEqual(max, buff.Duration);
+        }
 
         private void TheWornAmuletShouldBeBoundToTheGambler() =>
             Assert.AreEqual(_session.Character.CharacterId, WornAmulet().NotNull().ItemInstance.BoundCharacterId);

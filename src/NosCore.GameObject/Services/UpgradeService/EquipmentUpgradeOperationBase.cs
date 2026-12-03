@@ -15,6 +15,7 @@ using NosCore.Core.I18N;
 using NosCore.Data.Enumerations;
 using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Networking.ClientSession;
+using NosCore.GameObject.Services.EquipmentService;
 using NosCore.GameObject.Services.InventoryService;
 using NosCore.GameObject.Services.ItemGenerationService.Item;
 using NosCore.Networking;
@@ -171,9 +172,16 @@ public abstract class EquipmentUpgradeOperationBase(IRandomProvider random, IGam
         UpgradeOutcome outcome, List<IPacket> playerPackets)
     {
         await base.EmitOutcomeEffectsAsync(session, ctx, outcome, playerPackets);
-        if (ctx.ExtraData is ReinforcementState { AmuletExpired: true })
+        if (ctx.ExtraData is ReinforcementState state)
         {
-            await AnnounceExpiredAmuletAsync(session, playerPackets);
+            if (state.AmuletExpired)
+            {
+                await AnnounceExpiredAmuletAsync(session, playerPackets);
+            }
+            else
+            {
+                playerPackets.Add(session.Character.GenerateAmuletBuff());
+            }
         }
     }
 

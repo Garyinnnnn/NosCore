@@ -322,7 +322,26 @@ namespace NosCore.GameObject.Tests.Services.ItemInfoService
                 VNum = 180, ItemType = ItemType.Jewelery, EquipmentSlot = EquipmentType.Amulet, LevelMinimum = 10, ItemValidTime = 1800, Price = 3300
             });
 
-            PacketAssert.AreEqual(new EInfoAmuletPacket { ItemVNum = 180, LevelMinimum = 10, RemainingTime = 18000, Price = 3300 },
+            PacketAssert.AreEqual(new EInfoAmuletPacket { ItemVNum = 180, LevelMinimum = 10, RemainingTime = 18000, Unknown = 0, Price = 3300 },
+                Info<EInfoAmuletPacket>(amulet));
+        }
+
+        [TestMethod]
+        public void AUsesBasedAmuletShowsItsRemainingUsesWithLeftType100()
+        {
+            var amulet = Wearable(new Item
+            {
+                VNum = 4261,
+                ItemType = ItemType.Jewelery,
+                EquipmentSlot = EquipmentType.Amulet,
+                Effect = ItemEffectType.LegendaryAwakeningAmulet,
+                EffectValue = 3,
+                LevelMinimum = 1,
+                Price = 0,
+            });
+            amulet.DurabilityPoint = 2;
+
+            PacketAssert.AreEqual(new EInfoAmuletPacket { ItemVNum = 4261, LevelMinimum = 1, RemainingTime = 2, Unknown = 100, Price = 0 },
                 Info<EInfoAmuletPacket>(amulet));
         }
 

@@ -82,6 +82,12 @@ namespace NosCore.PacketHandlers.Inventory
                     clientSession.Character.GeneratePairy(null));
             }
 
+            if (inv.ItemInstance.Item.EquipmentSlot == EquipmentType.Amulet)
+            {
+                // 脫下護符時清除 Card 62 狀態圖示。
+                await clientSession.SendPacketAsync(clientSession.Character.GenerateEmptyAmuletBuff());
+            }
+
             await vitalityService.RefreshAndNotifyAsync(clientSession.Character);
             await gameEvents.RaiseAsync(new MovementConditionChangedEvent(clientSession.Character));
         }

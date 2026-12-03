@@ -198,6 +198,12 @@ namespace NosCore.GameObject.Messaging.Handlers.UseItem
                     clock.GetCurrentInstant().Plus(Duration.FromSeconds(itemInstance.ItemInstance.Item.ItemValidTime));
             }
 
+            if (itemInstance.ItemInstance.Item.EquipmentSlot == EquipmentType.Amulet)
+            {
+                // 穿上護符後同步 Card 62 狀態圖示（顯示剩餘次數或剩餘時間）。
+                await session.SendPacketAsync(session.Character.GenerateAmuletBuff(clock));
+            }
+
             await gameEvents.RaiseAsync(new ItemWornEvent(session.Character, itemInstance.ItemInstance.ItemVNum));
         }
     }

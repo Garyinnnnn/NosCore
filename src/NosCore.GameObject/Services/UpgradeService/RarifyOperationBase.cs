@@ -19,6 +19,7 @@ using NosCore.Core.I18N;
 using NosCore.Data.Enumerations;
 using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Networking.ClientSession;
+using NosCore.GameObject.Services.EquipmentService;
 using NosCore.GameObject.Services.InventoryService;
 using NosCore.GameObject.Services.ItemGenerationService.Item;
 using NosCore.Networking;
@@ -50,18 +51,21 @@ namespace NosCore.GameObject.Services.UpgradeService;
 // Each gamble spends one of the amulet's uses, and the amulet disappears with its last one.
 // Those amulets only take ordinary gear; the champion amulets are their champion gear counterpart,
 // which also open the rare 8 band. The Champion Blessing Amulets widen the bands like the Blessing
-// Amulet, while Weakened Fernon's Cursed Amulet only protects, like the Protection Amulet. The random
-// one does not re-roll the shell options yet: nothing says which options champion gear rolls. An
-// event amulet only takes an item bound to the gambler.
+// Amulet, while Weakened Fernon's Cursed Amulet only protects, like the Protection Amulet. On
+// success, the Random Champion Blessing Amulet (4262) also rolls heroic shell options and binds the
+// gear to the gambler, while the Fixed Champion Blessing Amulet (4264) preserves existing options.
+// An event amulet only takes an item bound to the gambler.
 //
 // An Amulet for Increasing Rarity carried in the bag replaces the roll: the item gains one rarity
 // level, cannot fail, and the amulet is used up. The champion one only works on champion gear,
 // which it can raise to rare 8; the ordinary one only on other gear, up to rare 7.
 //
-// A worn Legendary Awakening Amulet (4261) takes any weapon or armor. On champion gear bound to its owner it replaces
-// the roll: the rarity is re-rolled uniformly (1 to the rare ceiling, whatever it was before), every shell option is
-// re-rolled from the PvP slot table with fixed value ranges, and the gear is never destroyed; no protection scroll is
-// needed. On any other gear it is not refused: it just acts as a protection amulet (the failure is saved, no re-roll).
+// A worn Legendary Awakening Amulet (4261) takes any weapon or armor. On unbound champion gear or
+// champion gear bound to its owner it replaces the roll: the rarity is re-rolled uniformly (1 to
+// the rare ceiling, whatever it was before), the gear is bound to the gambler, every shell option
+// is re-rolled from the PvP slot table with fixed value ranges, and the gear is never destroyed;
+// no protection scroll is needed. On any other gear (including gear bound to another player) it is
+// not refused: it just acts as a protection amulet (the failure is saved, no re-roll).
 // Each gamble spends one of its uses like the other worn amulets, and AutoRefillAmuletVNums wears a fresh one.
 public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageLocalizer localizer,
         IItemCatalog itemCatalog, IRarityPointService rarityPoints,
@@ -199,10 +203,12 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             return null;
         }
 
-        // 讀「身上穿著」嗰件：已綁定本人嘅勇者裝先走傳奇重擲；其餘裝備嗰件 4261 只當防爆護符（走 Amulet）。
+        // 讀「身上穿著」嗰件：未綁定或已綁定本人嘅勇者裝走傳奇重擲（重擲後自動綁定）；
+        // 綁定其他人或非勇者裝時，4261 只當防爆護符（走 Amulet）。
         var worn = WornBettingAmulet(session);
+        var ownedOrUnbound = wearable.BoundCharacterId is null || wearable.BoundCharacterId == session.Character.CharacterId;
         var legendary = worn is { ItemInstance.Item.Effect: ItemEffectType.LegendaryAwakeningAmulet }
-            && wearable.Item.IsHeroic && wearable.BoundCharacterId == session.Character.CharacterId
+            && wearable.Item.IsHeroic && ownedOrUnbound
             ? worn
             : null;
 
@@ -282,9 +288,20 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     protected override async Task StoreOutcomeAsync(UpgradeContext ctx, UpgradeOutcome outcome)
     {
         var state = ctx.Data<RarifyRollState>();
-        if (outcome == UpgradeOutcome.Success && state.LegendaryAmulet is not null)
+        if (outcome != UpgradeOutcome.Success)
         {
-            await legendaryAwakening.ApplyAsync((WearableInstance)ctx.Source.ItemInstance, state.NewRare);
+            return;
+        }
+
+        // 4261（傳奇覺醒符咒）及 4262（勇者祝福護符 隨機）成功時一併重擲殼屬性並綁定裝備，
+        // 避免未穿戴過的勇者裝或 4262 衝裝後冇殼效（4264 固定護符保留原有殼效不進入此分支）。
+        var shouldRollShells = state.LegendaryAmulet is not null
+            || state.Amulet is { ItemInstance.Item.Effect: ItemEffectType.RandomHeroic };
+        if (shouldRollShells)
+        {
+            var wearable = (WearableInstance)ctx.Source.ItemInstance;
+            wearable.BoundCharacterId ??= ctx.Source.CharacterId;
+            await legendaryAwakening.ApplyAsync(wearable, state.NewRare);
         }
     }
 
@@ -323,6 +340,11 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         else if (state.AmuletExpired)
         {
             await AnnounceExpiredAmuletAsync(session, playerPackets);
+        }
+        else if (state.LegendaryAmulet is not null || state.Amulet is not null)
+        {
+            // 護符扣減次數後即時更新 Card 62 狀態圖示剩餘次數。
+            playerPackets.Add(session.Character.GenerateAmuletBuff(clock));
         }
     }
 

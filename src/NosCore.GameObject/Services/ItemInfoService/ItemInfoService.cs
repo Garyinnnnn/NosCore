@@ -48,6 +48,7 @@ public sealed class ItemInfoService(
     private const byte SwordsmanClass = 2;
     private const byte ArcherClass = 4;
     private const byte MagicianClass = 8;
+    private const byte UsesAmuletLeftType = 100;
 
     public IPacket? GenerateInfo(IItemInstance itemInstance)
     {
@@ -65,13 +66,7 @@ public sealed class ItemInfoService(
                 EquipmentType.Gloves or EquipmentType.Boots or EquipmentType.Hat or EquipmentType.Mask => GenerateAccessoryInfo(wearable),
                 EquipmentType.CostumeSuit => GenerateCostumeInfo(wearable),
                 EquipmentType.CostumeHat or EquipmentType.WeaponSkin or EquipmentType.WingSkin => GenerateCostumeHatInfo(wearable),
-                EquipmentType.Amulet => new EInfoAmuletPacket
-                {
-                    ItemVNum = wearable.ItemVNum,
-                    LevelMinimum = wearable.Item.LevelMinimum,
-                    RemainingTime = RemainingSeconds(wearable) * 10,
-                    Price = wearable.Item.Price,
-                },
+                EquipmentType.Amulet => GenerateAmuletInfo(wearable),
                 EquipmentType.Necklace or EquipmentType.Ring or EquipmentType.Bracelet => GenerateJewelryInfo(wearable),
                 EquipmentType.Fairy => new EInfoFairyPacket
                 {
@@ -82,6 +77,23 @@ public sealed class ItemInfoService(
                 _ => null
             },
             _ => null
+        };
+    }
+
+    private EInfoAmuletPacket GenerateAmuletInfo(WearableInstance amulet)
+    {
+        // 次數型護符（4261／4262／4264／282／283／284 等）客端以 Unknown=100 標記並將 RemainingTime 顯示為剩餘次數。
+        var usesBased = amulet.DurabilityPoint > 0 || amulet.Item.Effect is ItemEffectType.RedAmulet
+            or ItemEffectType.BlueAmulet or ItemEffectType.ReinforcementAmulet
+            or ItemEffectType.Heroic or ItemEffectType.RandomHeroic
+            or ItemEffectType.HeroicProtectionAmulet or ItemEffectType.LegendaryAwakeningAmulet;
+        return new EInfoAmuletPacket
+        {
+            ItemVNum = amulet.ItemVNum,
+            LevelMinimum = amulet.Item.LevelMinimum,
+            RemainingTime = usesBased ? amulet.DurabilityPoint : RemainingSeconds(amulet) * 10,
+            Unknown = usesBased ? UsesAmuletLeftType : (byte)0,
+            Price = amulet.Item.Price,
         };
     }
 
