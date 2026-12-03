@@ -903,26 +903,12 @@ namespace NosCore.Parser.Tests
         }
 
         [TestMethod]
-        public async Task ItemParser_TheFixedChampionBlessingAmuletIsWornAsAnEquipmentAmulet()
-        {
-            var content = CreateItemData(vnum: 4264, indexType: 1, equipmentSlot: 11);
-            CreateTestFile(content);
-
-            var parser = new ItemParser(_itemDaoMock.Object, _bCardDaoMock.Object, NullLoggerFactory.Instance, _logLanguageMock.Object);
-            await parser.ParseAsync(_tempFolder);
-
-            var item = _savedItems.Single();
-            Assert.AreEqual(NoscorePocketType.Equipment, item.Type);
-            Assert.AreEqual(ItemType.Jewelery, item.ItemType);
-            Assert.AreEqual(EquipmentType.Amulet, item.EquipmentSlot);
-        }
-
-        [TestMethod]
-        public async Task ItemParser_TheLegendaryAndRandomChampionAmuletsAreStackableMainBagItems()
+        public async Task ItemParser_TheLegendaryAndChampionBlessingAmuletsAreWornAsEquipmentAmulets()
         {
             var content = string.Join("\n#========================================================\n",
                 CreateItemData(vnum: 4261, indexType: 0, equipmentSlot: 11),
-                CreateItemData(vnum: 4262, indexType: 1, equipmentSlot: 11));
+                CreateItemData(vnum: 4262, indexType: 1, equipmentSlot: 11),
+                CreateItemData(vnum: 4264, indexType: 1, equipmentSlot: 11));
             CreateTestFile(content);
 
             var parser = new ItemParser(_itemDaoMock.Object, _bCardDaoMock.Object, NullLoggerFactory.Instance, _logLanguageMock.Object);
@@ -930,12 +916,12 @@ namespace NosCore.Parser.Tests
 
             foreach (var item in _savedItems)
             {
-                Assert.AreEqual(NoscorePocketType.Main, item.Type);
-                Assert.AreEqual(ItemType.Main, item.ItemType);
+                Assert.AreEqual(NoscorePocketType.Equipment, item.Type);
+                Assert.AreEqual(ItemType.Jewelery, item.ItemType);
+                Assert.AreEqual(EquipmentType.Amulet, item.EquipmentSlot);
                 Assert.IsFalse(item.OnlyForBoundItems);
             }
         }
-
         [TestMethod]
         public async Task ItemParser_4261IsTheLegendaryAwakeningAmuletAnd4263KeepsTheChampionRarityBoost()
         {

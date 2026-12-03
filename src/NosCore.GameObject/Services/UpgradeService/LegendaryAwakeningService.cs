@@ -9,6 +9,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using NosCore.Algorithm.ShellService;
+using NosCore.Core.Dao;
+using NosCore.Dao.Interfaces;
 using NosCore.Data.Dto;
 using NosCore.Data.Enumerations.Items;
 using NosCore.GameObject.Services.BattleService;
@@ -30,6 +32,7 @@ public interface ILegendaryAwakeningService
 public sealed class LegendaryAwakeningService(
     IShellService shellService,
     IShellOptionService shellOptionService,
+    IDao<IItemInstanceDto?, Guid> itemInstanceDao,
     IRandomProvider random) : ILegendaryAwakeningService
 {
     // 伺服器把 R8 當 R7 處理，欄位表不會比 R7 多。
@@ -78,10 +81,13 @@ public sealed class LegendaryAwakeningService(
 
     public async Task ApplyAsync(WearableInstance gear, sbyte rare)
     {
+        gear.ShellRarity = (byte)Math.Clamp((int)rare, 1, SlotTableMaxRarity);
+        // EquipmentOption 有外鍵指向 ItemInstance；剛生成／剛拾取、未經存檔的裝備 DB 內未有該列，
+        // 直接寫殼屬性會因外鍵失敗而整個重擲落空（畫面就是 rare 變了但冇貝殼）。先把裝備本體寫入。
+        await itemInstanceDao.TryInsertOrUpdateAsync(gear).OrThrowAsync();
         await shellOptionService.ReplaceAsync(gear.Id, Roll(gear, rare));
         // 戰鬥數值下次計算時重新讀取新屬性。
         gear.EquipmentOptions = null;
-        gear.ShellRarity = (byte)Math.Clamp((int)rare, 1, SlotTableMaxRarity);
     }
 
     private int Pick(int count) => Math.Min((int)(random.NextDouble() * count), count - 1);

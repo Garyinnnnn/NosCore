@@ -31,6 +31,7 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         private TestWorld World;
         private Mock<IRandomProvider> _random;
         private Mock<IShellOptionService> _shellOptions;
+        private Mock<NosCore.Dao.Interfaces.IDao<IItemInstanceDto?, Guid>> _itemInstances;
         private LegendaryAwakeningService _service;
 
         [TestInitialize]
@@ -40,7 +41,10 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
             _random = new Mock<IRandomProvider>();
             _random.Setup(r => r.NextDouble()).Returns(0.0);
             _shellOptions = new Mock<IShellOptionService>();
-            _service = new LegendaryAwakeningService(new ShellService(), _shellOptions.Object, _random.Object);
+            _itemInstances = new Mock<NosCore.Dao.Interfaces.IDao<IItemInstanceDto?, Guid>>();
+            _itemInstances.Setup(d => d.TryInsertOrUpdateAsync(It.IsAny<IItemInstanceDto?>()))
+                .ReturnsAsync((IItemInstanceDto? i) => i);
+            _service = new LegendaryAwakeningService(new ShellService(), _shellOptions.Object, _itemInstances.Object, _random.Object);
         }
 
         private WearableInstance Gear(ItemType type) => new(
@@ -113,6 +117,8 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
             gear.EquipmentOptions = new List<EquipmentOptionDto>();
             await _service.ApplyAsync(gear, 8);
 
+            // 裝備本體要先落庫，殼屬性（外鍵）才寫得進。
+            _itemInstances.Verify(d => d.TryInsertOrUpdateAsync(gear), Times.Once);
             _shellOptions.Verify(s => s.ReplaceAsync(gear.Id, It.IsAny<IReadOnlyList<EquipmentOptionDto>>()), Times.Once);
             Assert.IsNull(gear.EquipmentOptions);
             Assert.AreEqual((byte)7, gear.ShellRarity);
