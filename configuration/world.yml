@@ -44,13 +44,13 @@ MaxBankGoldAmount: 100000000000
 MaxSpPoints: 10000
 MaxAdditionalSpPoints: 1000000
 # MageNos Rate Settings（對齊營運面板數值；改完要重啟 World）
-RateXp: 20
+RateXp: 200
 RateHeroXp: 20
 RateSpXp: 1000
 # SP 卡一拿到（指令／商店／掉落／禮物／任務）就是此等級；0＝官服 1 級。載入舊存檔時低級卡亦補到此等級。
 SpCardStartLevel: 99
 RateFairyXp: 25
-PartnerSpXp: 2
+PartnerSpXp: 1
 RateReputation: 40
 RateDrop: 20
 RateGold: 20
