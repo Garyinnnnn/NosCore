@@ -87,6 +87,7 @@ namespace NosCore.GameObject.Services.SkillService
             character.FollowUpSkillVnum = 0;
             character.FollowUpExpiresAt = NodaTime.Instant.MinValue;
             character.FollowUpOriginCastId = 0;
+            character.FollowUpTimesUsed = 0;
             return hadOffer ? character.SendPacketAsync(new MscPacket()) : Task.CompletedTask;
         }
 

@@ -52,72 +52,86 @@ namespace NosCore.PacketHandlers.Battle
                 return;
             }
 
-            if (clientSession.Character.IsSitting)
+            // 防止 CastTime 詠唱期間連發技能封包同時通過冷卻／MP／道具檢查，造成繞過資源消耗。
+            if (!clientSession.TryBeginCast())
             {
-                await clientSession.Character.RestAsync();
-            }
-
-            clientSession.Character.CancelDelay();
-            var listed = clientSession.Character.ListedTargets;
-            clientSession.Character.ListedTargets = null;
-
-            var target = ResolveTarget(packet, clientSession);
-            if (target == null)
-            {
+                await UseAoeSkillPacketHandler.CancelAsync(clientSession, packet.CastId, CancelPacketType.CancelCast);
                 return;
             }
 
-            // Reach, cooldown (SkillDto.Cooldown * 100ms since LastUse) and MP gate. Mana and
-            // cooldown are only spent once BattleService accepts the cast.
-            // The reported cell only sticks when the cast goes through, so refused casts can't
-            // be used to step the character around.
-            var character = clientSession.Character;
-            var (previousX, previousY) = (character.PositionX, character.PositionY);
-            var moved = AcceptReportedPosition(character, packet);
-
-            if (!TryConsumeSkill(clientSession, packet.CastId, target, out var consumed, out var refusal, out var itemVNum))
+            try
             {
-                (character.PositionX, character.PositionY) = (previousX, previousY);
-                var cancel = CancelPacketType.CancelAutoAttack;
-                switch (refusal)
+                if (clientSession.Character.IsSitting)
                 {
-                    case SkillCastRefusal.OnCooldown:
-                        cancel = CancelPacketType.CancelCast;
-                        break;
-                    case SkillCastRefusal.NotEnoughMp:
-                        await UseAoeSkillPacketHandler.NotEnoughMpAsync(character);
-                        break;
-                    case SkillCastRefusal.MissingItem:
-                        await UseAoeSkillPacketHandler.MissingItemAsync(character, itemVNum);
-                        break;
+                    await clientSession.Character.RestAsync();
                 }
-                await UseAoeSkillPacketHandler.CancelAsync(clientSession, packet.CastId, cancel);
-                return;
+
+                clientSession.Character.CancelDelay();
+                var listed = clientSession.Character.ListedTargets;
+                clientSession.Character.ListedTargets = null;
+
+                var target = ResolveTarget(packet, clientSession);
+                if (target == null)
+                {
+                    return;
+                }
+
+                // Reach, cooldown (SkillDto.Cooldown * 100ms since LastUse) and MP gate. Mana and
+                // cooldown are only spent once BattleService accepts the cast.
+                // The reported cell only sticks when the cast goes through, so refused casts can't
+                // be used to step the character around.
+                var character = clientSession.Character;
+                var (previousX, previousY) = (character.PositionX, character.PositionY);
+                var moved = AcceptReportedPosition(character, packet);
+
+                if (!TryConsumeSkill(clientSession, packet.CastId, target, out var consumed, out var refusal, out var itemVNum))
+                {
+                    (character.PositionX, character.PositionY) = (previousX, previousY);
+                    var cancel = CancelPacketType.CancelAutoAttack;
+                    switch (refusal)
+                    {
+                        case SkillCastRefusal.OnCooldown:
+                            cancel = CancelPacketType.CancelCast;
+                            break;
+                        case SkillCastRefusal.NotEnoughMp:
+                            await UseAoeSkillPacketHandler.NotEnoughMpAsync(character);
+                            break;
+                        case SkillCastRefusal.MissingItem:
+                            await UseAoeSkillPacketHandler.MissingItemAsync(character, itemVNum);
+                            break;
+                    }
+                    await UseAoeSkillPacketHandler.CancelAsync(clientSession, packet.CastId, cancel);
+                    return;
+                }
+
+                var accepted = await battleService.Hit(character, target, new HitArguments
+                {
+                    SkillId = packet.CastId,
+                    ListedTargets = ListedTargetsInReach(clientSession, packet.CastId, listed),
+                });
+
+                // A cast BattleService refuses spends neither mana nor cooldown, so the player can
+                // retry straight away.
+                if (accepted)
+                {
+                    if (consumed != null)
+                    {
+                        await consumed();
+                    }
+                    if (moved)
+                    {
+                        await character.MapInstance.SendPacketAsync(character.GenerateMove(),
+                            new EveryoneBut(clientSession.ConnectedChannel.Id));
+                    }
+                }
+                else
+                {
+                    (character.PositionX, character.PositionY) = (previousX, previousY);
+                }
             }
-
-            var accepted = await battleService.Hit(character, target, new HitArguments
+            finally
             {
-                SkillId = packet.CastId,
-                ListedTargets = ListedTargetsInReach(clientSession, packet.CastId, listed),
-            });
-
-            // A cast BattleService refuses spends neither mana nor cooldown, so the player can
-            // retry straight away.
-            if (accepted)
-            {
-                if (consumed != null)
-                {
-                    await consumed();
-                }
-                if (moved)
-                {
-                    await character.MapInstance.SendPacketAsync(character.GenerateMove(),
-                        new EveryoneBut(clientSession.ConnectedChannel.Id));
-                }
-            }
-            else
-            {
-                (character.PositionX, character.PositionY) = (previousX, previousY);
+                clientSession.EndCast();
             }
         }
 

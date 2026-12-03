@@ -64,22 +64,17 @@ namespace NosCore.GameObject.Services.BattleService
 
         public async Task<bool> Hit(IAliveEntity origin, IAliveEntity target, HitArguments arguments)
         {
-            if (await RefusesFollowUpAsync(origin, arguments))
-            {
-                return false;
-            }
-
             if (origin is PlayerComponentBundle or MateComponentBundle && CanCast(origin) && !IsStunned(origin)
                 && Resolve(origin, arguments) is { SkillVnum: not 0 } supportSkill
                 && IsSupportCast(supportSkill))
             {
-                return await CastOnSelfOrAllyAsync(origin, target, supportSkill, arguments.SkillId);
+                return await CastOnSelfOrAllyAsync(origin, target, supportSkill, arguments);
             }
 
             if (origin is MonsterComponentBundle or NpcComponentBundle && CanCast(origin) && !IsStunned(origin)
                 && Resolve(origin, arguments) is { SupportsItsSide: true } ownSkill)
             {
-                return await CastOnSelfOrAllyAsync(origin, target, ownSkill, arguments.SkillId);
+                return await CastOnSelfOrAllyAsync(origin, target, ownSkill, arguments);
             }
 
             if (!CanAttack(origin, target) || IsStunned(origin))
@@ -92,6 +87,13 @@ namespace NosCore.GameObject.Services.BattleService
             if (skill == null)
             {
                 await CancelAsync(origin, arguments.SkillId, CancelPacketType.CancelAutoAttack);
+                return false;
+            }
+
+            // 必須於 CanCast／!IsStunned／CanAttack 與技能解析通過後才驗證並撤銷後續技能，
+            // 避免玩家在暈眩或誤點死亡／無效目標時白白失去合法的後續技能機會。
+            if (await RefusesFollowUpAsync(origin, arguments))
+            {
                 return false;
             }
 
@@ -117,6 +119,7 @@ namespace NosCore.GameObject.Services.BattleService
             skill = skill with { AmbushDamage = AmbushDamage(origin, skill) };
             if (!await CastAsync(origin, target, skill))
             {
+                ClearOrphanedFollowUpChain(origin);
                 await CancelAsync(origin, arguments.SkillId, AttackRefusal(origin, target));
                 return false;
             }
@@ -134,16 +137,23 @@ namespace NosCore.GameObject.Services.BattleService
 
             // Primary target is always first; we pass IsPrimaryTarget so the queue /
             // packet layer can treat the main hit specially (big animation, SkillEffect).
+            var landed = false;
             for (var i = 0; i < targets.Count; i++)
             {
-                await TryProcessHitAsync(origin, targets[i], skill, i == 0, i == 0 ? StrikeOn(origin, skill) : HitPresentation.Direct);
+                if (await TryProcessHitAsync(origin, targets[i], skill, i == 0, i == 0 ? StrikeOn(origin, skill) : HitPresentation.Direct))
+                {
+                    landed = true;
+                }
             }
 
             if (targets.Count == 1 && !skill.HitsSeveral)
             {
                 foreach (var bystander in SurroundingTargets(origin, target, skill))
                 {
-                    await TryProcessHitAsync(origin, bystander, skill, false, HitPresentation.Area);
+                    if (await TryProcessHitAsync(origin, bystander, skill, false, HitPresentation.Area))
+                    {
+                        landed = true;
+                    }
                 }
             }
 
@@ -153,7 +163,7 @@ namespace NosCore.GameObject.Services.BattleService
             }
 
             await ExplodeAsync(origin, skill);
-            await FinishCastAsync(origin, skill);
+            await FinishCastAsync(origin, skill, offerFollowUp: landed);
             return true;
         }
 
@@ -224,11 +234,6 @@ namespace NosCore.GameObject.Services.BattleService
 
         public async Task<bool> HitArea(IAliveEntity origin, short mapX, short mapY, HitArguments arguments)
         {
-            if (await RefusesFollowUpAsync(origin, arguments))
-            {
-                return false;
-            }
-
             var mapInstance = origin.MapInstance;
             var skill = CanCast(origin) && !IsStunned(origin) && mapInstance != null ? Resolve(origin, arguments) : null;
             if (mapInstance == null || skill == null || !(skill.HitsSeveral || skill.TargetType == SkillReach.GroundSkill) || captureService.IsCaptureSkill(skill))
@@ -237,9 +242,17 @@ namespace NosCore.GameObject.Services.BattleService
                 return false;
             }
 
+            // 必須於 CanCast／!IsStunned 與範圍技檢查通過後才驗證並撤銷後續技能，
+            // 避免暈眩或誤施放不合法地面技時誤清玩家現有的後續技能資格。
+            if (await RefusesFollowUpAsync(origin, arguments))
+            {
+                return false;
+            }
+
             skill = skill with { AmbushDamage = AmbushDamage(origin, skill) };
             if (!await CastAsync(origin, null, skill))
             {
+                ClearOrphanedFollowUpChain(origin);
                 await CancelAsync(origin, arguments.SkillId, CancelPacketType.CancelAutoAttack);
                 return false;
             }
@@ -266,13 +279,17 @@ namespace NosCore.GameObject.Services.BattleService
             });
             var presentation = new HitPresentation(mapX, mapY, true);
             var targets = targetResolver.ResolveArea(origin, mapInstance, mapX, mapY, skill);
+            var landed = false;
             for (var i = 0; i < targets.Count; i++)
             {
-                await TryProcessHitAsync(origin, targets[i], skill, i == 0, presentation);
+                if (await TryProcessHitAsync(origin, targets[i], skill, i == 0, presentation))
+                {
+                    landed = true;
+                }
             }
 
             await ExplodeAsync(origin, skill);
-            await FinishCastAsync(origin, skill);
+            await FinishCastAsync(origin, skill, offerFollowUp: landed);
             return true;
         }
 
@@ -282,7 +299,7 @@ namespace NosCore.GameObject.Services.BattleService
 
         // A skill aimed at the caster or a friendly player: a buff for them, a buff for everyone
         // around, or a blow to every enemy around the caster, by its hit type.
-        private async Task<bool> CastOnSelfOrAllyAsync(IAliveEntity origin, IAliveEntity target, SkillInfo skill, long castId)
+        private async Task<bool> CastOnSelfOrAllyAsync(IAliveEntity origin, IAliveEntity target, SkillInfo skill, HitArguments arguments)
         {
             var mapInstance = origin.MapInstance;
             var recipient = skill.TargetType == SkillReach.AllySkill
@@ -296,9 +313,23 @@ namespace NosCore.GameObject.Services.BattleService
             }
 
             if (mapInstance == null || !recipient.IsAlive || !ReferenceEquals(recipient.MapInstance, mapInstance)
-                || !ReferenceEquals(recipient, origin) && CanAttack(origin, recipient) || !await CastAsync(origin, null, skill))
+                || !ReferenceEquals(recipient, origin) && CanAttack(origin, recipient))
             {
-                await CancelAsync(origin, castId, CancelPacketType.CancelAutoAttack);
+                await CancelAsync(origin, arguments.SkillId, CancelPacketType.CancelAutoAttack);
+                return false;
+            }
+
+            // 支援／自身技需在確認受術對象合法（存活、同圖、非敵對）後才檢查並撤銷後續技能，
+            // 避免誤點無效或敵對目標時清掉進行中的後續技能窗。
+            if (await RefusesFollowUpAsync(origin, arguments))
+            {
+                return false;
+            }
+
+            if (!await CastAsync(origin, null, skill))
+            {
+                ClearOrphanedFollowUpChain(origin);
+                await CancelAsync(origin, arguments.SkillId, CancelPacketType.CancelAutoAttack);
                 return false;
             }
 
@@ -320,6 +351,7 @@ namespace NosCore.GameObject.Services.BattleService
                 TargetMaxHp = recipient.MaxHp,
             });
 
+            var offerFollowUp = !aroundCaster;
             if (aroundCaster)
             {
                 await RevealAsync(origin);
@@ -327,7 +359,10 @@ namespace NosCore.GameObject.Services.BattleService
                 var targets = targetResolver.ResolveArea(origin, mapInstance, origin.PositionX, origin.PositionY, skill);
                 for (var i = 0; i < targets.Count; i++)
                 {
-                    await TryProcessHitAsync(origin, targets[i], skill, i == 0, HitPresentation.Area);
+                    if (await TryProcessHitAsync(origin, targets[i], skill, i == 0, HitPresentation.Area))
+                    {
+                        offerFollowUp = true;
+                    }
                 }
             }
             else if (skill.IsCharge && origin is PlayerComponentBundle charger)
@@ -376,7 +411,7 @@ namespace NosCore.GameObject.Services.BattleService
             }
 
             await TeleportForwardAsync(origin, mapInstance, skill);
-            await FinishCastAsync(origin, skill);
+            await FinishCastAsync(origin, skill, offerFollowUp: offerFollowUp);
             return true;
         }
 
@@ -470,21 +505,22 @@ namespace NosCore.GameObject.Services.BattleService
             return friendlies;
         }
 
-        private async Task TryProcessHitAsync(IAliveEntity origin, IAliveEntity target, SkillInfo skill, bool isPrimary,
+        private async Task<bool> TryProcessHitAsync(IAliveEntity origin, IAliveEntity target, SkillInfo skill, bool isPrimary,
             HitPresentation presentation)
         {
             try
             {
-                await ProcessHitAsync(origin, target, skill, isPrimary, presentation);
+                return await ProcessHitAsync(origin, target, skill, isPrimary, presentation);
             }
             catch (Exception ex)
             {
                 logger.LogError(ex, logLanguage[LogLanguageKey.HIT_PROCESSING_FAILED], origin.VisualId, target.VisualId);
                 NosCoreMetrics.Failures.Add(1, new KeyValuePair<string, object?>("boundary", "hit"));
+                return false;
             }
         }
 
-        private async Task ProcessHitAsync(IAliveEntity origin, IAliveEntity target, SkillInfo skill, bool isPrimary,
+        private async Task<bool> ProcessHitAsync(IAliveEntity origin, IAliveEntity target, SkillInfo skill, bool isPrimary,
             HitPresentation presentation)
         {
             var request = new HitRequest(
@@ -498,7 +534,7 @@ namespace NosCore.GameObject.Services.BattleService
             var outcome = await hitQueue.EnqueueAsync(request);
             if (outcome.Status == HitStatus.Cancelled)
             {
-                return;
+                return false;
             }
 
             // stat goes to the target before su: the client paints the damage number first and
@@ -540,6 +576,8 @@ namespace NosCore.GameObject.Services.BattleService
                 }
                 await gameEvents.RaiseAsync(new EntityDiedEvent(target, origin));
             }
+
+            return outcome.Status == HitStatus.Landed;
         }
 
         // The target's own HP/MP bars read off `stat`, which goes to the target alone before the su
@@ -671,17 +709,37 @@ namespace NosCore.GameObject.Services.BattleService
         }
 
         // After the hits, so a cast never lands on the adds it calls.
-        private async Task FinishCastAsync(IAliveEntity origin, SkillInfo skill)
+        private async Task FinishCastAsync(IAliveEntity origin, SkillInfo skill, bool offerFollowUp)
         {
             await buffService.InflictCasterCardsAsync(origin, skill.BCards);
             await summonService.SummonAsync(origin, skill.BCards);
             if (origin is PlayerComponentBundle player)
             {
-                await followUpSkills.OfferAsync(player, skill);
+                // 攻擊型技能全 Miss 時不應觸發 68/11 後續技能或 72/21 次數累積，並清掉殘留連擊狀態；
+                // 非攻擊支援技（如 1122 快速裝填、1131 閃爍）則固定 offerFollowUp = true。
+                if (offerFollowUp)
+                {
+                    await followUpSkills.OfferAsync(player, skill);
+                }
+                else
+                {
+                    ClearOrphanedFollowUpChain(player);
+                }
             }
 
             ScheduleCooldownReset(origin, skill);
             await DisappearAfterHittingAsync(origin);
+        }
+
+        // 當目前無有效後續技能窗（例如連擊招式全 Miss 或詠唱途中遭中斷）時，
+        // 清除殘留的原始快捷列 CastId 與 72/21 計數，避免污染下一次連鎖。
+        private static void ClearOrphanedFollowUpChain(IAliveEntity origin)
+        {
+            if (origin is PlayerComponentBundle player && player.FollowUpSkillVnum == 0)
+            {
+                player.FollowUpOriginCastId = 0;
+                player.FollowUpTimesUsed = 0;
+            }
         }
 
         // A monster marked to disappear after hitting is gone once its attack is over, shown dying

@@ -55,6 +55,7 @@ namespace NosCore.GameObject.Networking.ClientSession
         private readonly ILogger<ClientSession> _logger = logger;
         private PlayerSlot? _player;
         private int _changingMap;
+        private int _casting;
 
         private readonly TaskCompletionSource _disconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -217,6 +218,11 @@ namespace NosCore.GameObject.Networking.ClientSession
         public bool TryBeginMapChange() => Interlocked.CompareExchange(ref _changingMap, 1, 0) == 0;
 
         public void EndMapChange() => Volatile.Write(ref _changingMap, 0);
+
+        // 同一連線同一時間只允許一次技能詠唱與結算，防止 CastTime 期間連發封包繞過冷卻、MP 與消耗品檢查。
+        public bool TryBeginCast() => Interlocked.CompareExchange(ref _casting, 1, 0) == 0;
+
+        public void EndCast() => Volatile.Write(ref _casting, 0);
 
         public async Task<bool> ClaimAccountAsync(AccountDto account)
         {

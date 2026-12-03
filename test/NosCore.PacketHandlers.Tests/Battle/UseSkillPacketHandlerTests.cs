@@ -568,6 +568,115 @@ namespace NosCore.PacketHandlers.Tests.Battle
                 .ExecuteAsync();
         }
 
+        [TestMethod]
+        public async Task ConcurrentCastsDuringCastTimeAreCancelledAndOnlySpendResourcesOnce()
+        {
+            // 詠唱（CastTime）進行中連發第二個 u_s 封包時，第二發應立即被 CancelCast 拒絕，
+            // 不可再次進入 BattleService，且 MP 與冷卻只能結算一次。
+            CharacterIsOnMap();
+            TargetIsOnSameMap();
+            CharacterHasLearnedSkillWithCastId_MpCost_Cooldown_(1, 15, 50);
+            CharacterHasMp_(50);
+
+            var castStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finishCast = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            BattleService.Setup(x => x.Hit(It.IsAny<NosCore.GameObject.Ecs.Interfaces.IAliveEntity>(),
+                It.IsAny<NosCore.GameObject.Ecs.Interfaces.IAliveEntity>(), It.IsAny<HitArguments>()))
+                .Returns(async () =>
+                {
+                    castStarted.TrySetResult();
+                    return await finishCast.Task;
+                });
+
+            var firstCast = UsingSkillOnExistingPlayer();
+            await castStarted.Task;
+
+            await UsingSkillOnExistingPlayer();
+            TheCastShouldBeCancelled();
+
+            finishCast.SetResult(true);
+            await firstCast;
+
+            BattleServiceShouldBeCalled();
+            CharacterMpShouldBe_(35);
+            LastUseShouldBeWhenHitFinished();
+        }
+
+        [TestMethod]
+        public async Task CastingLockIsReleasedAfterExceptionSoNextCastCanProceed()
+        {
+            // 若施放中途拋出例外，finally 必須釋放 _casting 鎖，避免角色永久無法再放技能。
+            CharacterIsOnMap();
+            TargetIsOnSameMap();
+            CharacterHasLearnedSkillWithCastId_MpCost_Cooldown_(1, 15, 1);
+            CharacterHasMp_(50);
+
+            var calls = 0;
+            BattleService.Setup(x => x.Hit(It.IsAny<NosCore.GameObject.Ecs.Interfaces.IAliveEntity>(),
+                It.IsAny<NosCore.GameObject.Ecs.Interfaces.IAliveEntity>(), It.IsAny<HitArguments>()))
+                .Returns(() =>
+                {
+                    if (++calls == 1)
+                    {
+                        throw new InvalidOperationException("boom");
+                    }
+
+                    return Task.FromResult(true);
+                });
+
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(UsingSkillOnExistingPlayer);
+
+            await UsingSkillOnExistingPlayer();
+
+            BattleServiceShouldBeCalled_Times(2);
+            CharacterMpShouldBe_(35);
+        }
+
+        [TestMethod]
+        public async Task AreaSkillDuringTargetedCastTimeIsAlsoRejectedBySharedCastLock()
+        {
+            // 單體技（u_s）詠唱期間改發地面技（u_as）亦共用同一條 session 施法鎖，應被 CancelCast 拒絕。
+            CharacterIsOnMap();
+            TargetIsOnSameMap();
+            CharacterHasLearnedSkillWithCastId_MpCost_Cooldown_(1, 15, 50);
+            CharacterHasMp_(50);
+            Session.Character.Skills[2] = new CharacterSkill
+            {
+                Skill = new SkillDto { SkillVNum = 2, CastId = 3, Range = 5, MpCost = 20, Cooldown = 50, HitType = 4, SkillType = 1 },
+            };
+
+            var castStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finishCast = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            BattleService.Setup(x => x.Hit(It.IsAny<NosCore.GameObject.Ecs.Interfaces.IAliveEntity>(),
+                It.IsAny<NosCore.GameObject.Ecs.Interfaces.IAliveEntity>(), It.IsAny<HitArguments>()))
+                .Returns(async () =>
+                {
+                    castStarted.TrySetResult();
+                    return await finishCast.Task;
+                });
+
+            var aoeHandler = new UseAoeSkillPacketHandler(
+                BattleService.Object,
+                new SkillCastService(World.Clock, Gear.Object, Buffs),
+                World.DistanceCalculator,
+                Buffs);
+
+            var firstCast = UsingSkillOnExistingPlayer();
+            await castStarted.Task;
+
+            await aoeHandler.ExecuteAsync(new UseAoeSkillPacket { CastId = 3, MapX = 1, MapY = 0 }, Session);
+            PacketAssert.AreEqual(new CancelPacket { Type = CancelPacketType.CancelCast, TargetId = 3, Unknow = -1 },
+                Session.LastPackets.OfType<CancelPacket>().Single());
+
+            finishCast.SetResult(true);
+            await firstCast;
+
+            BattleServiceShouldBeCalled();
+            BattleService.Verify(b => b.HitArea(It.IsAny<NosCore.GameObject.Ecs.Interfaces.IAliveEntity>(),
+                It.IsAny<short>(), It.IsAny<short>(), It.IsAny<HitArguments>()), Times.Never);
+            CharacterMpShouldBe_(35);
+        }
+
         private void SkillCarriesAnUpgradeLinkWithoutBeingAnUpgrade()
         {
             _learnedSkill.Skill.UpgradeSkill = 200;

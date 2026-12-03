@@ -153,6 +153,46 @@ namespace NosCore.PacketHandlers.Tests.Battle
                 .ExecuteAsync();
         }
 
+        [TestMethod]
+        public async Task ConcurrentAreaCastsDuringCastTimeAreCancelledAndOnlySpendResourcesOnce()
+        {
+            // 地面範圍技詠唱期間連發 u_as 封包時，第二發應立即被 CancelCast 拒絕，
+            // HitArea 與 MP／冷卻扣減只能執行一次；完成後鎖應釋放供下次冷卻後施放。
+            TheCharacterKnowsAGroundSkillOfRange_MpCost_Cooldown_(5, 20, 50);
+            TheCharacterHas_Mp(50);
+
+            var castStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finishCast = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _battleService.Setup(b => b.HitArea(It.IsAny<IAliveEntity>(), It.IsAny<short>(), It.IsAny<short>(), It.IsAny<HitArguments>()))
+                .Returns(async () =>
+                {
+                    castStarted.TrySetResult();
+                    return await finishCast.Task;
+                });
+
+            var firstCast = CastingAt_(4);
+            await castStarted.Task;
+
+            await CastingAt_(4);
+            TheCastShouldBeCancelled();
+
+            finishCast.SetResult(true);
+            await firstCast;
+
+            TheAreaShouldBeHitAt_(4);
+            TheCharacterShouldHave_Mp(30);
+            TheSkillShouldBeOnCooldown();
+
+            // 冷卻經過後應可再次正常施放，驗證鎖已正確釋放。
+            World.Clock.AdvanceSeconds(6);
+            _battleService.Setup(b => b.HitArea(It.IsAny<IAliveEntity>(), It.IsAny<short>(), It.IsAny<short>(), It.IsAny<HitArguments>()))
+                .ReturnsAsync(true);
+            await CastingAt_(4);
+            var character = _session.Character;
+            _battleService.Verify(b => b.HitArea(character, (short)4, (short)0, It.Is<HitArguments>(a => a.SkillId == 3)), Times.Exactly(2));
+            TheCharacterShouldHave_Mp(10);
+        }
+
         private void TheCharacterKnowsAGroundSkillOfRange_MpCost_Cooldown_(byte range, short mpCost, short cooldown)
         {
             _skill = new CharacterSkill
