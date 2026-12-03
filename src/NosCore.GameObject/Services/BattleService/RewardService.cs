@@ -183,7 +183,8 @@ public sealed class RewardService(
             if (spInstance != null)
             {
                 var multiplier = spInstance.SpLevel < 10 ? 10 : spInstance.SpLevel < 19 ? 5 : 1;
-                spXp = (long)(mob.JobXp * jobShare * multiplier);
+                // SP 卡經驗要乘 RateXp×地圖 XpRate；先前漏乘，倍率只套用到角色／職業經驗，SP 升級慢 20 倍。
+                spXp = (long)(mob.JobXp * jobShare * multiplier * rate);
                 if (spInstance.SpLevel > 19)
                 {
                     jobXp /= 2;
