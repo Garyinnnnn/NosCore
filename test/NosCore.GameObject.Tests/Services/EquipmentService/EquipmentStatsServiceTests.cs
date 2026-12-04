@@ -446,6 +446,44 @@ namespace NosCore.GameObject.Tests.Services.EquipmentService
         }
 
         [TestMethod]
+        public void SpecialistPerfectionAddsAttackDefenceAndHpMp()
+        {
+            var card = WearSpecialist();
+            card.SpDamage = 3;
+            card.SpDefence = 4;
+            card.SpHp = 2;
+            _session.Character.UseSp = true;
+
+            var stats = _service.Resolve(_session.Character);
+
+            Assert.AreEqual(30 + 30, stats.MinHit);
+            Assert.AreEqual(45 + 30, stats.MaxHit);
+            Assert.AreEqual(30 + 30, stats.MinDistance);
+            Assert.AreEqual(45 + 30, stats.MaxDistance);
+            Assert.AreEqual(18 + 40, stats.CloseDefence);
+            Assert.AreEqual(40, stats.DistanceDefence);
+            Assert.AreEqual(40, stats.MagicDefence);
+            Assert.AreEqual(200, stats.Hp);
+            Assert.AreEqual(200, stats.Mp);
+        }
+
+        [TestMethod]
+        public void SpecialistPerfectionDefenceReachesTheCombatStats()
+        {
+            var buffs = new Mock<IBuffService>();
+            buffs.Setup(b => b.GetActiveBuffs(It.IsAny<IAliveEntity>()))
+                .Returns(new List<BuffInstance>());
+            var provider = BattleStats.Provider(buffs.Object, _service);
+            var card = WearSpecialist();
+            _session.Character.UseSp = true;
+            var without = provider.GetStats(_session.Character).Defence;
+
+            card.SpDefence = 4;
+
+            Assert.AreEqual(without + 40, provider.GetStats(_session.Character).Defence);
+        }
+
+        [TestMethod]
         public void AWornJewelsCellonOptionsBecomeEffects()
         {
             var necklace = Wear(EquipmentType.Necklace, NecklaceVnum);

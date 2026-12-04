@@ -224,8 +224,12 @@ public sealed class EquipmentStatsService(
     {
         var item = specialist.Item;
         var points = specialistCardService.GetBonus(specialist, boost);
-        var minHit = Sum(specialist.DamageMinimum, item?.DamageMinimum) + points.Damage;
-        var maxHit = Sum(specialist.DamageMaximum, item?.DamageMaximum) + points.Damage;
+        // SP 石完美度（SpStoneUpgrade）累積的點數原本只有屬性／抗性有套用；攻防每點 10、血魔每點 100，需併入戰鬥數值。
+        var perfectionDamage = specialist.SpDamage * 10;
+        var perfectionDefence = specialist.SpDefence * 10;
+        var perfectionHpMp = specialist.SpHp * 100;
+        var minHit = Sum(specialist.DamageMinimum, item?.DamageMinimum) + points.Damage + perfectionDamage;
+        var maxHit = Sum(specialist.DamageMaximum, item?.DamageMaximum) + points.Damage + perfectionDamage;
         var hitRate = Sum(specialist.HitRate, item?.HitRate) + points.HitRate;
         var criticalChance = Sum(specialist.CriticalLuckRate, item?.CriticalLuckRate) + points.CriticalChance;
         var criticalRate = Sum(specialist.CriticalRate, item?.CriticalRate) + points.CriticalRate;
@@ -245,11 +249,12 @@ public sealed class EquipmentStatsService(
             DistanceRate = stats.DistanceRate + hitRate,
             DistanceCriticalChance = stats.DistanceCriticalChance + criticalChance,
             DistanceCriticalRate = stats.DistanceCriticalRate + criticalRate,
-            CloseDefence = stats.CloseDefence + Sum(specialist.CloseDefence, item?.CloseDefence) + points.Defence,
+            CloseDefence = stats.CloseDefence + Sum(specialist.CloseDefence, item?.CloseDefence) + points.Defence
+                + perfectionDefence,
             DistanceDefence = stats.DistanceDefence + Sum(specialist.DistanceDefence, item?.DistanceDefence)
-                + points.Defence,
+                + points.Defence + perfectionDefence,
             MagicDefence = stats.MagicDefence + Sum(specialist.MagicDefence, item?.MagicDefence)
-                + points.Defence + points.MagicDefence,
+                + points.Defence + points.MagicDefence + perfectionDefence,
             DefenceDodge = stats.DefenceDodge + Sum(specialist.DefenceDodge, item?.DefenceDodge) + points.Dodge,
             DistanceDefenceDodge = stats.DistanceDefenceDodge
                 + Sum(specialist.DistanceDefenceDodge, item?.DistanceDefenceDodge) + points.Dodge,
@@ -264,8 +269,8 @@ public sealed class EquipmentStatsService(
             Element = element,
             SpecialistElementRate = stats.SpecialistElementRate
                 + Sum(specialist.ElementRate, item?.ElementRate) + specialist.SpElement + points.ElementRate,
-            Hp = stats.Hp + points.Hp,
-            Mp = stats.Mp + points.Mp,
+            Hp = stats.Hp + points.Hp + perfectionHpMp,
+            Mp = stats.Mp + points.Mp + perfectionHpMp,
             SpecialistHpMpPercent = points.HpMpPercent,
             // 補回 SP 防禦／能量里程碑的降被爆率與減傷百分比，讓 SL 防禦／SL 能量／SL 全屬性實際進入戰鬥計算。
             SpecialistCriticalDodge = stats.SpecialistCriticalDodge + points.CriticalDodge,
