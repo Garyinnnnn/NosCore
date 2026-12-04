@@ -148,6 +148,11 @@ namespace NosCore.Core.Configuration
         [Range(0, 8)]
         public byte MinRareOnNpcUpgrade { get; set; }
 
+        // SP 石完美度目標值：嵌一次石會連續嵌，直至完美度達到此值（或材料／金幣不足、到上限）先停。
+        // 0＝關閉（官服，一擊一次）；實際目標會封頂於 SpPerfectionMax。
+        [Range(0, 100)]
+        public byte SpPerfectionTarget { get; set; }
+
         // 護符用完（Effect 次數耗盡）後自動補上新一件並重新穿上嘅 vnum 清單（官服留空＝唔補）。
         // 例：[4262]＝勇者祝福護符（隨機）用完會自動補一件 4262。
         public List<short> AutoRefillAmuletVNums { get; set; } = new();

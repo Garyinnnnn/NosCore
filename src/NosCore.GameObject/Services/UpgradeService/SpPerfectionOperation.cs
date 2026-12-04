@@ -5,10 +5,14 @@
 //
 
 using NosCore.Data.Enumerations.Interaction;
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using JetBrains.Annotations;
+using Microsoft.Extensions.Options;
 using NosCore.Algorithm.SpPerfectionService;
+using NosCore.Core.Configuration;
+using NosCore.Packets.ServerPackets.Shop;
 using NosCore.Core.I18N;
 using NosCore.Data.Enumerations;
 using NosCore.Data.Enumerations.Items;
@@ -37,10 +41,83 @@ public sealed class SpPerfectionOperation(
     IRandomProvider random,
     IGameLanguageLocalizer localizer,
     ISpPerfectionService spPerfectionService,
-    IItemCatalog itemCatalog)
+    IItemCatalog itemCatalog,
+    IOptions<WorldConfiguration> worldConfiguration)
     : SpecialistCardOperation(random, localizer)
 {
     private const int StatFaces = 16;
+
+    // 單次請求最多連嵌幾輪，避免成功率被調到 0 時無限迴圈。
+    private const int MaxChainRounds = 500;
+
+    // world.yml SpPerfectionTarget：0＝關閉（官服，一擊一次）；玩家按一次就連續嵌，直至完美度達標先停。
+    // 每輪都係完整一輪（扣石、扣金、骰點），只係唔使玩家逐次再按；失敗唔會毀卡，所以可安全連嵌。
+    // 嵌之前完美度已達／超過目標時照舊只做一輪。
+    public override async Task<IReadOnlyList<IPacket>> ExecuteAsync(ClientSession session, UpgradePacket packet)
+    {
+        var packets = new List<IPacket>(await base.ExecuteAsync(session, packet));
+        if (EffectiveTarget() == 0)
+        {
+            return packets;
+        }
+
+        var stop = ChainStop.None;
+        for (var round = 1; round < MaxChainRounds && (stop = CheckChain(session, packet)) == ChainStop.None; round++)
+        {
+            // 只保留最後一輪嘅關閉視窗封包。
+            packets.RemoveAll(p => p is ShopEndPacket);
+            packets.AddRange(await base.ExecuteAsync(session, packet));
+        }
+
+        if (LoadCard(session, packet)?.ItemInstance is SpecialistInstance card)
+        {
+            packets.Add(session.Character.GenerateSay(StopMessage(stop, card.SpStoneUpgrade),
+                stop == ChainStop.Reached ? SayColorType.Green : SayColorType.Yellow));
+        }
+
+        return packets;
+    }
+
+    private byte EffectiveTarget() =>
+        Math.Min(worldConfiguration.Value.SpPerfectionTarget, spPerfectionService.MaxPerfection);
+
+    private ChainStop CheckChain(ClientSession session, UpgradePacket packet)
+    {
+        if (LoadCard(session, packet)?.ItemInstance is SpecialistInstance current
+            && current.SpStoneUpgrade >= EffectiveTarget())
+        {
+            return ChainStop.Reached;
+        }
+
+        if (session.Character.InExchangeOrShop || TryReject(session, packet) is not null)
+        {
+            return ChainStop.Rejected;
+        }
+
+        var ctx = TryPrepareContext(session, packet);
+        if (ctx is null)
+        {
+            return ChainStop.Rejected;
+        }
+
+        return CanAfford(session, ctx, out _) ? ChainStop.None : ChainStop.NotAffordable;
+    }
+
+    private static string StopMessage(ChainStop stop, byte perfection) => stop switch
+    {
+        ChainStop.Reached => $"SP 石完美度已達目標，目前 {perfection}",
+        ChainStop.NotAffordable => $"金幣或完美石不足，連嵌停止，目前完美度 {perfection}",
+        ChainStop.Rejected => $"已無法繼續嵌石（已達上限或卡片不可嵌），目前完美度 {perfection}",
+        _ => $"已達單次連嵌輪數上限，目前完美度 {perfection}",
+    };
+
+    private enum ChainStop
+    {
+        None,
+        Reached,
+        NotAffordable,
+        Rejected,
+    }
 
     // The client reads the first argument as a message text and the second as a number.
     private const byte StatArgumentType = 16;

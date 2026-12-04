@@ -60,6 +60,31 @@ namespace NosCore.PacketHandlers.Tests.Command
             Assert.IsTrue(Session.LastPackets.OfType<SayPacket>().Any());
         }
         [TestMethod]
+        public async Task SetSpPerfectChangesTheTarget()
+        {
+            var handler = World.Create<SetSpPerfectPacketHandler>();
+            await handler.ExecuteAsync(new SetSpPerfectPacket { Target = 60 }, Session);
+            Assert.AreEqual((byte)60, World.WorldConfiguration.Value.SpPerfectionTarget);
+            await handler.ExecuteAsync(new SetSpPerfectPacket { Target = 0 }, Session);
+            Assert.AreEqual((byte)0, World.WorldConfiguration.Value.SpPerfectionTarget);
+        }
+
+        [TestMethod]
+        public async Task SetSpPerfectRejectsValuesAboveOneHundred()
+        {
+            await World.Create<SetSpPerfectPacketHandler>().ExecuteAsync(new SetSpPerfectPacket { Target = 101 }, Session);
+            Assert.AreEqual((byte)0, World.WorldConfiguration.Value.SpPerfectionTarget);
+        }
+
+        [TestMethod]
+        public async Task SetSpPerfectWithoutValueOnlyReports()
+        {
+            await World.Create<SetSpPerfectPacketHandler>().ExecuteAsync(new SetSpPerfectPacket(), Session);
+            Assert.AreEqual((byte)0, World.WorldConfiguration.Value.SpPerfectionTarget);
+            Assert.IsTrue(Session.LastPackets.OfType<SayPacket>().Any());
+        }
+
+        [TestMethod]
         public async Task AutoRefillAmuletAddsAndRemovesAVNum()
         {
             var handler = World.Create<AutoRefillAmuletPacketHandler>();
