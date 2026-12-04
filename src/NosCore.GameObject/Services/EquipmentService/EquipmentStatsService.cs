@@ -117,7 +117,7 @@ public sealed class EquipmentStatsService(
             && inventory.LoadBySlotAndType(EquipmentType.Sp, NoscorePocketType.Wear)?.ItemInstance
                 is SpecialistInstance specialist)
         {
-            stats = AddSpecialist(stats, specialist, ShellLevelBoost(main, secondary));
+            stats = AddSpecialist(stats, specialist, TotalSlBoost(character, main, secondary));
         }
 
         foreach (var slot in Enum.GetValues<EquipmentType>())
@@ -131,7 +131,7 @@ public sealed class EquipmentStatsService(
 
             // Effects, HP and MP come off every piece including the weapons and armour handled
             // above; only the flat stats below skip them, having already been counted.
-            bcards.AddRange(cardCatalog.GetItemBCards(piece.ItemVNum));
+            AddItemBCards(bcards, piece.Item.EquipmentSlot, cardCatalog.GetItemBCards(piece.ItemVNum) ?? []);
             if (piece.Item.EquipmentSlot is EquipmentType.Necklace or EquipmentType.Ring or EquipmentType.Bracelet)
             {
                 var options = Options(piece);
@@ -285,7 +285,116 @@ public sealed class EquipmentStatsService(
             return default;
         }
 
-        return ShellLevelBoost(Worn(character, EquipmentType.MainWeapon), Worn(character, EquipmentType.SecondaryWeapon));
+        return TotalSlBoost(character, Worn(character, EquipmentType.MainWeapon), Worn(character, EquipmentType.SecondaryWeapon));
+    }
+
+    private void AddItemBCards(List<BCardDto> bcards, EquipmentType slot, IReadOnlyList<BCardDto> itemBCards)
+    {
+        foreach (var card in itemBCards)
+        {
+            var effect = card.Effect();
+            // 裝備的 128/41（GuaranteedBuffOnOwnerOnly）與 128/42（GuaranteedBuff）會賦予穿戴者常駐 Buff 卡
+            // （如 Aw97 防具 8829..8835 的海龍儀式 Card 4310..4313），此處僅於玩家本人 Resolve 時展開其 BCards。
+            if (effect is BCardEffect.GuaranteedBuffOnOwnerOnly or BCardEffect.GuaranteedBuff && card.FirstData > 0)
+            {
+                bcards.AddRange(cardCatalog.GetCardBCards((short)card.FirstData) ?? []);
+                continue;
+            }
+
+            // 裝備上的 25/11（BuffChanceCausing）需轉譯為 OnHitBuffService 支援的觸發類型，才能在攻擊／受擊時觸發。
+            if (effect == BCardEffect.BuffChanceCausing && card.FirstData > 0 && card.SecondData > 0)
+            {
+                var mapped = MapEquipmentBuffChance(slot, card);
+                bcards.Add(new BCardDto
+                {
+                    Type = mapped.Type(),
+                    SubType = mapped.SubType(),
+                    FirstData = card.FirstData,
+                    SecondData = card.SecondData,
+                    ThirdData = card.ThirdData,
+                });
+                continue;
+            }
+
+            bcards.Add(card);
+        }
+    }
+
+    // 依裝備槽位、BUFF 第 5 欄 CastType（ThirdData：1=敵方/攻擊、2=自身/防禦、0=舊資料相容）與目標 Card 的 BuffType，
+    // 將裝備的 25/11 映射至對應的 OnHitBuff 觸發效果。
+    private BCardEffect MapEquipmentBuffChance(EquipmentType slot, BCardDto card)
+    {
+        var targetCard = cardCatalog.GetCard((short)card.SecondData);
+        var isSelfBuff = targetCard != null
+            ? targetCard.BuffType == BuffType.Good
+            : card.ThirdData == 2;
+
+        return slot switch
+        {
+            EquipmentType.MainWeapon => isSelfBuff
+                ? BCardEffect.ChanceReceivingXBuffOnAttack
+                : BCardEffect.SpecialEffects2MainWeaponCausingChance,
+            EquipmentType.SecondaryWeapon => isSelfBuff
+                ? BCardEffect.ChanceReceivingXBuffOnAttack
+                : BCardEffect.SpecialEffects2SecondaryWeaponCausingChance,
+            EquipmentType.Armor => isSelfBuff
+                ? BCardEffect.ChanceReceivingXBuffOnDefence
+                : BCardEffect.ChanceCausingXBuffOnEnemyOnDefence,
+            _ => card.ThirdData switch
+            {
+                2 => isSelfBuff
+                    ? BCardEffect.ChanceReceivingXBuffOnDefence
+                    : BCardEffect.ChanceCausingXBuffOnEnemyOnDefence,
+                1 => isSelfBuff
+                    ? BCardEffect.ChanceReceivingXBuffOnAttack
+                    : BCardEffect.ChanceCausingXBuffOnEnemyOnAttack,
+                _ => isSelfBuff
+                    ? BCardEffect.ChanceReceivingXBuffOnDefence
+                    : BCardEffect.ChanceCausingXBuffOnEnemyOnAttack,
+            },
+        };
+    }
+
+    private SpecialistLevelBoost TotalSlBoost(PlayerComponentBundle character, WearableInstance? main, WearableInstance? secondary)
+    {
+        var shell = ShellLevelBoost(main, secondary);
+        var inventory = character.InventoryService;
+        if (inventory == null)
+        {
+            return shell;
+        }
+
+        int damage = 0, defence = 0, element = 0, energy = 0;
+        foreach (var slot in Enum.GetValues<EquipmentType>())
+        {
+            var piece = inventory.LoadBySlotAndType(slot, NoscorePocketType.Wear)?.ItemInstance as WearableInstance;
+            if (piece?.Item == null)
+            {
+                continue;
+            }
+
+            // 疊加裝備橙字自帶的 SL 點數加成（BCard 102/11..42，如 Aw98 面具 8894 的 +3 屬性 SL）。
+            foreach (var card in cardCatalog.GetItemBCards(piece.ItemVNum) ?? [])
+            {
+                switch (card.Effect())
+                {
+                    case BCardEffect.IncreaseSLDamage: damage += card.FirstData; break;
+                    case BCardEffect.DecreaseSLDamage: damage -= card.FirstData; break;
+                    case BCardEffect.IncreaseSLDefence: defence += card.FirstData; break;
+                    case BCardEffect.DecreaseSLDefence: defence -= card.FirstData; break;
+                    case BCardEffect.IncreaseSLElement: element += card.FirstData; break;
+                    case BCardEffect.DecreaseSLElement: element -= card.FirstData; break;
+                    case BCardEffect.IncreaseSLHp: energy += card.FirstData; break;
+                    case BCardEffect.DecreaseSLHp: energy -= card.FirstData; break;
+                }
+            }
+        }
+
+        return new SpecialistLevelBoost(
+            Math.Max(0, shell.Attack + damage),
+            Math.Max(0, shell.Defence + defence),
+            Math.Max(0, shell.Element + element),
+            Math.Max(0, shell.HpMp + energy));
     }
 
     // 主副武器各 SL 屬性取較高值（同類不疊加），再與 SL 全屬性（同樣取主副武較高值）相加。

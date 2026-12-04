@@ -142,6 +142,8 @@ public sealed class DamageCalculator(IRandomProvider random, IMonsterLevelDamage
             baseDamage += (int)(baseDamage * upgradeBonus.GetUpgradeBonus(upgrade));
         }
 
+        monsterDefence = ApplyIgnoreDefence(attacker, monsterDefence);
+
         baseDamage -= monsterDefence;
 
         // Ranged penalty: firing at point-blank loses 15% so Archers can't cheese melee.
@@ -192,6 +194,8 @@ public sealed class DamageCalculator(IRandomProvider random, IMonsterLevelDamage
             weapon += (int)(weapon * upgradeBonus.GetUpgradeBonus(upgrade));
         }
 
+        defence = ApplyIgnoreDefence(attacker, defence);
+
         attack += weapon + PlayerFlatAttack + SkillAttackBonus(skill, context.Kind, attacker.Level) + RaceAttackBonus(attacker, defender, skill);
 
         var damage = attack - defence;
@@ -233,7 +237,7 @@ public sealed class DamageCalculator(IRandomProvider random, IMonsterLevelDamage
     // A hit that lands always does some damage: anything under 5 becomes 1 to 5.
     private DamageResult Land(CombatStats attacker, CombatStats defender, AttackKind kind, int damage, bool isCritical)
     {
-        var totalDamage = RollChanceDamageTaken(defender, kind, RollChanceDamage(attacker, ApplyRaceDamage(attacker, defender, damage)));
+        var totalDamage = RollChanceDamageTaken(defender, kind, RollChanceDamage(attacker, defender, ApplyRaceDamage(attacker, defender, damage)));
         if (defender.DamageReductionPercent > 0)
         {
             totalDamage = (int)Math.Clamp((long)totalDamage * Math.Max(0, 100 - defender.DamageReductionPercent) / 100, int.MinValue, int.MaxValue);
@@ -258,6 +262,12 @@ public sealed class DamageCalculator(IRandomProvider random, IMonsterLevelDamage
     private static int ApplyRaceDamage(CombatStats attacker, CombatStats defender, int damage)
     {
         var percent = defender.IsMapBoss ? attacker.MapBossDamagePercent : 0;
+        // BCard 200/11（對所有怪物傷害增加）僅對非玩家怪物生效。
+        if (!defender.IsPlayer)
+        {
+            percent += attacker.MonsterDamagePercent;
+        }
+
         if (attacker.RaceDamage != null && defender.Race is { } race)
         {
             foreach (var bonus in attacker.RaceDamage)
@@ -272,7 +282,7 @@ public sealed class DamageCalculator(IRandomProvider random, IMonsterLevelDamage
         return (int)Math.Clamp((long)damage * (100 + percent) / 100, int.MinValue, int.MaxValue);
     }
 
-    private int RollChanceDamage(CombatStats attacker, int damage)
+    private int RollChanceDamage(CombatStats attacker, CombatStats defender, int damage)
     {
         if (attacker.ChanceDamage == null)
         {
@@ -288,7 +298,34 @@ public sealed class DamageCalculator(IRandomProvider random, IMonsterLevelDamage
             }
         }
 
+        // BCard 114/51（降低敵人觸發機率增傷效果的傷害 %s%%）僅縮減正向的機率增傷倍率。
+        if (percent > 0 && defender.SoftCritDamageReductionPercent > 0)
+        {
+            percent = percent * Math.Max(0, 100 - defender.SoftCritDamageReductionPercent) / 100;
+        }
+
         return (int)Math.Clamp((long)damage * (100 + percent) / 100, int.MinValue, int.MaxValue);
+    }
+
+    private int ApplyIgnoreDefence(CombatStats attacker, int defence)
+    {
+        if (attacker.IgnoreDefenceChances == null || defence <= 0)
+        {
+            return defence;
+        }
+
+        var ignoredPercent = 0;
+        foreach (var effect in attacker.IgnoreDefenceChances)
+        {
+            if (effect.Chance > 0 && effect.Percent > 0 && random.NextDouble() * 100 < effect.Chance)
+            {
+                ignoredPercent += effect.Percent;
+            }
+        }
+
+        return ignoredPercent > 0
+            ? defence * Math.Max(0, 100 - ignoredPercent) / 100
+            : defence;
     }
 
     private int RollChanceDamageTaken(CombatStats defender, AttackKind kind, int damage)

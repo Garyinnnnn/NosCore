@@ -1085,5 +1085,57 @@ namespace NosCore.Parser.Tests
             Assert.AreEqual(6, restoration.HealsNpcsWithin);
             Assert.AreEqual(0, _savedItems.Single(i => i.VNum == 2126).HealsNpcsWithin);
         }
+
+        [TestMethod]
+        public async Task ItemParser_WeaponReadsCriticalRateWithoutPollutingFireResistance()
+        {
+            var content = string.Join("\n#========================================================\n",
+                CreateItemData(
+                    vnum: 8815,
+                    indexType: 0,
+                    indexSubType: 0,
+                    indexItemType: 6,
+                    equipmentSlot: (int)EquipmentType.MainWeapon,
+                    data: "99\t1350\t1650\t1050\t25\t390\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0"),
+                CreateItemData(
+                    vnum: 22003,
+                    indexType: 0,
+                    indexSubType: 2,
+                    indexItemType: 0,
+                    equipmentSlot: (int)EquipmentType.Gloves,
+                    data: "1\t20\t20\t20\t0\t16\t16\t16\t0\t16\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0"));
+            CreateTestFile(content);
+
+            var parser = new ItemParser(_itemDaoMock.Object, _bCardDaoMock.Object, NullLoggerFactory.Instance, _logLanguageMock.Object);
+            await parser.ParseAsync(_tempFolder);
+
+            var bow = _savedItems.Single(i => i.VNum == 8815);
+            Assert.AreEqual(25, bow.CriticalLuckRate);
+            Assert.AreEqual(390, bow.CriticalRate);
+            Assert.AreEqual(0, bow.FireResistance);
+
+            var gloves = _savedItems.Single(i => i.VNum == 22003);
+            Assert.AreEqual(0, gloves.CriticalRate);
+            Assert.AreEqual((16, 16, 16, 16), (gloves.FireResistance, gloves.WaterResistance, gloves.LightResistance, gloves.DarkResistance));
+        }
+
+        [TestMethod]
+        public async Task ItemParser_PreservesBuffCastTypeInThirdDataWithoutDividingByFour()
+        {
+            CreateTestFile(CreateItemData(
+                vnum: 4976,
+                indexType: 0,
+                indexSubType: 2,
+                equipmentSlot: (int)EquipmentType.Boots,
+                buff: "25\t8\t144\t0\t1\t25\t32\t1804\t0\t2\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0"));
+
+            var parser = new ItemParser(_itemDaoMock.Object, _bCardDaoMock.Object, NullLoggerFactory.Instance, _logLanguageMock.Object);
+            await parser.ParseAsync(_tempFolder);
+
+            var sleepCard = _savedBCards.Single(b => b.SecondData == 36);
+            var luxuryCard = _savedBCards.Single(b => b.SecondData == 451);
+            Assert.AreEqual(1, sleepCard.ThirdData);
+            Assert.AreEqual(2, luxuryCard.ThirdData);
+        }
     }
 }

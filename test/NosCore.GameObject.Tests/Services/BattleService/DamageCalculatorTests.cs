@@ -730,6 +730,63 @@ namespace NosCore.GameObject.Tests.Services.BattleService
             Assert.IsTrue(reduced < plain, $"SP 防禦減傷應降低實際承傷: {reduced} vs {plain}");
         }
 
+        [TestMethod]
+        public void AllMonsterDamageIncreasedAppliesToMonstersOnlyNotPlayers()
+        {
+            var calc = new DamageCalculator(Rng(doubles: new[] { 0.99, 0.99, 0.99, 0.99 }, ints: new[] { 0, 1000, 0, 1000, 0, 1000, 0, 1000 }).Object,
+                new MonsterLevelDamageService(), new UpgradeBonusService(), new DodgeChanceService());
+            var baseAttacker = StatsBuilder.Default() with { IsPlayer = true, HitRate = 999, MinHit = 1000, MaxHit = 1000 };
+            var boostedAttacker = baseAttacker with { MonsterDamagePercent = 20 };
+            var monster = StatsBuilder.Default() with { IsPlayer = false, Defence = 0, Race = MonsterRace.LowLevel };
+            var player = StatsBuilder.Default() with { IsPlayer = true, Defence = 0 };
+
+            var plainMonsterDmg = calc.Calculate(baseAttacker, monster, MeleeSkill).Damage;
+            var boostedMonsterDmg = calc.Calculate(boostedAttacker, monster, MeleeSkill).Damage;
+            var plainPlayerDmg = calc.Calculate(baseAttacker, player, MeleeSkill).Damage;
+            var boostedPlayerDmg = calc.Calculate(boostedAttacker, player, MeleeSkill).Damage;
+
+            Assert.AreEqual((int)(plainMonsterDmg * 1.2), boostedMonsterDmg);
+            Assert.AreEqual(plainPlayerDmg, boostedPlayerDmg);
+        }
+
+        [TestMethod]
+        public void EnemySoftCritDamageReducedLowersAttackerChanceDamageBonus()
+        {
+            var calc = new DamageCalculator(Rng(doubles: new[] { 0.99, 0.99, 0.01, 0.99, 0.99, 0.01 }, ints: new[] { 0, 1000, 0, 1000 }).Object,
+                new MonsterLevelDamageService(), new UpgradeBonusService(), new DodgeChanceService());
+            var attacker = StatsBuilder.Default() with
+            {
+                IsPlayer = true, HitRate = 999, MinHit = 1000, MaxHit = 1000,
+                ChanceDamage = new[] { new ChanceDamage(100, 60) },
+            };
+            var plainDefender = StatsBuilder.Default() with { IsPlayer = true, Defence = 0 };
+            var reducedDefender = plainDefender with { SoftCritDamageReductionPercent = 50 };
+
+            var fullSoftCrit = calc.Calculate(attacker, plainDefender, MeleeSkill).Damage;
+            var reducedSoftCrit = calc.Calculate(attacker, reducedDefender, MeleeSkill).Damage;
+
+            Assert.AreEqual(1624, fullSoftCrit);
+            Assert.AreEqual(1319, reducedSoftCrit);
+        }
+
+        [TestMethod]
+        public void IgnoreDefenceChanceReducesDefenderDefenceWhenTriggered()
+        {
+            var calc = new DamageCalculator(Rng(doubles: new[] { 0.99, 0.01, 0.99, 0.99, 0.99 }, ints: new[] { 0, 1000, 0, 1000 }).Object,
+                new MonsterLevelDamageService(), new UpgradeBonusService(), new DodgeChanceService());
+            var defender = StatsBuilder.Default() with { IsPlayer = false, Defence = 500 };
+            var plainAttacker = StatsBuilder.Default() with { IsPlayer = true, HitRate = 999, MinHit = 1000, MaxHit = 1000 };
+            var piercingAttacker = plainAttacker with
+            {
+                IgnoreDefenceChances = new[] { new IgnoreDefenceChance(100, 50) },
+            };
+
+            var piercingDmg = calc.Calculate(piercingAttacker, defender, MeleeSkill).Damage;
+            var plainDmg = calc.Calculate(plainAttacker, defender, MeleeSkill).Damage;
+
+            Assert.AreEqual(plainDmg + 250, piercingDmg);
+        }
+
         private static class StatsBuilder
         {
             // Sane defaults that produce a hit at parity under the cubic dodge curve

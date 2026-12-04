@@ -944,5 +944,121 @@ namespace NosCore.GameObject.Tests.Services.EquipmentService
             Assert.AreEqual(-2, combat.CriticalReceivedChance);
             Assert.AreEqual(1, combat.DamageReductionPercent);
         }
+
+        [TestMethod]
+        public void EquipmentGuaranteedBuffOnOwnerOnlyExpandsCardBCards()
+        {
+            var buffs = new Mock<IBuffService>();
+            buffs.Setup(b => b.GetActiveBuffs(It.IsAny<IAliveEntity>())).Returns(new List<BuffInstance>());
+            var cards = new List<CardDto>
+            {
+                new() { CardId = 4310, BuffType = BuffType.Good },
+            };
+            var bcards = new List<BCardDto>
+            {
+                new()
+                {
+                    ItemVNum = ArmourVnum,
+                    Type = BCardEffect.GuaranteedBuffOnOwnerOnly.Type(),
+                    SubType = BCardEffect.GuaranteedBuffOnOwnerOnly.SubType(),
+                    FirstData = 4310,
+                },
+                new()
+                {
+                    CardId = 4310,
+                    Type = BCardEffect.CriticalDamageFromCriticalDecreased.Type(),
+                    SubType = BCardEffect.CriticalDamageFromCriticalDecreased.SubType(),
+                    FirstData = 100,
+                },
+                new()
+                {
+                    CardId = 4310,
+                    Type = BCardEffect.EnemySoftCritDamageReduced.Type(),
+                    SubType = BCardEffect.EnemySoftCritDamageReduced.SubType(),
+                    FirstData = 35,
+                },
+                new()
+                {
+                    CardId = 4310,
+                    Type = BCardEffect.CountCriticalDamageTakenReduced.Type(),
+                    SubType = BCardEffect.CountCriticalDamageTakenReduced.SubType(),
+                    FirstData = 15,
+                },
+            };
+            var optionDao = new Mock<IDao<EquipmentOptionDto, Guid>>();
+            optionDao.Setup(d => d.Where(It.IsAny<Expression<Func<EquipmentOptionDto, bool>>>())).Returns(new List<EquipmentOptionDto>());
+            var service = new EquipmentStatsService(new CardCatalog(cards, bcards, new List<ItemDto>()), optionDao.Object,
+                new SpecialistCardService(new SpecialistPointService()));
+            var provider = BattleStats.Provider(buffs.Object, service);
+
+            Wear(EquipmentType.Armor, ArmourVnum);
+            var combat = provider.GetStats(_session.Character);
+
+            Assert.AreEqual(-100, combat.CriticalDamageReceived);
+            Assert.AreEqual(35, combat.SoftCritDamageReductionPercent);
+            Assert.AreEqual(-15, combat.FinalCriticalDamageTakenPercent);
+        }
+
+        [TestMethod]
+        public void EquipmentBuffChanceCausingMapsToOnHitTriggerEffects()
+        {
+            var cards = new List<CardDto>
+            {
+                new() { CardId = 4293, BuffType = BuffType.Bad },
+                new() { CardId = 4297, BuffType = BuffType.Bad },
+                new() { CardId = 4299, BuffType = BuffType.Good },
+                new() { CardId = 36, BuffType = BuffType.Bad },
+                new() { CardId = 451, BuffType = BuffType.Good },
+            };
+            var bcards = new List<BCardDto>
+            {
+                new() { ItemVNum = MainWeaponVnum, Type = BCardEffect.BuffChanceCausing.Type(), SubType = BCardEffect.BuffChanceCausing.SubType(), FirstData = 8, SecondData = 4293, ThirdData = 0 },
+                new() { ItemVNum = SecondaryWeaponVnum, Type = BCardEffect.BuffChanceCausing.Type(), SubType = BCardEffect.BuffChanceCausing.SubType(), FirstData = 8, SecondData = 4297, ThirdData = 1 },
+                new() { ItemVNum = ArmourVnum, Type = BCardEffect.BuffChanceCausing.Type(), SubType = BCardEffect.BuffChanceCausing.SubType(), FirstData = 3, SecondData = 4299, ThirdData = 0 },
+                new() { ItemVNum = HatVnum, Type = BCardEffect.BuffChanceCausing.Type(), SubType = BCardEffect.BuffChanceCausing.SubType(), FirstData = 2, SecondData = 36, ThirdData = 1 },
+                new() { ItemVNum = HatVnum, Type = BCardEffect.BuffChanceCausing.Type(), SubType = BCardEffect.BuffChanceCausing.SubType(), FirstData = 8, SecondData = 451, ThirdData = 2 },
+            };
+            var optionDao = new Mock<IDao<EquipmentOptionDto, Guid>>();
+            optionDao.Setup(d => d.Where(It.IsAny<Expression<Func<EquipmentOptionDto, bool>>>())).Returns(new List<EquipmentOptionDto>());
+            var service = new EquipmentStatsService(new CardCatalog(cards, bcards, new List<ItemDto>()), optionDao.Object,
+                new SpecialistCardService(new SpecialistPointService()));
+
+            Wear(EquipmentType.MainWeapon, MainWeaponVnum);
+            Wear(EquipmentType.SecondaryWeapon, SecondaryWeaponVnum);
+            Wear(EquipmentType.Armor, ArmourVnum);
+            Wear(EquipmentType.Hat, HatVnum);
+
+            var resolved = service.Resolve(_session.Character).BCards;
+
+            Assert.AreEqual(BCardEffect.SpecialEffects2MainWeaponCausingChance, resolved.Single(b => b.SecondData == 4293).Effect());
+            Assert.AreEqual(BCardEffect.SpecialEffects2SecondaryWeaponCausingChance, resolved.Single(b => b.SecondData == 4297).Effect());
+            Assert.AreEqual(BCardEffect.ChanceReceivingXBuffOnDefence, resolved.Single(b => b.SecondData == 4299).Effect());
+            Assert.AreEqual(BCardEffect.ChanceCausingXBuffOnEnemyOnAttack, resolved.Single(b => b.SecondData == 36).Effect());
+            Assert.AreEqual(BCardEffect.ChanceReceivingXBuffOnDefence, resolved.Single(b => b.SecondData == 451).Effect());
+        }
+
+        [TestMethod]
+        public void EquipmentSlBCardsAddToSpecialistLevelBoost()
+        {
+            var bcards = new List<BCardDto>
+            {
+                new()
+                {
+                    ItemVNum = HatVnum,
+                    Type = BCardEffect.IncreaseSLElement.Type(),
+                    SubType = BCardEffect.IncreaseSLElement.SubType(),
+                    FirstData = 3,
+                },
+            };
+            var optionDao = new Mock<IDao<EquipmentOptionDto, Guid>>();
+            optionDao.Setup(d => d.Where(It.IsAny<Expression<Func<EquipmentOptionDto, bool>>>())).Returns(new List<EquipmentOptionDto>());
+            var service = new EquipmentStatsService(new CardCatalog(new List<CardDto>(), bcards, new List<ItemDto>()), optionDao.Object,
+                new SpecialistCardService(new SpecialistPointService()));
+
+            Wear(EquipmentType.Hat, HatVnum);
+            var boost = service.ResolveShellBoost(_session.Character);
+
+            Assert.AreEqual(3, boost.Element);
+        }
     }
 }

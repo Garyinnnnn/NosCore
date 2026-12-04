@@ -286,6 +286,10 @@ public sealed class BattleStatsProvider(
                     var percent = taken.Increased ? card.SecondData : -card.SecondData;
                     (totals.ChanceDamageTaken ??= []).Add(new ChanceDamageTaken(card.FirstData, percent, taken.Kind));
                 }
+                else if (effect == BCardEffect.StealBuffIgnoreDefenceChance)
+                {
+                    (totals.IgnoreDefenceChances ??= []).Add(new IgnoreDefenceChance(card.FirstData, card.SecondData));
+                }
                 else if (CardEffects.TryGetValue(effect, out var apply))
                 {
                     apply(totals, ScaleByLevel(card, target.Level));
@@ -364,6 +368,9 @@ public sealed class BattleStatsProvider(
             ChanceDamage = totals.ChanceDamage ?? stats.ChanceDamage,
             ChanceDamageTaken = totals.ChanceDamageTaken ?? stats.ChanceDamageTaken,
             RaceAttack = totals.RaceAttack ?? stats.RaceAttack,
+            MonsterDamagePercent = stats.MonsterDamagePercent + totals.MonsterDamage,
+            SoftCritDamageReductionPercent = stats.SoftCritDamageReductionPercent + totals.SoftCritDamageReduction,
+            IgnoreDefenceChances = totals.IgnoreDefenceChances ?? stats.IgnoreDefenceChances,
         };
     }
 
@@ -403,9 +410,11 @@ public sealed class BattleStatsProvider(
         public int OnyxDragon, ForcedMovementResistance, SurroundingChance, SurroundingRadius, ExplosionRadius, ExplosionDamage, Ambush;
         public int FinalCrit, FinalCritTaken;
         public int DefencePercent;
+        public int MonsterDamage, SoftCritDamageReduction;
         public List<ChanceDamage>? ChanceDamage;
         public List<ChanceDamageTaken>? ChanceDamageTaken;
         public List<RaceAttack>? RaceAttack;
+        public List<IgnoreDefenceChance>? IgnoreDefenceChances;
     }
 
     private static readonly FrozenDictionary<BCardEffect, (AttackKind? Kind, bool Increased)> DamageTakenChances =
@@ -472,6 +481,10 @@ public sealed class BattleStatsProvider(
             [BCardEffect.CountCriticalDamageReduced] = (t, v) => t.FinalCrit -= v,
             [BCardEffect.CountCriticalDamageTakenIncreased] = (t, v) => t.FinalCritTaken += v,
             [BCardEffect.CountCriticalDamageTakenReduced] = (t, v) => t.FinalCritTaken -= v,
+            [BCardEffect.AllMonsterDamageIncreased] = (t, v) => t.MonsterDamage += v,
+            [BCardEffect.AllMonsterDamageDecreased] = (t, v) => t.MonsterDamage -= v,
+            [BCardEffect.EnemySoftCritDamageReduced] = (t, v) => t.SoftCritDamageReduction += v,
+            [BCardEffect.EnemySoftCritDamageReducedNegated] = (t, v) => t.SoftCritDamageReduction -= v,
 
             [BCardEffect.DefenceAllIncreased] = (t, v) => t.DefenceAll += v,
             [BCardEffect.DefenceAllDecreased] = (t, v) => t.DefenceAll -= v,

@@ -1311,3 +1311,5 @@ Regenerate with `NOSCORE_DAT_FOLDER=<folder> dotnet test --filter BCardVocabular
 | 131 | 32 | no | StoredDamageDealtAppliedOnExpiry |  |
 | 131 | 41 | no | WieldShadowSword |  |
 | 131 | 42 | no | WieldHolySword |  |
+| 200 | 11 | no | AllMonsterDamageIncreased |  |
+| 200 | 12 | no | AllMonsterDamageDecreased |  |

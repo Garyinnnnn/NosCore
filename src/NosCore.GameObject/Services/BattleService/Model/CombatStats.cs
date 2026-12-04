@@ -118,7 +118,16 @@ public readonly record struct CombatStats(
     int? CriticalReceivedChanceOverride = null,
     int RecoverDamageTakenAsHpPercent = 0,
     // SP 防禦里程碑減傷百分比（對近戰／遠程／魔法所受傷害生效）。
-    int DamageReductionPercent = 0);
+    int DamageReductionPercent = 0,
+    // BCard 200/11 與 200/12：對所有怪物傷害增減百分比（如發光手套 22003、發光鞋子 22004、Aw97 帽等）。
+    int MonsterDamagePercent = 0,
+    // BCard 114/51 與 114/52：降低敵人觸發機率增傷效果的傷害百分比（如 Aw97 防具 8829..8835 海龍儀式、Aw86 防具 8644..8650）。
+    int SoftCritDamageReductionPercent = 0,
+    // BCard 84/11：攻擊時依機率無視目標百分比防禦力（如 Aw90/93/99 格鬥家武器 8633、8818、8819）。
+    IReadOnlyList<IgnoreDefenceChance>? IgnoreDefenceChances = null);
+
+// Type 84 subtype 11: each hit rolls Chance percent to ignore Percent of the target's defence.
+public readonly record struct IgnoreDefenceChance(int Chance, int Percent);
 
 // Type 5 subtypes 3 and 4: each hit rolls Chance percent to change its damage by Percent.
 public readonly record struct ChanceDamage(int Chance, int Percent);

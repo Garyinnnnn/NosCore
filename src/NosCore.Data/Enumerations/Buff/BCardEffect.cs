@@ -1429,6 +1429,10 @@ namespace NosCore.Data.Enumerations.Buff
         StoredDamageTakenAppliedOnExpiry = 13131,
         StoredDamageDealtAppliedOnExpiry = 13132,
         WieldShadowSword = 13141,
-        WieldHolySword = 13142
+        WieldHolySword = 13142,
+
+        // 港服／高覺醒自訂 BCard Type 200（BCardType.CardType.Spsl）：對所有怪物傷害增減百分比（如發光手套 22003、發光鞋子 22004、Aw97 帽等）。
+        AllMonsterDamageIncreased = 20011,
+        AllMonsterDamageDecreased = 20012
     }
 }

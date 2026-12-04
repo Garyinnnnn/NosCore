@@ -280,7 +280,8 @@ namespace NosCore.Parser.Parsers
                     IsLevelDivided = value.IsLevelDivided,
                     FirstData = (short)value.Value,
                     SecondData = (short)(int.Parse(chunk["BUFF"][0][4 + 5 * i]) / 4),
-                    ThirdData = (short)(int.Parse(chunk["BUFF"][0][6 + 5 * i]) / 4)
+                    // BUFF 第 5 欄為 CastType（0=預設、1=目標敵方、2=目標自身），並非 4 倍編碼，不可除以 4（比照 CardParser）。
+                    ThirdData = (short)int.Parse(chunk["BUFF"][0][6 + 5 * i])
                 };
                 list.Add(comb);
             }
@@ -451,9 +452,10 @@ namespace NosCore.Parser.Parsers
         }
         private short ImportCriticalRate(Dictionary<string, string[][]> chunk)
         {
+            // Item.dat 武器的 DATA[5]（chunk["DATA"][0][7]）為暴擊傷害倍率，原誤寫為 ItemType.Armor 導致全部武器暴傷歸零。
             return Convert.ToInt16(ImportItemType(chunk) switch
             {
-                ItemType.Armor => chunk["DATA"][0][7],
+                ItemType.Weapon => chunk["DATA"][0][7],
                 _ => "0"
             });
         }
@@ -657,12 +659,31 @@ namespace NosCore.Parser.Parsers
         private short ImportResistance(Dictionary<string, string[][]> chunk, ElementType element)
         {
             var equipmentType = ImportEquipmentType(chunk);
+            if (equipmentType == EquipmentType.Sp)
+            {
+                return Convert.ToInt16(element switch
+                {
+                    ElementType.Fire => chunk["DATA"][0][15],
+                    ElementType.Water => chunk["DATA"][0][16],
+                    ElementType.Light => chunk["DATA"][0][17],
+                    ElementType.Dark => chunk["DATA"][0][18],
+                    _ => "0"
+                });
+            }
+
+            // 僅 Fashion（手套／鞋子／帽子／面具／時裝等）的 DATA[7,8,9,11] 為四屬性抗性；
+            // 武器 DATA[7] 為暴擊傷害倍率，不可誤讀進火抗。
+            if (ImportItemType(chunk) != ItemType.Fashion)
+            {
+                return 0;
+            }
+
             return Convert.ToInt16(element switch
             {
-                ElementType.Fire => equipmentType == EquipmentType.Sp ? chunk["DATA"][0][15] : chunk["DATA"][0][7],
-                ElementType.Light => equipmentType == EquipmentType.Sp ? chunk["DATA"][0][17] : chunk["DATA"][0][9],
-                ElementType.Water => equipmentType == EquipmentType.Sp ? chunk["DATA"][0][16] : chunk["DATA"][0][8],
-                ElementType.Dark => equipmentType == EquipmentType.Sp ? chunk["DATA"][0][18] : chunk["DATA"][0][11],
+                ElementType.Fire => chunk["DATA"][0][7],
+                ElementType.Light => chunk["DATA"][0][9],
+                ElementType.Water => chunk["DATA"][0][8],
+                ElementType.Dark => chunk["DATA"][0][11],
                 _ => "0"
             });
         }
