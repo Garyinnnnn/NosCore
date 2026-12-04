@@ -234,6 +234,11 @@ public sealed class DamageCalculator(IRandomProvider random, IMonsterLevelDamage
     private DamageResult Land(CombatStats attacker, CombatStats defender, AttackKind kind, int damage, bool isCritical)
     {
         var totalDamage = RollChanceDamageTaken(defender, kind, RollChanceDamage(attacker, ApplyRaceDamage(attacker, defender, damage)));
+        if (defender.DamageReductionPercent > 0)
+        {
+            totalDamage = (int)Math.Clamp((long)totalDamage * Math.Max(0, 100 - defender.DamageReductionPercent) / 100, int.MinValue, int.MaxValue);
+        }
+
         if (isCritical)
         {
             totalDamage = totalDamage * (100 + attacker.FinalCriticalDamagePercent + defender.FinalCriticalDamageTakenPercent) / 100;

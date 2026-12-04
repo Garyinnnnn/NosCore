@@ -229,6 +229,10 @@ public sealed class EquipmentStatsService(
         var hitRate = Sum(specialist.HitRate, item?.HitRate) + points.HitRate;
         var criticalChance = Sum(specialist.CriticalLuckRate, item?.CriticalLuckRate) + points.CriticalChance;
         var criticalRate = Sum(specialist.CriticalRate, item?.CriticalRate) + points.CriticalRate;
+        // 未配戴精靈時以變身 SP 卡本身屬性作為攻擊屬性，避免 Element 維持 Neutral 導致屬性傷害與 SL 屬性加成歸零。
+        var element = stats.Element != ElementType.Neutral
+            ? stats.Element
+            : item?.Element ?? ElementType.Neutral;
         return stats with
         {
             MinHit = stats.MinHit + minHit,
@@ -257,11 +261,15 @@ public sealed class EquipmentStatsService(
                 + specialist.SpLight + points.Resistance,
             DarkResistance = stats.DarkResistance + Sum(specialist.DarkResistance, item?.DarkResistance)
                 + specialist.SpDark + points.Resistance,
+            Element = element,
             SpecialistElementRate = stats.SpecialistElementRate
                 + Sum(specialist.ElementRate, item?.ElementRate) + specialist.SpElement + points.ElementRate,
             Hp = stats.Hp + points.Hp,
             Mp = stats.Mp + points.Mp,
             SpecialistHpMpPercent = points.HpMpPercent,
+            // 補回 SP 防禦／能量里程碑的降被爆率與減傷百分比，讓 SL 防禦／SL 能量／SL 全屬性實際進入戰鬥計算。
+            SpecialistCriticalDodge = stats.SpecialistCriticalDodge + points.CriticalDodge,
+            SpecialistDamageReductionPercent = stats.SpecialistDamageReductionPercent + points.DamageReduction,
         };
     }
 

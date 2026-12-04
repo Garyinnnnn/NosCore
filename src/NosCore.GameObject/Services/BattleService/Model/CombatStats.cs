@@ -116,7 +116,9 @@ public readonly record struct CombatStats(
     // 0 is "never" and outweighs the other side's override.
     int? CriticalChanceOverride = null,
     int? CriticalReceivedChanceOverride = null,
-    int RecoverDamageTakenAsHpPercent = 0);
+    int RecoverDamageTakenAsHpPercent = 0,
+    // SP 防禦里程碑減傷百分比（對近戰／遠程／魔法所受傷害生效）。
+    int DamageReductionPercent = 0);
 
 // Type 5 subtypes 3 and 4: each hit rolls Chance percent to change its damage by Percent.
 public readonly record struct ChanceDamage(int Chance, int Percent);

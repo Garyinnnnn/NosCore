@@ -24,7 +24,7 @@ namespace NosCore.GameObject.Messaging.Handlers.UseItem
     // A shell dropped on a weapon or armour copies its options onto it and binds it.
     [UsedImplicitly]
     public sealed class ShellHandler(IShellOptionService shellOptionService, IRandomProvider random,
-        IBattleStatsProvider battleStatsProvider)
+        IBattleStatsProvider battleStatsProvider, IVitalityService vitalityService)
     {
         private const byte WeaponShell = 0;
         private const double ReplaceChance = 0.5;
@@ -99,6 +99,8 @@ namespace NosCore.GameObject.Messaging.Handlers.UseItem
             await SendAsync(evt, replacing ? Game18NConstString.OptionChanged : Game18NConstString.OptionHasBeenAdded);
             if (targetType.ToNoscorePocketType() == NoscorePocketType.Wear)
             {
+                // 穿戴中裝備更換貝殼可能改變 SL 能量／屬性／攻防里程碑的 MaxHP／MaxMP，須即時同步。
+                await vitalityService.RefreshAndNotifyAsync(character);
                 await session.SendPacketAsync(character.GenerateSc(battleStatsProvider));
             }
         }

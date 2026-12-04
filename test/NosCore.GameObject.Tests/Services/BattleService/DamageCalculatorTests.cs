@@ -715,6 +715,21 @@ namespace NosCore.GameObject.Tests.Services.BattleService
             Assert.AreNotEqual(SuPacketHitMode.Miss, calc.Calculate(monster, defender, MagicSkill).HitMode);
         }
 
+        [TestMethod]
+        public void SpecialistDamageReductionLowersIncomingDamage()
+        {
+            var calc = new DamageCalculator(Rng(doubles: new[] { 0.99, 0.99, 0.99, 0.99 }, ints: new[] { 1000, 1000 }).Object,
+                new MonsterLevelDamageService(), new UpgradeBonusService(), new DodgeChanceService());
+            var attacker = StatsBuilder.Default() with { IsPlayer = false, HitRate = 999, MinHit = 1000, MaxHit = 1000 };
+            var plainDefender = StatsBuilder.Default() with { IsPlayer = true, Defence = 0 };
+            var reducedDefender = plainDefender with { DamageReductionPercent = 5 };
+
+            var plain = calc.Calculate(attacker, plainDefender, MeleeSkill).Damage;
+            var reduced = calc.Calculate(attacker, reducedDefender, MeleeSkill).Damage;
+
+            Assert.IsTrue(reduced < plain, $"SP 防禦減傷應降低實際承傷: {reduced} vs {plain}");
+        }
+
         private static class StatsBuilder
         {
             // Sane defaults that produce a hit at parity under the cubic dodge curve

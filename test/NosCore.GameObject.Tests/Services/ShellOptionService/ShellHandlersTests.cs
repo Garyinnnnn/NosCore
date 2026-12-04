@@ -37,6 +37,7 @@ namespace NosCore.GameObject.Tests.Services.ShellOptionService
         private InventoryItemInstance _shell;
         private InventoryItemInstance _equipment;
         private InventoryItemInstance _consumable;
+        private Mock<IVitalityService> _vitality;
 
         [TestInitialize]
         public async Task SetupAsync()
@@ -45,6 +46,7 @@ namespace NosCore.GameObject.Tests.Services.ShellOptionService
             _session = await World.CreateSessionAsync();
             _bench = new ShellTestBench();
             _bench.Random.Setup(r => r.NextDouble()).Returns(0d);
+            _vitality = new Mock<IVitalityService>();
         }
 
         [TestMethod]
@@ -152,6 +154,7 @@ namespace NosCore.GameObject.Tests.Services.ShellOptionService
                 .WhenAsync(DroppingTheShellWithMode_, (short)1)
                 .Then(TheEquipmentShouldHave_Options, 1)
                 .And(Message_ShouldBeSent, Game18NConstString.OptionHasBeenAdded)
+                .And(VitalityShouldBeRefreshed)
                 .ExecuteAsync();
         }
 
@@ -245,6 +248,20 @@ namespace NosCore.GameObject.Tests.Services.ShellOptionService
                 .ExecuteAsync();
         }
 
+        [TestMethod]
+        public async Task TheMagicEraserOnWornWeaponRefreshesVitality()
+        {
+            await new Spec("The Magic Eraser on a worn weapon refreshes vitality after clearing options")
+                .Given(A_OfRarity_AndLevel_, ItemType.Weapon, (short)5, (byte)70)
+                .And(TheEquipmentIsWorn)
+                .And(TheEquipmentHasTwoOptions)
+                .And(AMagicEraser)
+                .WhenAsync(DroppingTheEraser)
+                .Then(TheEquipmentShouldHave_Options, 0)
+                .And(VitalityShouldBeRefreshed)
+                .ExecuteAsync();
+        }
+
         private void AWeaponShellOfRarity_(short rare) =>
             _shell = ShellTestBench.Shell(_session, 2, 0, ShellType.Full, rare, 60);
 
@@ -278,11 +295,11 @@ namespace NosCore.GameObject.Tests.Services.ShellOptionService
                 }));
 
         private Task DroppingTheShellWithMode_(short mode) =>
-            new ShellHandler(_bench.Service, _bench.Random.Object, new Mock<IBattleStatsProvider>().Object)
+            new ShellHandler(_bench.Service, _bench.Random.Object, new Mock<IBattleStatsProvider>().Object, _vitality.Object)
                 .Handle(new ItemUsedEvent(_session, _shell, Use(PocketType.Equipment, _shell.Slot, mode, _equipment)));
 
         private Task DroppingTheEraser() =>
-            new MagicEraserHandler(_bench.Service, new Mock<IBattleStatsProvider>().Object)
+            new MagicEraserHandler(_bench.Service, new Mock<IBattleStatsProvider>().Object, _vitality.Object)
                 .Handle(new ItemUsedEvent(_session, _consumable, Use(PocketType.Main, _consumable.Slot, 0, _equipment)));
 
         private UseItemPacket Use(PocketType type, short slot, short mode, InventoryItemInstance? target = null) => new()
@@ -334,5 +351,11 @@ namespace NosCore.GameObject.Tests.Services.ShellOptionService
 
         private void Message_ShouldBeSent(Game18NConstString message) =>
             Assert.IsTrue(_session.LastPackets.OfType<MsgiPacket>().Any(m => m.Message == message));
+
+        private void VitalityShouldBeRefreshed()
+        {
+            var character = _session.Character;
+            _vitality.Verify(v => v.RefreshAndNotifyAsync(character), Times.Once);
+        }
     }
 }

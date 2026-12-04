@@ -68,7 +68,9 @@ public readonly record struct EquipmentStats(
     int MpRecoveryWhileRestingPercent = 0,
     int NaturalMpRecoveryPercent = 0,
     int RecoverDamageTakenAsHpPercent = 0,
-    BattleService.Model.ShellDebuffResistance DebuffResistance = default)
+    BattleService.Model.ShellDebuffResistance DebuffResistance = default,
+    int SpecialistCriticalDodge = 0,
+    int SpecialistDamageReductionPercent = 0)
 {
     public static EquipmentStats None => new() { BCards = System.Array.Empty<BCardDto>() };
 }

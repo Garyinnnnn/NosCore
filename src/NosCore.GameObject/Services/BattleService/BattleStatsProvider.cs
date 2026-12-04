@@ -97,6 +97,8 @@ public sealed class BattleStatsProvider(
             MapBossDamagePercent = gear.MapBossDamagePercent,
             PvpShell = gear.PvpShell,
             RecoverDamageTakenAsHpPercent = gear.RecoverDamageTakenAsHpPercent,
+            CriticalReceivedChance = stats.CriticalReceivedChance - gear.SpecialistCriticalDodge,
+            DamageReductionPercent = stats.DamageReductionPercent + gear.SpecialistDamageReductionPercent,
         };
 
     private CombatStats ResolveBaseStats(IAliveEntity entity) => entity switch

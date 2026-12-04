@@ -21,7 +21,8 @@ namespace NosCore.GameObject.Messaging.Handlers.UseItem
 {
     // Dropped on a weapon or armour, removes every shell option from it.
     [UsedImplicitly]
-    public sealed class MagicEraserHandler(IShellOptionService shellOptionService, IBattleStatsProvider battleStatsProvider)
+    public sealed class MagicEraserHandler(IShellOptionService shellOptionService, IBattleStatsProvider battleStatsProvider,
+        IVitalityService vitalityService)
     {
         [UsedImplicitly]
         public async Task Handle(ItemUsedEvent evt)
@@ -60,6 +61,8 @@ namespace NosCore.GameObject.Messaging.Handlers.UseItem
             await SendAsync(evt, Game18NConstString.AllOptionsRemoved);
             if (targetType.ToNoscorePocketType() == NoscorePocketType.Wear)
             {
+                // 清除穿戴中裝備貝殼後同步重算 MaxHP／MaxMP，避免 SL 能量／里程碑殘留舊上限。
+                await vitalityService.RefreshAndNotifyAsync(character);
                 await session.SendPacketAsync(character.GenerateSc(battleStatsProvider));
             }
         }

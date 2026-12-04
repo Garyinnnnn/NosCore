@@ -4,7 +4,10 @@
 // |_|\__|\__/ |___/ \__/\__/|_|_\___|
 //
 
+using NosCore.Algorithm.DodgeChanceService;
+using NosCore.Algorithm.MonsterLevelDamageService;
 using NosCore.Algorithm.RarityPointService;
+using NosCore.Algorithm.UpgradeBonusService;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -13,6 +16,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NosCore.Data.Enumerations;
+using NosCore.Data.Enumerations.Battle;
 using NosCore.Data.Enumerations.Items;
 using NosCore.Data.Enumerations.Map;
 using NosCore.Data.StaticEntities;
@@ -57,6 +61,7 @@ namespace NosCore.GameObject.Tests.Services.EquipmentService
         private const short SpecialistVnum = 906;
         private const short NecklaceVnum = 907;
         private const short WingSkinVnum = 908;
+        private const short LightSpecialistVnum = 909;
 
         private static readonly List<ItemDto> Catalog = new()
         {
@@ -107,6 +112,11 @@ namespace NosCore.GameObject.Tests.Services.EquipmentService
             {
                 VNum = WingSkinVnum, Type = NoscorePocketType.Equipment, ItemType = ItemType.Fashion,
                 EquipmentSlot = EquipmentType.WingSkin
+            },
+            new Item
+            {
+                VNum = LightSpecialistVnum, Type = NoscorePocketType.Equipment, ItemType = ItemType.Specialist,
+                EquipmentSlot = EquipmentType.Sp, Element = ElementType.Light, LightResistance = 13
             },
         };
 
@@ -807,6 +817,94 @@ namespace NosCore.GameObject.Tests.Services.EquipmentService
             Assert.AreEqual(55, stats.RecoverDamageTakenAsHpPercent);
             Assert.AreEqual(45, stats.DebuffResistance.AllNegativeEffects);
             Assert.AreEqual(40, stats.DebuffResistance.AllBleeding);
+        }
+
+        [TestMethod]
+        public void TransformedSpecialistProvidesElementWithoutFairySoSlElementDealsDamage()
+        {
+            var buffs = new Mock<IBuffService>();
+            buffs.Setup(b => b.GetActiveBuffs(It.IsAny<IAliveEntity>())).Returns(new List<BuffInstance>());
+            var provider = BattleStats.Provider(buffs.Object, _service);
+
+            var card = (SpecialistInstance)_items.Create(LightSpecialistVnum, 1);
+            card.SlElement = 2;
+            _session.Character.InventoryService.AddItemToPocket(
+                InventoryItemInstance.Create(card, _session.Character.CharacterId),
+                NoscorePocketType.Wear, (short)EquipmentType.Sp);
+            var weapon = Wear(EquipmentType.MainWeapon, MainWeaponVnum);
+            _session.Character.UseSp = true;
+
+            var random = new Mock<IRandomProvider>();
+            random.Setup(r => r.NextDouble()).Returns(0.99);
+            random.Setup(r => r.Next(It.IsAny<int>(), It.IsAny<int>())).Returns((int min, int _) => min);
+            var calculator = new DamageCalculator(random.Object, new MonsterLevelDamageService(),
+                new UpgradeBonusService(), new DodgeChanceService());
+            var defender = new CombatStats(
+                Level: 1, HeroLevel: 0, Class: CharacterClassType.Adventurer, Morale: 1,
+                MinHit: 1, MaxHit: 1, HitRate: 1, CriticalChance: 0, CriticalRate: 0, MeleeUpgrade: 0,
+                MinDistance: 1, MaxDistance: 1, DistanceRate: 1, DistanceCriticalChance: 0, DistanceCriticalRate: 0, RangedUpgrade: 0,
+                Element: (byte)ElementType.Dark, ElementRate: 0, ElementRateSp: 0,
+                Defence: 0, DefenceRate: 0, DistanceDefence: 0, DistanceDefenceRate: 0, MagicDefence: 0,
+                DefenceDodge: 0, DistanceDefenceDodge: 0, DefenceUpgrade: 0,
+                FireResistance: 0, WaterResistance: 0, LightResistance: 0, DarkResistance: 0);
+            var lightSkill = new SkillInfo(
+                SkillVnum: 922, CastId: 0, Cooldown: 0, AttackAnimation: 0, CastEffect: 0, Effect: 0,
+                Type: 1, HitType: TargetHitType.SingleTargetHit, Range: 10, TargetRange: 0,
+                TargetType: 0, Element: (byte)ElementType.Light, Duration: 0, MpCost: 0,
+                BCards: Array.Empty<BCardDto>());
+
+            var withoutStats = provider.GetStats(_session.Character);
+            var withoutDamage = calculator.Calculate(withoutStats, defender, lightSkill).Damage;
+
+            ((WearableInstance)weapon).EquipmentOptions = null;
+            AddOption(weapon, WeaponShellOptionType.IncreasedSlElement, 17);
+
+            var withStats = provider.GetStats(_session.Character);
+            var withDamage = calculator.Calculate(withStats, defender, lightSkill).Damage;
+
+            Assert.AreEqual((byte)ElementType.Light, withStats.Element);
+            Assert.IsFalse(_service.Resolve(_session.Character).FairyWorn);
+            Assert.IsTrue(withStats.ElementRateSp > withoutStats.ElementRateSp);
+            Assert.IsTrue(withDamage > withoutDamage,
+                $"SL 屬性殼效在無精靈變身時應提高光屬技能傷害: {withDamage} vs {withoutDamage}");
+        }
+
+        [TestMethod]
+        public void WornFairyElementTakesPrecedenceOverSpecialistElement()
+        {
+            Wear(EquipmentType.Fairy, FairyVnum);
+            var card = (SpecialistInstance)_items.Create(LightSpecialistVnum, 1);
+            _session.Character.InventoryService.AddItemToPocket(
+                InventoryItemInstance.Create(card, _session.Character.CharacterId),
+                NoscorePocketType.Wear, (short)EquipmentType.Sp);
+            _session.Character.UseSp = true;
+
+            var stats = _service.Resolve(_session.Character);
+
+            Assert.AreEqual(ElementType.Fire, stats.Element);
+            Assert.IsTrue(stats.FairyWorn);
+        }
+
+        [TestMethod]
+        public void SlDefenceShellMilestonesApplyCriticalDodgeAndDamageReduction()
+        {
+            var buffs = new Mock<IBuffService>();
+            buffs.Setup(b => b.GetActiveBuffs(It.IsAny<IAliveEntity>())).Returns(new List<BuffInstance>());
+            var provider = BattleStats.Provider(buffs.Object, _service);
+
+            WearSpecialist();
+            var weapon = Wear(EquipmentType.MainWeapon, MainWeaponVnum);
+            AddOption(weapon, WeaponShellOptionType.IncreasedSlDefence, 10);
+            AddOption(weapon, WeaponShellOptionType.IncreasedSlAll, 10);
+            _session.Character.UseSp = true;
+
+            var gear = _service.Resolve(_session.Character);
+            var combat = provider.GetStats(_session.Character);
+
+            Assert.AreEqual(2, gear.SpecialistCriticalDodge);
+            Assert.AreEqual(1, gear.SpecialistDamageReductionPercent);
+            Assert.AreEqual(-2, combat.CriticalReceivedChance);
+            Assert.AreEqual(1, combat.DamageReductionPercent);
         }
     }
 }
