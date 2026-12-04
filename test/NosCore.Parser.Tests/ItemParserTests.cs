@@ -307,6 +307,10 @@ namespace NosCore.Parser.Tests
         [DataRow((short)1364, MaterialType.HigherSpProtectionScroll)]
         [DataRow((short)2516, MaterialType.SmallObsidianOfCompletion)]
         [DataRow((short)2521, MaterialType.TopazOfCompletion)]
+        [DataRow((short)2624, MaterialType.OrcHeroJewel)]
+        [DataRow((short)2662, MaterialType.AncientMagicDragonCrystal)]
+        [DataRow((short)13258, MaterialType.RichEnergySource)]
+        [DataRow((short)13793, MaterialType.PolishedDimensiolith)]
         [DataRow((short)1012, MaterialType.SeedOfPower)]
         [DataRow((short)1, MaterialType.None)]
         public async Task ItemParser_MarksTheUpgradeMaterials(short vnum, MaterialType expected)
@@ -346,18 +350,32 @@ namespace NosCore.Parser.Tests
         }
 
         [TestMethod]
-        [DataRow(2, MaterialType.SmallRubyOfCompletion)]
-        [DataRow(14, MaterialType.SmallSapphireOfCompletion)]
-        [DataRow(25, MaterialType.ObsidianOfCompletion)]
-        [DataRow(26, MaterialType.TopazOfCompletion)]
-        [DataRow(1, MaterialType.None)]
-        public async Task ItemParser_GivesEachSpecialistItsPerfectionStone(int look, MaterialType expected)
+        [DataRow(2, 0, MaterialType.SmallRubyOfCompletion)]
+        [DataRow(14, 0, MaterialType.SmallSapphireOfCompletion)]
+        [DataRow(25, 0, MaterialType.ObsidianOfCompletion)]
+        [DataRow(26, 0, MaterialType.TopazOfCompletion)]
+        [DataRow(29, 0, MaterialType.SmallRubyOfCompletion)]
+        [DataRow(31, 4, MaterialType.SmallSapphireOfCompletion)]
+        [DataRow(33, 4, MaterialType.SmallTopazOfCompletion)]
+        [DataRow(34, 4, MaterialType.SmallObsidianOfCompletion)]
+        [DataRow(39, 4, MaterialType.OrcHeroJewel)]
+        [DataRow(42, 4, MaterialType.OrcHeroJewel)]
+        [DataRow(45, 0, MaterialType.AncientMagicDragonCrystal)]
+        [DataRow(48, 0, MaterialType.AncientMagicDragonCrystal)]
+        [DataRow(51, 8, MaterialType.RichEnergySource)]
+        [DataRow(54, 8, MaterialType.RichEnergySource)]
+        [DataRow(55, 8, MaterialType.PolishedDimensiolith)]
+        [DataRow(58, 8, MaterialType.PolishedDimensiolith)]
+        [DataRow(1, 0, MaterialType.None)]
+        [DataRow(8, 0, MaterialType.None)]
+        public async Task ItemParser_GivesEachSpecialistItsPerfectionStone(int look, int indexType, MaterialType expected)
         {
-            CreateTestFile(CreateItemData(vnum: 901, indexSubType: 4, equipmentSlot: 12, look: look));
+            CreateTestFile(CreateItemData(vnum: 901, indexType: indexType, indexSubType: 4, equipmentSlot: 12, look: look));
 
             var parser = new ItemParser(_itemDaoMock.Object, _bCardDaoMock.Object, NullLoggerFactory.Instance, _logLanguageMock.Object);
             await parser.ParseAsync(_tempFolder);
 
+            Assert.AreEqual(NoscorePocketType.Equipment, _savedItems.Single().Type);
             Assert.AreEqual(ItemType.Specialist, _savedItems.Single().ItemType);
             Assert.AreEqual(expected, _savedItems.Single().PerfectionMaterial);
         }

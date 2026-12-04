@@ -40,5 +40,10 @@ namespace NosCore.Data.Enumerations.Items
         SeedOfPower = 28,
         Saver = 29,
         GillionStone = 30,
+        // 9–12 轉 SP 完美石（依客戶端查表：2624 / 2662 / 13258 / 13793）
+        OrcHeroJewel = 31,
+        AncientMagicDragonCrystal = 32,
+        RichEnergySource = 33,
+        PolishedDimensiolith = 34,
     }
 }

@@ -266,11 +266,32 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
             Assert.IsFalse(_result.OfType<SayPacket>().Any());
         }
 
-        private void PlaceCard(MaterialType stone, byte perfection)
+        [TestMethod]
+        [DataRow((short)4581, MaterialType.OrcHeroJewel, NoscorePocketType.Etc, PocketType.Specialist)]
+        [DataRow((short)8521, MaterialType.AncientMagicDragonCrystal, NoscorePocketType.Etc, PocketType.Equipment)]
+        [DataRow((short)8712, MaterialType.RichEnergySource, NoscorePocketType.Main, PocketType.Specialist)]
+        [DataRow((short)8889, MaterialType.PolishedDimensiolith, NoscorePocketType.Etc, PocketType.Equipment)]
+        public async Task Sp9ThroughSp12CardsCanBePerfectedWithTheirOwnStones(
+            short cardVNum, MaterialType stone, NoscorePocketType stonePocket, PocketType cardPocket)
+        {
+            PlaceCard(stone, perfection: 0, vnum: cardVNum, pocket: (NoscorePocketType)cardPocket);
+            var stoneVNum = UpgradeMaterials.VNum(stone);
+            AddStones(stoneVNum, stonePocket);
+            Roll(0.0);
+
+            await PerfectAsync(cardPocket);
+
+            Assert.AreEqual((byte)1, _card.SpStoneUpgrade);
+            Assert.AreEqual(100 - 1, Count(stoneVNum));
+            Assert.AreEqual(Game18NConstString.PerfectingSpecialistSuccessful, Msgi().Message);
+        }
+
+        private void PlaceCard(MaterialType stone, byte perfection, short vnum = 901,
+            NoscorePocketType pocket = NoscorePocketType.Equipment)
         {
             _card = new SpecialistInstance(new Item
             {
-                VNum = 901, Type = NoscorePocketType.Equipment, ItemType = ItemType.Specialist,
+                VNum = vnum, Type = NoscorePocketType.Equipment, ItemType = ItemType.Specialist,
                 EquipmentSlot = EquipmentType.Sp, PerfectionMaterial = stone,
             })
             {
@@ -280,27 +301,27 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
             };
             var inst = InventoryItemInstance.Create(_card, _session.Character.CharacterId);
             inst.Slot = 0;
-            inst.Type = NoscorePocketType.Equipment;
+            inst.Type = pocket;
             _session.Character.InventoryService[inst.ItemInstanceId] = inst;
         }
 
-        private void AddStones(short vnum)
+        private void AddStones(short vnum, NoscorePocketType pocket = NoscorePocketType.Etc)
         {
             var inst = InventoryItemInstance.Create(
-                new ItemInstance(new Item { VNum = vnum, Type = NoscorePocketType.Etc }) { Amount = 100 },
+                new ItemInstance(new Item { VNum = vnum, Type = pocket }) { Amount = 100 },
                 _session.Character.CharacterId);
             inst.Slot = 0;
-            inst.Type = NoscorePocketType.Etc;
+            inst.Type = pocket;
             _session.Character.InventoryService[inst.ItemInstanceId] = inst;
         }
 
         private void Roll(double value) => _random.Setup(r => r.NextDouble()).Returns(value);
 
-        private async Task PerfectAsync() =>
+        private async Task PerfectAsync(PocketType cardPocket = PocketType.Equipment) =>
             _result = await _operation.ExecuteAsync(_session, new UpgradePacket
             {
                 UpgradeType = _operation.Kind,
-                InventoryType = PocketType.Equipment,
+                InventoryType = cardPocket,
                 Slot = 0,
             });
 

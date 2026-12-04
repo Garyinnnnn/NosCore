@@ -17,7 +17,7 @@ partial class NosCoreContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261203132304_AddLegendaryAwakeningAmuletEffect";
+    public override string LastMigrationId => "20261204123000_AddSp9ToSp12PerfectionMaterials";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -55,7 +55,7 @@ partial class NosCoreContextModelSnapshot : ModelSnapshot
         NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "map_type", new[] { "normal", "time_space", "miniland", "raid", "arena", "land_of_death", "act4", "radikun_beach", "act4raid", "act4ship" });
         NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "map_type_type", new[] { "act1", "act2", "act3", "act4", "act42", "act51", "act52", "act61", "act62", "act61a", "act61d", "comet_plain", "mine1", "mine2", "meadow_of_mine", "sunny_plain", "fernon", "fernon_f", "cliff", "land_of_the_dead", "act32", "cleft_of_darkness", "citadel_angel", "citadel_demon", "oasis" });
         NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "mate_type", new[] { "partner", "pet" });
-        NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "material_type", new[] { "none", "cella_powder", "soul_gem", "complete_soul_gem", "dimensional_force", "dimensiolith_shard", "equipment_protection_scroll", "golden_equipment_protection_scroll", "angels_feather", "full_moon_crystal", "green_soul", "red_soul", "blue_soul", "dragon_skin", "dragon_blood", "dragon_heart", "dragon_gem", "lower_sp_protection_scroll", "higher_sp_protection_scroll", "river_sand", "small_ruby_of_completion", "small_sapphire_of_completion", "small_obsidian_of_completion", "small_topaz_of_completion", "ruby_of_completion", "sapphire_of_completion", "obsidian_of_completion", "topaz_of_completion", "seed_of_power", "saver", "gillion_stone" });
+        NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "material_type", new[] { "none", "cella_powder", "soul_gem", "complete_soul_gem", "dimensional_force", "dimensiolith_shard", "equipment_protection_scroll", "golden_equipment_protection_scroll", "angels_feather", "full_moon_crystal", "green_soul", "red_soul", "blue_soul", "dragon_skin", "dragon_blood", "dragon_heart", "dragon_gem", "lower_sp_protection_scroll", "higher_sp_protection_scroll", "river_sand", "small_ruby_of_completion", "small_sapphire_of_completion", "small_obsidian_of_completion", "small_topaz_of_completion", "ruby_of_completion", "sapphire_of_completion", "obsidian_of_completion", "topaz_of_completion", "seed_of_power", "saver", "gillion_stone", "orc_hero_jewel", "ancient_magic_dragon_crystal", "rich_energy_source", "polished_dimensiolith" });
         NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "minigame_type", new[] { "quarry", "sawmill", "firing_range", "fishpond", "typewriter", "memory_table" });
         NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "miniland_state", new[] { "open", "private", "lock" });
         NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "monster_role", new[] { "none", "onyx_dragon", "faction_guardian" });

@@ -865,6 +865,11 @@ namespace NosCore.Parser.Parsers
                 2519 => MaterialType.SapphireOfCompletion,
                 2520 => MaterialType.ObsidianOfCompletion,
                 2521 => MaterialType.TopazOfCompletion,
+                // 9–12 轉 SP 完美石（獸人英雄寶石／古龍魔力寶石／高度集中的能源／Polished Dimensiolith）
+                2624 => MaterialType.OrcHeroJewel,
+                2662 => MaterialType.AncientMagicDragonCrystal,
+                13258 => MaterialType.RichEnergySource,
+                13793 => MaterialType.PolishedDimensiolith,
                 1012 => MaterialType.SeedOfPower,
                 1211 => MaterialType.Saver,
                 _ => MaterialType.None,
@@ -879,18 +884,22 @@ namespace NosCore.Parser.Parsers
                 _ => (MinigameType)((byte)item.EquipmentSlot / 3),
             };
 
-            // Each stone's description names the cards it perfects. None names Jajamaru or Chicken,
-            // so their stones are unconfirmed.
+            // 依客戶端完美度查表補齊武僧 SP1–4（Morph 29/31/33/34）與 SP9–12（Morph 39–42/45–48/51–54/55–58）；
+            // 吱喳雞（Morph 8）客戶端查表回 0、不允許嵌石，故排除。
             item.PerfectionMaterial = item.ItemType != ItemType.Specialist ? MaterialType.None : item.Morph switch
             {
-                2 or 6 or 9 or 12 => MaterialType.SmallRubyOfCompletion,
-                3 or 4 or 14 => MaterialType.SmallSapphireOfCompletion,
-                5 or 11 or 15 => MaterialType.SmallObsidianOfCompletion,
-                7 or 8 or 10 or 13 => MaterialType.SmallTopazOfCompletion,
+                2 or 6 or 9 or 12 or 29 => MaterialType.SmallRubyOfCompletion,
+                3 or 4 or 14 or 31 => MaterialType.SmallSapphireOfCompletion,
+                5 or 11 or 15 or 34 => MaterialType.SmallObsidianOfCompletion,
+                7 or 10 or 13 or 33 => MaterialType.SmallTopazOfCompletion,
                 17 or 18 or 19 => MaterialType.RubyOfCompletion,
                 20 or 21 or 22 => MaterialType.SapphireOfCompletion,
                 23 or 24 or 25 => MaterialType.ObsidianOfCompletion,
                 26 or 27 or 28 => MaterialType.TopazOfCompletion,
+                39 or 40 or 41 or 42 => MaterialType.OrcHeroJewel,
+                45 or 46 or 47 or 48 => MaterialType.AncientMagicDragonCrystal,
+                51 or 52 or 53 or 54 => MaterialType.RichEnergySource,
+                55 or 56 or 57 or 58 => MaterialType.PolishedDimensiolith,
                 _ => MaterialType.None,
             };
 
