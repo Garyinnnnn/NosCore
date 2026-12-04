@@ -124,7 +124,14 @@ public readonly record struct CombatStats(
     // BCard 114/51 與 114/52：降低敵人觸發機率增傷效果的傷害百分比（如 Aw97 防具 8829..8835 海龍儀式、Aw86 防具 8644..8650）。
     int SoftCritDamageReductionPercent = 0,
     // BCard 84/11：攻擊時依機率無視目標百分比防禦力（如 Aw90/93/99 格鬥家武器 8633、8818、8819）。
-    IReadOnlyList<IgnoreDefenceChance>? IgnoreDefenceChances = null);
+    IReadOnlyList<IgnoreDefenceChance>? IgnoreDefenceChances = null,
+    // BCard 7/11..52 與 8/21..52（裝備／貝殼／Buff／被動）提供的固定屬性攻擊力，不混入百分比 ElementRate。
+    int ElementPower = 0,
+    // BCard 15/11..42：受擊者承受傷害增減百分比（正值增傷、負值減傷，如 Aw90/99 武器 Debuff 與減傷防具／Buff）。
+    int DamageTakenAllPercent = 0,
+    int DamageTakenMeleePercent = 0,
+    int DamageTakenRangedPercent = 0,
+    int DamageTakenMagicalPercent = 0);
 
 // Type 84 subtype 11: each hit rolls Chance percent to ignore Percent of the target's defence.
 public readonly record struct IgnoreDefenceChance(int Chance, int Percent);

@@ -238,6 +238,19 @@ public sealed class DamageCalculator(IRandomProvider random, IMonsterLevelDamage
     private DamageResult Land(CombatStats attacker, CombatStats defender, AttackKind kind, int damage, bool isCritical)
     {
         var totalDamage = RollChanceDamageTaken(defender, kind, RollChanceDamage(attacker, defender, ApplyRaceDamage(attacker, defender, damage)));
+        // BCard 15/11..42：受擊方承受傷害增減百分比（例如 Aw90/99 武器 Debuff 與減傷防具／Buff）。
+        var damageTakenPercent = defender.DamageTakenAllPercent + kind switch
+        {
+            AttackKind.Melee => defender.DamageTakenMeleePercent,
+            AttackKind.Ranged => defender.DamageTakenRangedPercent,
+            AttackKind.Magical => defender.DamageTakenMagicalPercent,
+            _ => 0,
+        };
+        if (damageTakenPercent != 0)
+        {
+            totalDamage = (int)Math.Clamp((long)totalDamage * Math.Max(0, 100 + damageTakenPercent) / 100, int.MinValue, int.MaxValue);
+        }
+
         if (defender.DamageReductionPercent > 0)
         {
             totalDamage = (int)Math.Clamp((long)totalDamage * Math.Max(0, 100 - defender.DamageReductionPercent) / 100, int.MinValue, int.MaxValue);
@@ -463,7 +476,8 @@ public sealed class DamageCalculator(IRandomProvider random, IMonsterLevelDamage
                 switch (attacker.Class)
                 {
                     case CharacterClassType.Archer:
-                        UseRanged();
+                        // 弓手主武（弓）存放在 MinHit／HitRate，僅當技能明確使用副武（匕首）時才切換至 MinDistance。
+                        if (skill.UsesSecondaryWeapon) UseRanged();
                         ctx.Kind = AttackKind.Ranged;
                         ctx.MonsterDefence = defender.DistanceDefence;
                         ctx.MonsterDodge = defender.DistanceDefenceDodge;
@@ -472,6 +486,7 @@ public sealed class DamageCalculator(IRandomProvider random, IMonsterLevelDamage
                         UseMagic();
                         break;
                     default:
+                        if (skill.UsesSecondaryWeapon) UseRanged();
                         ctx.MonsterDefence = defender.Defence;
                         ctx.MonsterDodge = defender.DefenceDodge;
                         break;
@@ -526,9 +541,42 @@ public sealed class DamageCalculator(IRandomProvider random, IMonsterLevelDamage
             _ => 0,
         };
 
-        var elementalDamage = (baseDamage + 100) * ((attacker.ElementRate + attacker.ElementRateSp) / 100.0);
+        // 百分比屬性倍率（精靈 % + 96/11 + SP 屬性 %）乘上 (baseDamage + 100)，
+        // 再加上裝備／貝殼／Buff／技能本身的固定屬性攻擊力（BCard 7/11..52、8/21..52），最後乘上屬性相剋與抗性。
+        var skillElementPower = SkillElementBonus(skill, attackElement, attacker.Level);
+        var elementalDamage = (baseDamage + 100) * ((attacker.ElementRate + attacker.ElementRateSp) / 100.0)
+            + attacker.ElementPower + skillElementPower;
         elementalDamage = elementalDamage / 100.0 * (100 - monsterResistance) * elementalBoost;
         return (int)Math.Max(0, elementalDamage);
+    }
+
+    private static int SkillElementBonus(SkillInfo skill, byte attackElement, int level) =>
+        ElementPowerFromCards(skill.BCards, attackElement, level)
+        + ElementPowerFromCards(skill.ChargeBCards ?? [], attackElement, level);
+
+    private static int ElementPowerFromCards(IReadOnlyList<BCardDto> cards, byte attackElement, int level)
+    {
+        var bonus = 0;
+        foreach (var card in cards)
+        {
+            var value = BattleStatsProvider.ScaleByLevel(card, level);
+            bonus += (card.Effect(), attackElement) switch
+            {
+                (BCardEffect.ElementAllIncreased, _) => value,
+                (BCardEffect.ElementAllDecreased, _) => -value,
+                (BCardEffect.ElementFireIncreased or BCardEffect.IncreaseDamageFireIncreased, 1) => value,
+                (BCardEffect.ElementFireDecreased or BCardEffect.IncreaseDamageFireDecreased, 1) => -value,
+                (BCardEffect.ElementWaterIncreased or BCardEffect.IncreaseDamageWaterIncreased, 2) => value,
+                (BCardEffect.ElementWaterDecreased or BCardEffect.IncreaseDamageWaterDecreased, 2) => -value,
+                (BCardEffect.ElementLightIncreased or BCardEffect.IncreaseDamageLightIncreased, 3) => value,
+                (BCardEffect.ElementLightDecreased or BCardEffect.IncreaseDamageLightDecreased, 3) => -value,
+                (BCardEffect.ElementDarkIncreased or BCardEffect.IncreaseDamageDarkIncreased, 4) => value,
+                (BCardEffect.ElementDarkDecreased or BCardEffect.IncreaseDamageDarkDecreased, 4) => -value,
+                _ => 0,
+            };
+        }
+
+        return bonus;
     }
 
     // Each "ignores ... resistance in PvP" option works one hit in four.

@@ -635,12 +635,15 @@ public static class PlayerBundleExtensions
             CharacterClassType.Mage => (AttackType.Magical, AttackType.Ranged),
             _ => (AttackType.Melee, AttackType.Ranged),
         };
+        // 法師主武為魔法攻擊，面板需優先顯示含魔法加成（3/41、103/41 等）的 MinMagic／MaxMagic。
+        var minHit = player.Class == CharacterClassType.Mage ? (stats.MinMagic ?? stats.MinHit) : stats.MinHit;
+        var maxHit = player.Class == CharacterClassType.Mage ? (stats.MaxMagic ?? stats.MaxHit) : stats.MaxHit;
         return new ScPacket
         {
             Type = mainType,
             MainWeaponUpgrade = (byte)stats.MeleeUpgrade,
-            MinHit = Math.Max(0, stats.MinHit),
-            MaxHit = Math.Max(0, stats.MaxHit),
+            MinHit = Math.Max(0, minHit),
+            MaxHit = Math.Max(0, maxHit),
             HitRate = stats.HitRate,
             CriticalHitRate = (short)stats.CriticalChance,
             CriticalHitMultiplier = stats.CriticalRate,

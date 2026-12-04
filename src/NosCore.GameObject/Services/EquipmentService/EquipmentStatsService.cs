@@ -435,7 +435,8 @@ public sealed class EquipmentStatsService(
     private static BCardDto? WeaponShellBCard(EquipmentOptionDto option) => OptionBCard(option, option.WeaponShell() switch
     {
         WeaponShellOptionType.EnhancedDamage => BCardEffect.AttackPowerAllAttacksIncreased,
-        WeaponShellOptionType.IncreasedDamage => BCardEffect.DamageDamageIncreased,
+        // 武器貝殼「攻擊力增加 %」應映射至 BCard 103/11（自身攻擊力 %），而非 BCard 15/11（受擊傷害 %）。
+        WeaponShellOptionType.IncreasedDamage => BCardEffect.IncreaseAllAttack,
         WeaponShellOptionType.IncreasedCriticalChance => BCardEffect.CriticalInflictingIncreased,
         WeaponShellOptionType.IncreasedCriticalDamage => BCardEffect.CriticalDamageIncreased,
         WeaponShellOptionType.IncreasedFireElement => BCardEffect.ElementFireIncreased,

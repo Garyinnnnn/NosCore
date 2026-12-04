@@ -101,5 +101,23 @@ namespace NosCore.GameObject.Tests.Ecs.Extensions
             Assert.AreEqual(main, sc.Type);
             Assert.AreEqual(secondary, sc.Type2);
         }
+
+        [TestMethod]
+        public void MageWindowShowsMagicAttackBonuses()
+        {
+            _session.Character.Class = CharacterClassType.Mage;
+            _stats.Setup(s => s.GetStats(It.IsAny<IAliveEntity>())).Returns(default(CombatStats) with
+            {
+                MinHit = 1550,
+                MaxHit = 1750,
+                MinMagic = 1850,
+                MaxMagic = 2050,
+            });
+
+            var sc = _session.Character.GenerateSc(_stats.Object);
+
+            Assert.AreEqual(1850, sc.MinHit);
+            Assert.AreEqual(2050, sc.MaxHit);
+        }
     }
 }

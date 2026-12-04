@@ -121,13 +121,15 @@ namespace NosCore.GameObject.Tests.Services.BattleService
         }
 
         [TestMethod]
-        public void AnElementIncreaseOfTheBearersElementRaisesItsElementRate()
+        public void AnElementIncreaseOfTheBearersElementRaisesItsElementPower()
         {
             var stats = StatsWith(
                 Card(BCardEffect.IncreaseDamageFireIncreased, 30),
                 Card(BCardEffect.IncreaseDamageFireDecreased, 5));
 
-            Assert.AreEqual(35, stats.ElementRate);
+            // 7/11..52 與 8/21..52 屬固定屬性攻擊力（ElementPower），不可混入百分比 ElementRate。
+            Assert.AreEqual(25, stats.ElementPower);
+            Assert.AreEqual(10, stats.ElementRate);
         }
 
         [TestMethod]
@@ -135,6 +137,7 @@ namespace NosCore.GameObject.Tests.Services.BattleService
         {
             var stats = StatsWith(Card(BCardEffect.IncreaseDamageWaterIncreased, 30));
 
+            Assert.AreEqual(0, stats.ElementPower);
             Assert.AreEqual(10, stats.ElementRate);
         }
 

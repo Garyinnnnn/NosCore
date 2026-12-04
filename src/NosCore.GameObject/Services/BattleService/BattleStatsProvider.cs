@@ -297,9 +297,9 @@ public sealed class BattleStatsProvider(
             }
         }
 
-        // Fold element-specific flat bonuses into ElementRate based on attacker's own
-        // element. Non-matching element buffs don't apply.
-        var elementFlatBonus = totals.ElementAll + stats.Element switch
+        // 依自身攻擊屬性彙總 BCard 7/11..52 與 8/21..52 的固定屬性攻擊力（不進百分比 ElementRate）；
+        // 僅 BCard 96/11..12（精靈屬性％）在配戴精靈時加進百分比 ElementRate。
+        var elementPowerBonus = totals.ElementAll + stats.Element switch
         {
             1 => totals.ElementFire,
             2 => totals.ElementWater,
@@ -307,10 +307,19 @@ public sealed class BattleStatsProvider(
             4 => totals.ElementDark,
             _ => 0,
         };
-        if (gear.FairyWorn)
-        {
-            elementFlatBonus += totals.FairyElement;
-        }
+        var fairyElementBonus = gear.FairyWorn ? totals.FairyElement : 0;
+
+        // 弓手主武為弓（遠程）、副武為匕首（近戰），與劍士／武僧主近副遠相反；
+        // 套用近戰／遠程攻擊力與命中 BCard 時須依職業對齊至正確武器欄位。
+        var archerSwapped = stats.Class == CharacterClassType.Archer;
+        var mainAttack = archerSwapped ? totals.AttackRanged : totals.AttackMelee;
+        var mainDamage = archerSwapped ? totals.DamageRanged : totals.DamageMelee;
+        var mainFactor = archerSwapped ? totals.FactorAttackRanged : totals.FactorAttackMelee;
+        var mainHitRate = archerSwapped ? totals.HitRateRanged : totals.HitRateMelee;
+        var secondaryAttack = archerSwapped ? totals.AttackMelee : totals.AttackRanged;
+        var secondaryDamage = archerSwapped ? totals.DamageMelee : totals.DamageRanged;
+        var secondaryFactor = archerSwapped ? totals.FactorAttackMelee : totals.FactorAttackRanged;
+        var secondaryHitRate = archerSwapped ? totals.HitRateMelee : totals.HitRateRanged;
 
         return stats with
         {
@@ -318,18 +327,18 @@ public sealed class BattleStatsProvider(
             MeleeUpgrade = stats.MeleeUpgrade + totals.AttackLevel,
             RangedUpgrade = stats.RangedUpgrade + totals.AttackLevel,
             DefenceUpgrade = stats.DefenceUpgrade + totals.DefenceLevel,
-            MinHit = ByFactor((int)((stats.MinHit + totals.AttackAll + totals.AttackMelee) * (1 + (totals.DamageAll + totals.DamageMelee) / 100.0)), totals.FactorAttackAll + totals.FactorAttackMelee),
-            MaxHit = ByFactor((int)((stats.MaxHit + totals.AttackAll + totals.AttackMelee) * (1 + (totals.DamageAll + totals.DamageMelee) / 100.0)), totals.FactorAttackAll + totals.FactorAttackMelee),
-            MinDistance = ByFactor((int)((stats.MinDistance + totals.AttackAll + totals.AttackRanged) * (1 + (totals.DamageAll + totals.DamageRanged) / 100.0)), totals.FactorAttackAll + totals.FactorAttackRanged),
-            MaxDistance = ByFactor((int)((stats.MaxDistance + totals.AttackAll + totals.AttackRanged) * (1 + (totals.DamageAll + totals.DamageRanged) / 100.0)), totals.FactorAttackAll + totals.FactorAttackRanged),
+            MinHit = ByFactor((int)((stats.MinHit + totals.AttackAll + mainAttack) * (1 + (totals.DamageAll + mainDamage) / 100.0)), totals.FactorAttackAll + mainFactor),
+            MaxHit = ByFactor((int)((stats.MaxHit + totals.AttackAll + mainAttack) * (1 + (totals.DamageAll + mainDamage) / 100.0)), totals.FactorAttackAll + mainFactor),
+            MinDistance = ByFactor((int)((stats.MinDistance + totals.AttackAll + secondaryAttack) * (1 + (totals.DamageAll + secondaryDamage) / 100.0)), totals.FactorAttackAll + secondaryFactor),
+            MaxDistance = ByFactor((int)((stats.MaxDistance + totals.AttackAll + secondaryAttack) * (1 + (totals.DamageAll + secondaryDamage) / 100.0)), totals.FactorAttackAll + secondaryFactor),
             MinMagic = ByFactor((int)(((stats.MinMagic ?? stats.MinHit) + totals.AttackAll + totals.AttackMagical) * (1 + (totals.DamageAll + totals.DamageMagical) / 100.0)), totals.FactorAttackAll),
             MaxMagic = ByFactor((int)(((stats.MaxMagic ?? stats.MaxHit) + totals.AttackAll + totals.AttackMagical) * (1 + (totals.DamageAll + totals.DamageMagical) / 100.0)), totals.FactorAttackAll),
             EnemyFireResistance = stats.EnemyFireResistance + totals.FoeAll + totals.FoeFire,
             EnemyWaterResistance = stats.EnemyWaterResistance + totals.FoeAll + totals.FoeWater,
             EnemyLightResistance = stats.EnemyLightResistance + totals.FoeAll + totals.FoeLight,
             EnemyDarkResistance = stats.EnemyDarkResistance + totals.FoeAll + totals.FoeDark,
-            HitRate = stats.HitRate + totals.HitRate + totals.HitRateMelee,
-            DistanceRate = stats.DistanceRate + totals.HitRate + totals.HitRateRanged,
+            HitRate = stats.HitRate + totals.HitRate + mainHitRate,
+            DistanceRate = stats.DistanceRate + totals.HitRate + secondaryHitRate,
             CriticalChance = stats.CriticalChance + totals.CritInflicting,
             CriticalRate = stats.CriticalRate + totals.CritDamage,
             DistanceCriticalChance = stats.DistanceCriticalChance + totals.CritInflicting,
@@ -346,7 +355,12 @@ public sealed class BattleStatsProvider(
             WaterResistance = stats.WaterResistance + totals.ResistAll + totals.ResistWater,
             LightResistance = stats.LightResistance + totals.ResistAll + totals.ResistLight,
             DarkResistance = stats.DarkResistance + totals.ResistAll + totals.ResistDark,
-            ElementRate = stats.ElementRate + elementFlatBonus,
+            ElementRate = stats.ElementRate + fairyElementBonus,
+            ElementPower = stats.ElementPower + elementPowerBonus,
+            DamageTakenAllPercent = stats.DamageTakenAllPercent + totals.DamageTakenAll,
+            DamageTakenMeleePercent = stats.DamageTakenMeleePercent + totals.DamageTakenMelee,
+            DamageTakenRangedPercent = stats.DamageTakenRangedPercent + totals.DamageTakenRanged,
+            DamageTakenMagicalPercent = stats.DamageTakenMagicalPercent + totals.DamageTakenMagical,
             GuaranteedHitChance = stats.GuaranteedHitChance + totals.GuaranteedHit,
             OnyxDragonChance = stats.OnyxDragonChance + totals.OnyxDragon,
             ForcedMovementResistance = stats.ForcedMovementResistance + totals.ForcedMovementResistance,
@@ -392,6 +406,7 @@ public sealed class BattleStatsProvider(
     {
         public int AttackAll, AttackMelee, AttackRanged, AttackMagical;
         public int DamageAll, DamageMelee, DamageRanged, DamageMagical;
+        public int DamageTakenAll, DamageTakenMelee, DamageTakenRanged, DamageTakenMagical;
         public int CritInflicting, CritDamage, CritReceived, CritReceivedChance;
         public int DefenceAll, DefenceMelee, DefenceRanged, DefenceMagical;
         public int FactorAttackAll, FactorAttackMelee, FactorAttackRanged;
@@ -456,14 +471,16 @@ public sealed class BattleStatsProvider(
             [BCardEffect.SpecialCriticalNeverReceives] = (t, _) => t.CritReceivedOverride = 0,
             [BCardEffect.SpecialCriticalReceivingChancePercent] = (t, v) => t.CritReceivedOverride = Override(t.CritReceivedOverride, v),
 
-            [BCardEffect.DamageDamageIncreased] = (t, v) => t.DamageAll += v,
-            [BCardEffect.DamageDamageDecreased] = (t, v) => t.DamageAll -= v,
-            [BCardEffect.DamageMeleeIncreased] = (t, v) => t.DamageMelee += v,
-            [BCardEffect.DamageMeleeDecreased] = (t, v) => t.DamageMelee -= v,
-            [BCardEffect.DamageRangedIncreased] = (t, v) => t.DamageRanged += v,
-            [BCardEffect.DamageRangedDecreased] = (t, v) => t.DamageRanged -= v,
-            [BCardEffect.DamageMagicalIncreased] = (t, v) => t.DamageMagical += v,
-            [BCardEffect.DamageMagicalDecreased] = (t, v) => t.DamageMagical -= v,
+            // BCard 15/11..42 原意為「受擊時承受傷害增減 %」（如 Aw90/99 武器 Debuff 與減傷防具／Buff），
+            // 僅應影響受擊者 DamageTaken*，不可混進攻擊者自身攻擊力 %。
+            [BCardEffect.DamageDamageIncreased] = (t, v) => t.DamageTakenAll += v,
+            [BCardEffect.DamageDamageDecreased] = (t, v) => t.DamageTakenAll -= v,
+            [BCardEffect.DamageMeleeIncreased] = (t, v) => t.DamageTakenMelee += v,
+            [BCardEffect.DamageMeleeDecreased] = (t, v) => t.DamageTakenMelee -= v,
+            [BCardEffect.DamageRangedIncreased] = (t, v) => t.DamageTakenRanged += v,
+            [BCardEffect.DamageRangedDecreased] = (t, v) => t.DamageTakenRanged -= v,
+            [BCardEffect.DamageMagicalIncreased] = (t, v) => t.DamageTakenMagical += v,
+            [BCardEffect.DamageMagicalDecreased] = (t, v) => t.DamageTakenMagical -= v,
 
             [BCardEffect.CriticalInflictingIncreased] = (t, v) => t.CritInflicting += v,
             [BCardEffect.CriticalInflictingReduced] = (t, v) => t.CritInflicting -= v,
@@ -544,6 +561,13 @@ public sealed class BattleStatsProvider(
             [BCardEffect.ItemAttackIncreased] = (t, v) => t.DamageAll += v,
             [BCardEffect.IncreaseAllAttack] = (t, v) => t.DamageAll += v,
             [BCardEffect.DecreaseAllAttack] = (t, v) => t.DamageAll -= v,
+            // 補齊 BCard 103/21..42（近戰／遠程／魔法攻擊力百分比增減）。
+            [BCardEffect.IncreaseMeleeAttack] = (t, v) => t.DamageMelee += v,
+            [BCardEffect.DecreaseMeleeAttack] = (t, v) => t.DamageMelee -= v,
+            [BCardEffect.IncreaseRangedAttack] = (t, v) => t.DamageRanged += v,
+            [BCardEffect.DecreaseRangedAttack] = (t, v) => t.DamageRanged -= v,
+            [BCardEffect.IncreaseMagicAttack] = (t, v) => t.DamageMagical += v,
+            [BCardEffect.DecreaseMagicAttack] = (t, v) => t.DamageMagical -= v,
 
             // Types 3 and 9 subtype 5 count in upgrade levels, the same scale as a weapon's or an
             // armour's +N.
