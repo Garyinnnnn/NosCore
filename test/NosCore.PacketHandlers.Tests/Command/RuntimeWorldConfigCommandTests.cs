@@ -60,26 +60,26 @@ namespace NosCore.PacketHandlers.Tests.Command
             Assert.IsTrue(Session.LastPackets.OfType<SayPacket>().Any());
         }
         [TestMethod]
-        public async Task SetSpPerfectChangesTheTarget()
+        public async Task SetSpStoneChangesTheTarget()
         {
-            var handler = World.Create<SetSpPerfectPacketHandler>();
-            await handler.ExecuteAsync(new SetSpPerfectPacket { Target = 60 }, Session);
+            var handler = World.Create<SetSpStonePacketHandler>();
+            await handler.ExecuteAsync(new SetSpStonePacket { Target = 60 }, Session);
             Assert.AreEqual((byte)60, World.WorldConfiguration.Value.SpPerfectionTarget);
-            await handler.ExecuteAsync(new SetSpPerfectPacket { Target = 0 }, Session);
+            await handler.ExecuteAsync(new SetSpStonePacket { Target = 0 }, Session);
             Assert.AreEqual((byte)0, World.WorldConfiguration.Value.SpPerfectionTarget);
         }
 
         [TestMethod]
-        public async Task SetSpPerfectRejectsValuesAboveOneHundred()
+        public async Task SetSpStoneRejectsValuesAboveOneHundred()
         {
-            await World.Create<SetSpPerfectPacketHandler>().ExecuteAsync(new SetSpPerfectPacket { Target = 101 }, Session);
+            await World.Create<SetSpStonePacketHandler>().ExecuteAsync(new SetSpStonePacket { Target = 101 }, Session);
             Assert.AreEqual((byte)0, World.WorldConfiguration.Value.SpPerfectionTarget);
         }
 
         [TestMethod]
-        public async Task SetSpPerfectWithoutValueOnlyReports()
+        public async Task SetSpStoneWithoutValueOnlyReports()
         {
-            await World.Create<SetSpPerfectPacketHandler>().ExecuteAsync(new SetSpPerfectPacket(), Session);
+            await World.Create<SetSpStonePacketHandler>().ExecuteAsync(new SetSpStonePacket(), Session);
             Assert.AreEqual((byte)0, World.WorldConfiguration.Value.SpPerfectionTarget);
             Assert.IsTrue(Session.LastPackets.OfType<SayPacket>().Any());
         }

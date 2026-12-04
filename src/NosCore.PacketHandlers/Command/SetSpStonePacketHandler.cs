@@ -17,13 +17,13 @@ using NosCore.Packets.Enumerations;
 namespace NosCore.PacketHandlers.Command
 {
     // 執行期改 SP 石完美度連嵌目標（只改記憶體內嘅 WorldConfiguration，重啟後回復 world.yml 值）。
-    public class SetSpPerfectPacketHandler(IOptions<WorldConfiguration> worldConfiguration)
-        : PacketHandler<SetSpPerfectPacket>, IWorldPacketHandler
+    public class SetSpStonePacketHandler(IOptions<WorldConfiguration> worldConfiguration)
+        : PacketHandler<SetSpStonePacket>, IWorldPacketHandler
     {
         private const byte Off = 0;
         private const byte Highest = 100;
 
-        public override Task ExecuteAsync(SetSpPerfectPacket packet, ClientSession session)
+        public override Task ExecuteAsync(SetSpStonePacket packet, ClientSession session)
         {
             var configuration = worldConfiguration.Value;
             if (packet.Target is not { } requested)

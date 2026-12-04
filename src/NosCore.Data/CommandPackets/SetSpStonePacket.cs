@@ -9,15 +9,15 @@ using NosCore.Shared.Enumerations;
 
 namespace NosCore.Data.CommandPackets
 {
-    [CommandPacketHeader("$SetSpPerfect", AuthorityType.GameMaster)]
-    public class SetSpPerfectPacket : CommandPacket
+    [CommandPacketHeader("$SetSpStone", AuthorityType.GameMaster)]
+    public class SetSpStonePacket : CommandPacket
     {
         [PacketIndex(0)]
         public byte? Target { get; set; }
 
         public override string Help()
         {
-            return "$SetSpPerfect [0-100]";
+            return "$SetSpStone [0-100]";
         }
     }
 }

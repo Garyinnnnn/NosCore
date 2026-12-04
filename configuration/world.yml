@@ -70,7 +70,7 @@ EquipmentUpgradeSuccessPercent: 100
 # NPC 衝裝下限／目標 rare（0–8）：按一次連續衝，直至 rare 達到此值先停（普通裝備封頂 7）。0＝關閉（官服）。
 # 未有保護卷軸／護符時失敗會毀裝並中止連衝。
 MinRareOnNpcUpgrade: 0
-# SP 石完美度目標值（0–100）：嵌一次連續嵌，直至完美度達標、材料／金幣唔夠或到上限先停。0＝關閉（官服）。GM 可用 $SetSpPerfect 即時改。
+# SP 石完美度目標值（0–100）：嵌一次連續嵌，直至完美度達標、材料／金幣唔夠或到上限先停。0＝關閉（官服）。GM 可用 $SetSpStone 即時改。
 SpPerfectionTarget: 0
 # 護符用完（Effect 次數耗盡）後自動補上並穿上新一件嘅 vnum 清單；留空＝官服行為。4262＝勇者祝福護符（隨機）。
 AutoRefillAmuletVNums:
