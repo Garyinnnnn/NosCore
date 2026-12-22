@@ -193,9 +193,40 @@ static int EncryptClientPacket(const char *plain, int sessionId, unsigned char *
     return bodyLen;
 }
 
+static void DecryptPrivateOnly(const unsigned char *src, int len, char *out, int outCap)
+{
+    static const char alphabet[] = " -.0123456789n";
+    int i = 0, o = 0;
+    while (i < len && o + 1 < outCap)
+    {
+        unsigned char c = src[i++];
+        int k;
+        if (c <= 0x7A)
+        {
+            for (k = 0; k < c && i < len && o + 1 < outCap; k++)
+                out[o++] = (char)(src[i++] ^ 0xFF);
+        }
+        else
+        {
+            int count = c & 0x7F;
+            for (k = 0; k < count && i < len; k++)
+            {
+                unsigned char packed = src[i++];
+                int high = (packed & 0xF0) >> 4;
+                int low = packed & 0x0F;
+                if (high != 0 && high != 0xF && o + 1 < outCap) out[o++] = alphabet[high - 1];
+                if (low != 0 && low != 0xF && o + 1 < outCap) out[o++] = alphabet[low - 1];
+            }
+        }
+    }
+    out[o] = 0;
+}
+
 static void RememberSessionFromFirstPacket(const unsigned char *src, int len)
 {
-    char body[256];
+    unsigned char raw[256];
+    char plain[128];
+    char line[160];
     int end = -1;
     int i;
     int sessionId = 0;
@@ -205,41 +236,27 @@ static void RememberSessionFromFirstPacket(const unsigned char *src, int len)
     {
         if (src[i] == 0x0E) { end = i; break; }
     }
-    if (end <= 1 || end >= (int)sizeof(body)) return;
-    for (i = 0; i < end; i++) body[i] = (char)(unsigned char)(src[i] - 0x0F);
-    DecryptClientBody((unsigned char *)body, end, 0, body, sizeof(body));
-    /* First packet is not session-encrypted. Decrypt the length-prefixed body directly. */
+    if (end <= 1 || end >= (int)sizeof(raw))
     {
-        unsigned char raw[256];
-        char plain[128];
-        int n = end < 255 ? end : 255;
-        for (i = 0; i < n; i++) raw[i] = (unsigned char)(src[i] - 0x0F);
-        i = 0;
-        {
-            int o = 0;
-            while (i < n)
-            {
-                unsigned char c = raw[i++];
-                int k;
-                if (c > 0x7A) break;
-                for (k = 0; k < c && i < n && o + 1 < (int)sizeof(plain); k++)
-                    plain[o++] = (char)(raw[i++] ^ 0xFF);
-            }
-            plain[o] = 0;
-            if (sscanf(plain, "%u %d", &keep, &sessionId) == 2)
-            {
-                g_keepAlive = (unsigned short)keep;
-                g_sessionId = sessionId;
-                g_sessionKnown = 1;
-                Log("session key captured");
-            }
-            else
-            {
-                char line[96];
-                sprintf(line, "session parse failed plain=%s", plain);
-                Log(line);
-            }
-        }
+        sprintf(line, "session packet has no 0x0E end, len=%d", len);
+        Log(line);
+        return;
+    }
+    for (i = 0; i < end; i++) raw[i] = (unsigned char)(src[i] - 0x0F);
+    /* First world packet is only private-encrypted. Its first byte is often above 0x7A. */
+    DecryptPrivateOnly(raw, end, plain, sizeof(plain));
+    if (sscanf(plain, "%u %d", &keep, &sessionId) == 2)
+    {
+        g_keepAlive = (unsigned short)keep;
+        g_sessionId = sessionId;
+        g_sessionKnown = 1;
+        sprintf(line, "session key captured id=%d keep=%u", sessionId, keep);
+        Log(line);
+    }
+    else
+    {
+        sprintf(line, "session parse failed plain=%s", plain);
+        Log(line);
     }
 }
 
@@ -405,7 +422,19 @@ static int WINAPI HookSend(SOCKET s, const char *buf, int len, int flags)
             Log(line);
             RememberSessionFromFirstPacket((const unsigned char *)buf, len);
         }
-        else RememberKeepAlive((const unsigned char *)buf, len);
+        else
+        {
+            char plain[128];
+            char line[160];
+            RememberKeepAlive((const unsigned char *)buf, len);
+            DecryptClientBody((const unsigned char *)buf, len, g_sessionId, plain, sizeof(plain));
+            if (g_loggedPackets < 40)
+            {
+                sprintf(line, "client packet %s", plain);
+                Log(line);
+                g_loggedPackets++;
+            }
+        }
     }
     return g_send(s, buf, len, flags);
 }
