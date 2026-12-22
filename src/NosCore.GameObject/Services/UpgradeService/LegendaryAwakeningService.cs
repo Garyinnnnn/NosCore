@@ -25,8 +25,9 @@ public interface ILegendaryAwakeningService
     // 按稀有度重擲武器／防具全部殼屬性（PvP 打孔欄位表，數值為 wiki 固定範圍）。
     IReadOnlyList<EquipmentOptionDto> Roll(WearableInstance gear, sbyte rare);
 
-    // 寫入新屬性並換走舊屬性；寫入失敗時舊屬性保持不變。
-    Task ApplyAsync(WearableInstance gear, sbyte rare);
+    // Writes the new options over the old ones. When honorLock is set and the gear names a
+    // valid option, only that option is rerolled and the lock stays.
+    Task ApplyAsync(WearableInstance gear, sbyte rare, bool honorLock = false);
 }
 
 public sealed class LegendaryAwakeningService(
@@ -79,16 +80,67 @@ public sealed class LegendaryAwakeningService(
         return rolled;
     }
 
-    public async Task ApplyAsync(WearableInstance gear, sbyte rare)
+    public async Task ApplyAsync(WearableInstance gear, sbyte rare, bool honorLock = false)
     {
         gear.ShellRarity = (byte)Math.Clamp((int)rare, 1, SlotTableMaxRarity);
-        // EquipmentOption 有外鍵指向 ItemInstance；剛生成／剛拾取、未經存檔的裝備 DB 內未有該列，
-        // 直接寫殼屬性會因外鍵失敗而整個重擲落空（畫面就是 rare 變了但冇貝殼）。先把裝備本體寫入。
+        var current = shellOptionService.Load(gear.Id).ToList();
+        IReadOnlyList<EquipmentOptionDto> next;
+        if (honorLock && gear.RerollTargetSlot is byte slot && slot >= 1 && slot <= current.Count)
+        {
+            next = RollLocked(gear, current, slot);
+        }
+        else
+        {
+            // A full reroll replaces every line, so an old lock index would point at a different option.
+            gear.RerollTargetSlot = null;
+            next = Roll(gear, rare);
+        }
+
+        // EquipmentOption has a foreign key to ItemInstance. A piece that has not been saved yet
+        // would make the option write fail, so the gear row is stored first.
         await itemInstanceDao.TryInsertOrUpdateAsync(gear).OrThrowAsync();
-        await shellOptionService.ReplaceAsync(gear.Id, Roll(gear, rare));
-        // 戰鬥數值下次計算時重新讀取新屬性。
+        await shellOptionService.ReplaceAsync(gear.Id, next);
         gear.EquipmentOptions = null;
     }
+
+    // Keeps every option except the locked line, and rerolls that line's type and value at the same level.
+    private IReadOnlyList<EquipmentOptionDto> RollLocked(
+        WearableInstance gear, IReadOnlyList<EquipmentOptionDto> current, byte slot)
+    {
+        var target = current[slot - 1];
+        var keptTypes = current.Where((_, index) => index != slot - 1).Select(o => o.Type).ToHashSet();
+        var pool = (gear.Item.ItemType == ItemType.Weapon
+                ? LegendaryAwakeningOptions.Weapon
+                : LegendaryAwakeningOptions.Armor)
+            .Where(o => o.Level == target.Level && !keptTypes.Contains(o.Type))
+            .ToList();
+
+        var rolled = current.Select(CopyOption).ToList();
+        if (pool.Count == 0)
+        {
+            return rolled;
+        }
+
+        var picked = pool[Pick(pool.Count)];
+        rolled[slot - 1] = new EquipmentOptionDto
+        {
+            Id = Guid.NewGuid(),
+            WearableInstanceId = gear.Id,
+            Level = target.Level,
+            Type = picked.Type,
+            Value = picked.Minimum + Pick(picked.Maximum - picked.Minimum + 1),
+        };
+        return rolled;
+    }
+
+    private static EquipmentOptionDto CopyOption(EquipmentOptionDto option) => new()
+    {
+        Id = Guid.NewGuid(),
+        WearableInstanceId = option.WearableInstanceId,
+        Level = option.Level,
+        Type = option.Type,
+        Value = option.Value,
+    };
 
     private int Pick(int count) => Math.Min((int)(random.NextDouble() * count), count - 1);
 }

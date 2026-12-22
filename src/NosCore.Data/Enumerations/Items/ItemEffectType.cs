@@ -174,6 +174,13 @@ namespace NosCore.Data.Enumerations.Items
         PartnerSkillTicket = 1030,
         PartnerSkillTicketAll = 1031,
 
+        // Dropped on a weapon or armour, then confirmed with $LockOption: the next legendary
+        // reroll changes only the chosen shell option.
+        OptionLockScroll = 1032,
+
+        // Clears RerollTargetSlot so the next legendary reroll changes every shell option again.
+        OptionUnlockScroll = 1033,
+
         BuffPotions = 6600,
         MarriageSeparation = 6969
     }

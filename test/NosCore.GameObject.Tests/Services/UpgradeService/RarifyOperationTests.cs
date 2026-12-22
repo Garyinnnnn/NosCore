@@ -1332,11 +1332,11 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         private void NoLegendaryAmuletShouldBeCarried() => NoAmuletShouldBeWorn();
 
         private void TheLegendaryOptionsShouldNotHaveBeenRolled() =>
-            _legendary.Verify(l => l.ApplyAsync(It.IsAny<WearableInstance>(), It.IsAny<sbyte>()), Times.Never);
+            _legendary.Verify(l => l.ApplyAsync(It.IsAny<WearableInstance>(), It.IsAny<sbyte>(), It.IsAny<bool>()), Times.Never);
 
         private void TheLegendaryOptionsShouldHaveBeenRolledForRare_(sbyte rare) =>
             _legendary.Verify(l => l.ApplyAsync(
-                It.Is<WearableInstance>(w => w == _wearable.ItemInstance), rare), Times.Once);
+                It.Is<WearableInstance>(w => w == _wearable.ItemInstance), rare, It.IsAny<bool>()), Times.Once);
         private void RarityAmuletIsCarried_(ItemEffectType effect)
         {
             var item = new Item

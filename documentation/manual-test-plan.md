@@ -3192,6 +3192,17 @@ a Flamberge (`$CreateItem 299 5`), Rainbow Pearls (`$CreateItem 1429 20`) and a 
       either replaces them or breaks the shell ("The shell has been broken.")
 - [ ] Double-click the Magic Eraser, then click the worn weapon: "All the options have been
       removed.", the eraser is used and the weapon's window no longer lists options
+- [ ] After the parser has saved items 5511 and 5422, `$CreateItem 5511 1` and `$CreateItem 5422 1`.
+      The client still shows the original scroll names. Put a weapon with at least two shell
+      options in equipment bag slot 0, then `$LockOption bag 0 2`. The lock scroll is used up.
+      A second `$LockOption` on the same weapon is refused and does not consume another scroll
+- [ ] Wear Legendary Awakening Amulet 4261 and gamble that locked weapon successfully. Rarity
+      still changes. Only the second shell line changes; the other lines stay. The lock remains,
+      so a later 4261 success again changes only that line
+- [ ] `$UnlockOption bag 0` uses up 5422 and clears the lock. The next 4261 success rerolls every
+      shell line. Unlocking a weapon that is not locked is refused and the scroll stays
+- [ ] The Magic Eraser, or putting a new shell on the weapon, also clears the lock
+- [ ] A Random Champion Blessing Amulet 4262 success still rerolls every shell line
 - [ ] The eraser on a weapon without options: "There are no options on this item." and it stays
 - [ ] Note the attack in the Character window, then put a shell with "Enhanced damage" on the worn
       weapon: the window's attack rises by that amount straight away, and falls back after the

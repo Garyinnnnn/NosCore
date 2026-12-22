@@ -57,6 +57,7 @@ namespace NosCore.GameObject.Messaging.Handlers.UseItem
             await shellOptionService.ClearAsync(equipment.Id);
             equipment.EquipmentOptions = null;
             equipment.ShellRarity = null;
+            equipment.RerollTargetSlot = null;
             await character.UseUpOneAsync(evt.InventoryItem);
             await SendAsync(evt, Game18NConstString.AllOptionsRemoved);
             if (targetType.ToNoscorePocketType() == NoscorePocketType.Wear)

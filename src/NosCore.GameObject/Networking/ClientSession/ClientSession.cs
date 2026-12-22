@@ -63,6 +63,9 @@ namespace NosCore.GameObject.Networking.ClientSession
         // Still readable once a disconnect step has taken the entity down with its map.
         public long SelectedCharacterId { get; private set; }
 
+        // Set when a lock scroll is dropped on equipment; $LockOption then names the option.
+        public Guid? PendingOptionLockEquipmentId { get; set; }
+
         // Completes once every disconnect step has run and the entity is gone.
         public Task Disconnected => _disconnected.Task;
 

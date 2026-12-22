@@ -96,6 +96,7 @@ namespace NosCore.GameObject.Messaging.Handlers.UseItem
             equipment.EquipmentOptions = null;
             equipment.BoundCharacterId = character.CharacterId;
             equipment.ShellRarity = (byte)shell.Rare;
+            equipment.RerollTargetSlot = null;
             await SendAsync(evt, replacing ? Game18NConstString.OptionChanged : Game18NConstString.OptionHasBeenAdded);
             if (targetType.ToNoscorePocketType() == NoscorePocketType.Wear)
             {

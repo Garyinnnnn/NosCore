@@ -817,6 +817,9 @@ namespace NosCore.Parser.Parsers
                 5836 => ItemEffectType.CuarryBankSavingsBook,
                 1429 => ItemEffectType.ShellIdentification,
                 1430 => ItemEffectType.ShellOptionRemoval,
+                // 借用客戶端現有主袋道具圖示；名稱仍係客戶端原文，用法見 $LockOption／$UnlockOption。
+                5511 => ItemEffectType.OptionLockScroll,
+                5422 => ItemEffectType.OptionUnlockScroll,
                 1428 => ItemEffectType.Perfume,
                 var x when x == 1365 || x == 9039 => ItemEffectType.SoulRevival,
                 1219 or 9130 => ItemEffectType.ReleaseScroll,

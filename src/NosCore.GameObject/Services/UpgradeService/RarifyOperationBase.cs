@@ -64,7 +64,8 @@ namespace NosCore.GameObject.Services.UpgradeService;
 // A worn Legendary Awakening Amulet (4261) rolls exactly like the Random Champion Blessing Amulet
 // (4262): same bands, same 10% widening, failure saved by the amulet, rare 8 band on champion gear.
 // It also takes ordinary gear (acting as a Blessing Amulet without the rare 8 band). On a successful
-// champion gear roll it re-rolls every shell option from the PvP slot table and binds the gear, like 4262.
+// champion gear roll it re-rolls shell options from the PvP slot table and binds the gear, like 4262.
+// If the gear has RerollTargetSlot set, only that one option is rerolled and the lock stays.
 // Each gamble spends one of its uses like the other worn amulets, and AutoRefillAmuletVNums wears a fresh one.
 public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageLocalizer localizer,
         IItemCatalog itemCatalog, IRarityPointService rarityPoints,
@@ -322,7 +323,8 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         if (shouldRollShells)
         {
             wearable.BoundCharacterId ??= ctx.Source.CharacterId;
-            await legendaryAwakening.ApplyAsync(wearable, state.NewRare);
+            var honorLock = state.Amulet is { } amulet && IsLegendaryAmulet(amulet);
+            await legendaryAwakening.ApplyAsync(wearable, state.NewRare, honorLock);
         }
     }
 

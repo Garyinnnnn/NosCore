@@ -965,6 +965,21 @@ namespace NosCore.Parser.Tests
             Assert.AreEqual(3, legendary.EffectValue);
             Assert.AreEqual(ItemEffectType.HeroicRarityIncreaseAmulet, _savedItems.Single(i => i.VNum == 4263).Effect);
         }
+
+        [TestMethod]
+        public async Task ItemParser_5511And5422BecomeTheOptionLockScrolls()
+        {
+            var content = string.Join("\n#========================================================\n",
+                CreateItemData(vnum: 5511, indexType: 1, indexSubType: 4),
+                CreateItemData(vnum: 5422, indexType: 1, indexSubType: 4));
+            CreateTestFile(content);
+
+            var parser = new ItemParser(_itemDaoMock.Object, _bCardDaoMock.Object, NullLoggerFactory.Instance, _logLanguageMock.Object);
+            await parser.ParseAsync(_tempFolder);
+
+            Assert.AreEqual(ItemEffectType.OptionLockScroll, _savedItems.Single(i => i.VNum == 5511).Effect);
+            Assert.AreEqual(ItemEffectType.OptionUnlockScroll, _savedItems.Single(i => i.VNum == 5422).Effect);
+        }
         [TestMethod]
         public async Task ItemParser_VNumRange4101to4105OverridesEquipmentSlotToMainWeapon()
         {

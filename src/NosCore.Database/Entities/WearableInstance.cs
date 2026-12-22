@@ -67,6 +67,10 @@ namespace NosCore.Database.Entities
 
         public byte? ShellRarity { get; set; }
 
+        // 1-based index of the only shell option the next legendary reroll may change.
+        // Null or 0 means every option is rerolled.
+        public byte? RerollTargetSlot { get; set; }
+
         public byte? WaterElement { get; set; }
 
         public short? WaterResistance { get; set; }
