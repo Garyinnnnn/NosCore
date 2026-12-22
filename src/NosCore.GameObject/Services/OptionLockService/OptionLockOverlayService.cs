@@ -46,10 +46,10 @@ public sealed class OptionLockOverlayService(
 
     public async Task OpenLockAsync(ClientSession session, WearableInstance gear)
     {
-        session.PendingRarify = null;
+        // Opening the shield-lock tab must not drop a rarify that is waiting for 開始強化.
         session.OverlayGearId = gear.Id;
-        session.OverlayMode = "lock";
-        await SendWindow(session, gear, "lock");
+        session.OverlayMode = "shield";
+        await SendWindow(session, gear, "shield");
     }
 
     public async Task<bool> TryHoldRarifyAsync(ClientSession session, UpgradePacket packet)
@@ -131,7 +131,7 @@ public sealed class OptionLockOverlayService(
         await Say(session, result.Message, result.Ok ? SayColorType.Green : SayColorType.Red);
         if (result.Ok)
         {
-            await SendWindow(session, gear, session.OverlayMode ?? "lock");
+            await SendWindow(session, gear, "shield");
         }
     }
 
@@ -147,7 +147,7 @@ public sealed class OptionLockOverlayService(
         await Say(session, result.Message, result.Ok ? SayColorType.Green : SayColorType.Red);
         if (result.Ok)
         {
-            await SendWindow(session, gear, session.OverlayMode ?? "lock");
+            await SendWindow(session, gear, "shield");
         }
     }
 
@@ -189,7 +189,8 @@ public sealed class OptionLockOverlayService(
 
     private async Task SendWindow(ClientSession session, WearableInstance gear, string mode)
     {
-        var options = shellOptionService.Load(gear.Id).OrderBy(o => o.Level).ToList();
+        // Keep Load order so the shield-lock line number matches RerollTargetSlot.
+        var options = shellOptionService.Load(gear.Id).ToList();
         var rows = string.Join(';', options.Select(option =>
             $"{option.Level},{option.Value},{OptionLockDialogService.OptionLabel(gear, option)}"));
         var name = gear.Item.Name != null && gear.Item.Name.TryGetValue(session.Character.AccountLanguage, out var text)
@@ -207,6 +208,8 @@ public sealed class OptionLockOverlayService(
             Locked = gear.RerollTargetSlot is byte slot ? slot : (byte)0,
             Count = (byte)options.Count,
             Rare = (sbyte)gear.Rare,
+            LockScrolls = (short)Math.Clamp(session.Character.InventoryService.CountItem(OptionLockService.LockScrollVNum), 0, short.MaxValue),
+            UnlockScrolls = (short)Math.Clamp(session.Character.InventoryService.CountItem(OptionLockService.UnlockScrollVNum), 0, short.MaxValue),
             GearName = name,
             Rows = string.IsNullOrEmpty(rows) ? "-" : rows,
         });

@@ -45,6 +45,10 @@ static char g_gear[96];
 static int g_locked;
 static int g_rare;
 static int g_count;
+static int g_lockScrolls;
+static int g_unlockScrolls;
+static int g_tab;
+static int g_pick;
 static int g_levels[MAX_ROWS];
 static int g_values[MAX_ROWS];
 static char g_names[MAX_ROWS][64];
@@ -393,26 +397,56 @@ static void CaretToText(char *s)
     for (; *s; s++) if (*s == '^') *s = ' ';
 }
 
+static int ParseRow(char *row, int *level, int *value, char *name, int nameLen)
+{
+    char *first;
+    char *second;
+    first = strchr(row, ',');
+    if (!first) return 0;
+    second = strchr(first + 1, ',');
+    if (!second) return 0;
+    *level = atoi(row);
+    *value = atoi(first + 1);
+    strncpy(name, second + 1, nameLen - 1);
+    name[nameLen - 1] = 0;
+    return 1;
+}
+
 static void ParseNsui(const char *text)
 {
     char mode[16], gear[96], rows[1024];
-    int locked = 0, count = 0, rare = 0;
-    if (sscanf(text, "nsui %15s %d %d %d %95s %1023s", mode, &locked, &count, &rare, gear, rows) < 5)
+    int locked = 0, count = 0, rare = 0, lockScrolls = 0, unlockScrolls = 0;
+    /* New window packet: nsui mode locked count rare lockScrolls unlockScrolls gear rows */
+    if (sscanf(text, "nsui %15s", mode) < 1)
         return;
     if (strcmp(mode, "close") == 0)
     {
         PostMessage(g_overlay ? g_overlay : HWND_BROADCAST, WM_NSUI, 0, 0);
         return;
     }
+    gear[0] = 0;
+    rows[0] = 0;
+    if (sscanf(text, "nsui %15s %d %d %d %d %d %95s %1023s",
+            mode, &locked, &count, &rare, &lockScrolls, &unlockScrolls, gear, rows) < 7)
+        return;
     EnterCriticalSection(&g_lock);
     strncpy(g_mode, mode, sizeof(g_mode) - 1);
+    g_mode[sizeof(g_mode) - 1] = 0;
     strncpy(g_gear, gear, sizeof(g_gear) - 1);
+    g_gear[sizeof(g_gear) - 1] = 0;
     CaretToText(g_gear);
     g_locked = locked;
     g_rare = rare;
+    g_lockScrolls = lockScrolls;
+    g_unlockScrolls = unlockScrolls;
     g_count = count > MAX_ROWS ? MAX_ROWS : count;
+    g_pick = 0;
+    /* Scroll use opens the shield tab. Rarify opens the auto-stop pages. */
+    g_tab = strcmp(mode, "shield") == 0 ? 5 : 0;
     memset(g_names, 0, sizeof(g_names));
-    if (strcmp(rows, "-") != 0)
+    memset(g_levels, 0, sizeof(g_levels));
+    memset(g_values, 0, sizeof(g_values));
+    if (rows[0] && strcmp(rows, "-") != 0)
     {
         char *ctx = NULL;
         char *row = strtok_s(rows, ";", &ctx);
@@ -421,7 +455,7 @@ static void ParseNsui(const char *text)
         {
             char name[64] = {0};
             int level = 0, value = 0;
-            if (sscanf(row, "%d,%d,%63s", &level, &value, name) >= 2)
+            if (ParseRow(row, &level, &value, name, sizeof(name)))
             {
                 g_levels[i] = level;
                 g_values[i] = value;
@@ -605,16 +639,84 @@ static void DrawButton(HDC dc, RECT rc, const char *label, COLORREF fill)
     DrawUtf8(dc, label, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
-static RECT RowRect(int index)
+#define WIN_W 640
+#define WIN_H 456
+#define TAB_SHIELD 5
+
+static int Hit(RECT rc, int x, int y)
 {
-    RECT rc = { 16, 78 + index * 28, 430, 104 + index * 28 };
+    return x >= rc.left && x <= rc.right && y >= rc.top && y <= rc.bottom;
+}
+
+static RECT TabRect(int index)
+{
+    RECT rc = { 10 + index * 72, 34, 78 + index * 72, 58 };
     return rc;
 }
 
-static RECT LockRect(int index)
+static RECT CloseRect(void)
 {
-    RECT rc = { 438, 78 + index * 28, 530, 104 + index * 28 };
+    RECT rc = { WIN_W - 28, 6, WIN_W - 8, 26 };
     return rc;
+}
+
+static RECT PageRowRect(int index)
+{
+    RECT rc = { 36, 118 + index * 26, 560, 140 + index * 26 };
+    return rc;
+}
+
+static RECT ShieldRowRect(int index)
+{
+    RECT rc = { 16, 128 + index * 26, 624, 152 + index * 26 };
+    return rc;
+}
+
+static RECT ConfirmRect(void)
+{
+    RECT rc = { 16, 392, 150, 420 };
+    return rc;
+}
+
+static RECT UnlockRect(void)
+{
+    RECT rc = { 160, 392, 294, 420 };
+    return rc;
+}
+
+static RECT StartRect(void)
+{
+    RECT rc = { 360, 424, 490, 450 };
+    return rc;
+}
+
+static RECT CancelRect(void)
+{
+    RECT rc = { 500, 424, 624, 450 };
+    return rc;
+}
+
+static const char *LevelText(int level)
+{
+    switch (level)
+    {
+    case 1: return "C";
+    case 2: return "B";
+    case 3: return "A";
+    case 4: return "S";
+    case 9: return "PvP-C";
+    case 10: return "PvP-B";
+    case 11: return "PvP-A";
+    case 12: return "PvP-S";
+    default: return "?";
+    }
+}
+
+static void DrawTab(HDC dc, int index, const char *label)
+{
+    RECT rc = TabRect(index);
+    COLORREF fill = g_tab == index ? RGB(168, 132, 48) : RGB(48, 40, 32);
+    DrawButton(dc, rc, label, fill);
 }
 
 static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -634,54 +736,113 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd, &ps);
         RECT client;
-        char title[160];
+        HBRUSH bg;
         int i;
+        static const char *tabs[] = { "頁一", "頁二", "頁三", "頁四", "頁五", "盾鎖" };
         GetClientRect(hwnd, &client);
-        FillRect(dc, &client, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        bg = CreateSolidBrush(RGB(28, 24, 22));
+        FillRect(dc, &client, bg);
+        DeleteObject(bg);
         SelectObject(dc, g_font);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(232, 196, 96));
-        sprintf(title, "R%d", g_rare);
         {
-            RECT tr = { 12, 8, 400, 32 };
-            RECT gr = { 280, 8, 540, 32 };
-            DrawUtf8(dc, strcmp(g_mode, "rarify") == 0 ? "沖裝條件" : "鎖定盾效", &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            RECT tr = { 12, 6, 360, 28 };
+            RECT gr = { 300, 6, WIN_W - 36, 28 };
+            DrawUtf8(dc, "自動強化條件", &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             DrawCp(dc, 950, g_gear, &gr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
-        SetTextColor(dc, RGB(210, 210, 210));
+        DrawButton(dc, CloseRect(), "X", RGB(72, 40, 40));
+        for (i = 0; i < 6; i++) DrawTab(dc, i, tabs[i]);
+        if (g_tab != TAB_SHIELD)
         {
-            RECT ir = { 12, 34, 540, 70 };
-            DrawUtf8(dc, strcmp(g_mode, "rarify") == 0
-                ? "先鎖定要保留的盾效，再按開始強化。鎖定會消耗單條鎖定捲軸。"
-                : "選擇一條盾效鎖定。鎖定後，傳奇覺醒只重洗這一條。",
-                &ir, DT_LEFT | DT_WORDBREAK);
-        }
-        for (i = 0; i < g_count; i++)
-        {
-            char line[128];
-            RECT rr = RowRect(i);
-            RECT lr = LockRect(i);
-            sprintf(line, "%d.  %s  %d", i + 1, g_names[i], g_values[i]);
-            SetTextColor(dc, g_locked == i + 1 ? RGB(120, 220, 140) : RGB(230, 230, 230));
-            DrawCp(dc, 950, line, &rr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            if (g_locked == i + 1) DrawButton(dc, lr, "已鎖定", RGB(40, 80, 48));
-            else if (g_locked == 0) DrawButton(dc, lr, "鎖定", RGB(72, 56, 28));
-            else DrawButton(dc, lr, "保護中", RGB(48, 48, 48));
-        }
-        if (strcmp(g_mode, "rarify") == 0)
-        {
-            RECT start = { 120, 78 + MAX_ROWS * 28 + 8, 250, 110 + MAX_ROWS * 28 + 8 };
-            RECT cancel = { 270, 78 + MAX_ROWS * 28 + 8, 400, 110 + MAX_ROWS * 28 + 8 };
-            DrawButton(dc, start, "開始強化", RGB(96, 64, 24));
-            DrawButton(dc, cancel, "取消", RGB(64, 40, 40));
+            RECT cap = { 12, 66, 220, 88 };
+            RECT hint = { 12, 90, 624, 114 };
+            RECT foot = { 12, 392, 220, 416 };
+            char page[48];
+            SetTextColor(dc, RGB(230, 210, 140));
+            DrawUtf8(dc, "符咒上限・不限", &cap, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            SetTextColor(dc, RGB(190, 190, 190));
+            DrawUtf8(dc, "任何一頁達成即停止；左下角可改「要中幾條」。", &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            for (i = 0; i < MAX_ROWS; i++)
+            {
+                char num[8];
+                RECT rr = PageRowRect(i);
+                RECT plus = { 12, rr.top, 32, rr.bottom };
+                RECT numRc = { 36, rr.top, 64, rr.bottom };
+                RECT drop = { 68, rr.top, 380, rr.bottom };
+                RECT plus2 = { 388, rr.top, 412, rr.bottom };
+                RECT val = { 420, rr.top, 560, rr.bottom };
+                RECT del = { 572, rr.top, 596, rr.bottom };
+                sprintf(num, "%d.", i + 1);
+                SetTextColor(dc, RGB(220, 200, 140));
+                DrawUtf8(dc, "+", &plus, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                DrawUtf8(dc, num, &numRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                DrawButton(dc, drop, "選擇盾效", RGB(36, 36, 40));
+                DrawButton(dc, plus2, "+", RGB(48, 44, 36));
+                DrawButton(dc, val, "", RGB(36, 36, 40));
+                DrawButton(dc, del, "X", RGB(56, 36, 36));
+            }
+            sprintf(page, "條件%s・未設定", tabs[g_tab]);
+            SetTextColor(dc, RGB(210, 180, 110));
+            DrawUtf8(dc, page, &foot, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            {
+                RECT once = { 220, 392, 350, 416 };
+                DrawUtf8(dc, "每次上線顯示一次", &once, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            }
         }
         else
         {
-            RECT unlock = { 120, 78 + MAX_ROWS * 28 + 8, 250, 110 + MAX_ROWS * 28 + 8 };
-            RECT cancel = { 270, 78 + MAX_ROWS * 28 + 8, 400, 110 + MAX_ROWS * 28 + 8 };
-            DrawButton(dc, unlock, "解除鎖定", RGB(48, 64, 88));
-            DrawButton(dc, cancel, "取消", RGB(64, 40, 40));
+            char status[160];
+            char scrolls[96];
+            RECT st = { 12, 66, 624, 88 };
+            RECT sc = { 12, 90, 624, 112 };
+            RECT hint = { 12, 112, 624, 128 };
+            if (g_locked > 0) sprintf(status, "狀態：只洗第 %d 條，其餘已鎖定保護", g_locked);
+            else sprintf(status, "狀態：未鎖定。選一條後按確認鎖定。");
+            sprintf(scrolls, "鎖定捲軸 %d    解除鎖定捲軸 %d", g_lockScrolls, g_unlockScrolls);
+            SetTextColor(dc, RGB(232, 196, 96));
+            DrawUtf8(dc, status, &st, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            SetTextColor(dc, RGB(200, 200, 200));
+            DrawUtf8(dc, scrolls, &sc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            DrawUtf8(dc, "以下為這件裝備目前的盾效，編號對應鎖定目標。", &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            for (i = 0; i < g_count; i++)
+            {
+                char line[160];
+                RECT rr = ShieldRowRect(i);
+                const char *mark = "";
+                COLORREF fill = RGB(36, 34, 32);
+                if (g_locked == i + 1)
+                {
+                    mark = "[只洗此條] ";
+                    fill = RGB(40, 72, 48);
+                }
+                else if (g_locked > 0)
+                {
+                    mark = "[已鎖定保護] ";
+                    fill = RGB(40, 40, 44);
+                }
+                else if (g_pick == i + 1)
+                {
+                    mark = "[已選取] ";
+                    fill = RGB(72, 56, 28);
+                }
+                sprintf(line, "%s%d.  %s  %s  %d", mark, i + 1, LevelText(g_levels[i]), g_names[i], g_values[i]);
+                DrawButton(dc, rr, "", fill);
+                SetTextColor(dc, g_locked == i + 1 ? RGB(140, 230, 160) : RGB(230, 230, 230));
+                DrawCp(dc, 950, line, &rr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            }
+            if (g_locked == 0)
+                DrawButton(dc, ConfirmRect(), "確認鎖定", g_pick > 0 ? RGB(96, 64, 24) : RGB(48, 48, 48));
+            else
+                DrawButton(dc, ConfirmRect(), "確認鎖定", RGB(40, 40, 40));
+            if (g_locked > 0)
+                DrawButton(dc, UnlockRect(), "解除鎖定", RGB(48, 64, 88));
+            else
+                DrawButton(dc, UnlockRect(), "解除鎖定", RGB(40, 40, 40));
         }
+        DrawButton(dc, StartRect(), "開始強化", RGB(120, 84, 28));
+        DrawButton(dc, CancelRect(), "取消", RGB(64, 40, 40));
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -690,24 +851,46 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         int x = (short)LOWORD(lp);
         int y = (short)HIWORD(lp);
         int i;
-        for (i = 0; i < g_count; i++)
+        if (Hit(CloseRect(), x, y) || Hit(CancelRect(), x, y))
         {
-            RECT lr = LockRect(i);
-            if (x >= lr.left && x <= lr.right && y >= lr.top && y <= lr.bottom && g_locked == 0)
+            SendUi("cancel", 0);
+            return 0;
+        }
+        for (i = 0; i < 6; i++)
+        {
+            if (Hit(TabRect(i), x, y))
             {
-                SendUi("lock", i + 1);
+                g_tab = i;
+                InvalidateRect(hwnd, NULL, TRUE);
                 return 0;
             }
         }
-        if (y >= 78 + MAX_ROWS * 28 + 8 && y <= 110 + MAX_ROWS * 28 + 8)
+        if (g_tab == TAB_SHIELD)
         {
-            if (x >= 120 && x <= 250)
+            if (g_locked == 0)
             {
-                if (strcmp(g_mode, "rarify") == 0) SendUi("start", 0);
-                else SendUi("unlock", 0);
+                for (i = 0; i < g_count; i++)
+                {
+                    if (Hit(ShieldRowRect(i), x, y))
+                    {
+                        g_pick = i + 1;
+                        InvalidateRect(hwnd, NULL, TRUE);
+                        return 0;
+                    }
+                }
             }
-            else if (x >= 270 && x <= 400) SendUi("cancel", 0);
+            if (Hit(ConfirmRect(), x, y) && g_locked == 0 && g_pick > 0)
+            {
+                SendUi("lock", g_pick);
+                return 0;
+            }
+            if (Hit(UnlockRect(), x, y) && g_locked > 0)
+            {
+                SendUi("unlock", 0);
+                return 0;
+            }
         }
+        if (Hit(StartRect(), x, y)) SendUi("start", 0);
         return 0;
     }
     case WM_TIMER:
@@ -715,7 +898,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         {
             RECT rc;
             GetWindowRect(g_game, &rc);
-            SetWindowPos(hwnd, HWND_TOP, rc.left + 180, rc.top + 120, 560, 78 + MAX_ROWS * 28 + 52, SWP_NOACTIVATE);
+            SetWindowPos(hwnd, HWND_TOP, rc.left + 160, rc.top + 90, WIN_W, WIN_H, SWP_NOACTIVATE);
         }
         return 0;
     }
@@ -734,8 +917,8 @@ static DWORD WINAPI UiThread(LPVOID unused)
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     RegisterClassA(&wc);
     g_font = CreateFontA(16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, "Microsoft JhengHei");
-    g_overlay = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "NosCoreUiOverlay", "NosCore UI",
-        WS_POPUP | WS_BORDER, 200, 160, 560, 420, NULL, NULL, wc.hInstance, NULL);
+    g_overlay = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "NosCoreUiOverlay", "自動強化條件",
+        WS_POPUP | WS_BORDER, 200, 160, WIN_W, WIN_H, NULL, NULL, wc.hInstance, NULL);
     SetTimer(g_overlay, 1, 250, NULL);
     while (GetMessage(&msg, NULL, 0, 0) > 0)
     {

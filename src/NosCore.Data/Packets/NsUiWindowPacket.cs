@@ -20,11 +20,18 @@ namespace NosCore.Data.Packets
         [PacketIndex(3)]
         public sbyte Rare { get; set; }
 
-        [PacketIndex(4, EscapeSpaces = true)]
+        [PacketIndex(4)]
+        public short LockScrolls { get; set; }
+
+        [PacketIndex(5)]
+        public short UnlockScrolls { get; set; }
+
+        [PacketIndex(6, EscapeSpaces = true)]
         public string? GearName { get; set; }
 
-        // level,value,name rows separated by ';'.
-        [PacketIndex(5, EscapeSpaces = true)]
+        // Rows follow ShellOptionService.Load order, matching RerollTargetSlot.
+        // Format: level,value,name;...
+        [PacketIndex(7, EscapeSpaces = true)]
         public string? Rows { get; set; }
     }
 }
