@@ -605,14 +605,28 @@ static int WINAPI HookSend(SOCKET s, const char *buf, int len, int flags)
     return result;
 }
 
+static HWND g_gameCandidate;
+static int g_gameArea;
+
 static BOOL CALLBACK FindGame(HWND hwnd, LPARAM pid)
 {
     DWORD windowPid = 0;
+    RECT rc;
+    int area;
+    char cls[64];
     GetWindowThreadProcessId(hwnd, &windowPid);
-    if (windowPid == (DWORD)pid && IsWindowVisible(hwnd) && GetWindow(hwnd, GW_OWNER) == NULL)
+    if (windowPid != (DWORD)pid || !IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != NULL)
+        return TRUE;
+    /* Overlay is also a visible top-level window. Anchoring to it makes the timer walk down-right. */
+    if (hwnd == g_overlay) return TRUE;
+    if (GetClassNameA(hwnd, cls, sizeof(cls)) > 0 && strcmp(cls, "NosCoreUiOverlay") == 0)
+        return TRUE;
+    if (!GetWindowRect(hwnd, &rc)) return TRUE;
+    area = (rc.right - rc.left) * (rc.bottom - rc.top);
+    if (area > g_gameArea)
     {
-        g_game = hwnd;
-        return FALSE;
+        g_gameArea = area;
+        g_gameCandidate = hwnd;
     }
     return TRUE;
 }
@@ -894,11 +908,18 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_TIMER:
-        if (g_game)
+        if (g_game && g_game != hwnd)
         {
             RECT rc;
+            RECT now;
+            int x;
+            int y;
             GetWindowRect(g_game, &rc);
-            SetWindowPos(hwnd, HWND_TOP, rc.left + 160, rc.top + 90, WIN_W, WIN_H, SWP_NOACTIVATE);
+            GetWindowRect(hwnd, &now);
+            x = rc.left + 160;
+            y = rc.top + 90;
+            if (now.left != x || now.top != y)
+                SetWindowPos(hwnd, HWND_TOP, x, y, WIN_W, WIN_H, SWP_NOACTIVATE);
         }
         return 0;
     }
@@ -960,8 +981,10 @@ static DWORD WINAPI HookThread(LPVOID unused)
     Log("hooks ready");
     for (;;)
     {
-        g_game = NULL;
+        g_gameCandidate = NULL;
+        g_gameArea = 0;
         EnumWindows(FindGame, (LPARAM)GetCurrentProcessId());
+        g_game = g_gameCandidate;
         Sleep(1000);
     }
     return 0;
