@@ -979,6 +979,8 @@ namespace NosCore.Parser.Tests
 
             Assert.AreEqual(ItemEffectType.OptionLockScroll, _savedItems.Single(i => i.VNum == 5511).Effect);
             Assert.AreEqual(ItemEffectType.OptionUnlockScroll, _savedItems.Single(i => i.VNum == 5422).Effect);
+            Assert.IsTrue(_savedItems.Single(i => i.VNum == 5511).Flag4);
+            Assert.IsTrue(_savedItems.Single(i => i.VNum == 5422).Flag4);
         }
         [TestMethod]
         public async Task ItemParser_VNumRange4101to4105OverridesEquipmentSlotToMainWeapon()

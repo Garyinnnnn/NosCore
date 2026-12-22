@@ -3193,8 +3193,10 @@ a Flamberge (`$CreateItem 299 5`), Rainbow Pearls (`$CreateItem 1429 20`) and a 
 - [ ] Double-click the Magic Eraser, then click the worn weapon: "All the options have been
       removed.", the eraser is used and the weapon's window no longer lists options
 - [ ] After the parser has saved items 5511 and 5422, `$CreateItem 5511 1` and `$CreateItem 5422 1`.
-      The client still shows the original scroll names. Put a weapon with at least two shell
-      options in equipment bag slot 0, then `$LockOption bag 0 2`. The lock scroll is used up.
+      The client still shows the original scroll names. Double-click 5511 and click a weapon with
+      at least two shell options. The dialog lists the lines; Yes on one line, then Yes on the
+      confirm, uses up the lock scroll and marks that line `[只洗此條]`.
+      `$LockOption bag 0 2` still works as a fallback. The lock scroll is used up.
       A second `$LockOption` on the same weapon is refused and does not consume another scroll
 - [ ] Wear Legendary Awakening Amulet 4261 and gamble that locked weapon successfully. Rarity
       still changes. Only the second shell line changes; the other lines stay. The lock remains,

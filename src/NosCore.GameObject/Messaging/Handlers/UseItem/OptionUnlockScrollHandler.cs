@@ -6,6 +6,7 @@
 
 using System.Threading.Tasks;
 using JetBrains.Annotations;
+using NosCore.Data.Enumerations;
 using NosCore.Data.Enumerations.Items;
 using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Messaging.Events;
@@ -17,7 +18,7 @@ using NosCore.Packets.Enumerations;
 namespace NosCore.GameObject.Messaging.Handlers.UseItem;
 
 [UsedImplicitly]
-public sealed class OptionUnlockScrollHandler(IOptionLockService optionLock)
+public sealed class OptionUnlockScrollHandler(IOptionLockDialogService dialog)
 {
     [UsedImplicitly]
     public async Task Handle(ItemUsedEvent evt)
@@ -32,14 +33,13 @@ public sealed class OptionUnlockScrollHandler(IOptionLockService optionLock)
             || session.Character.InventoryService.LoadBySlotAndType(targetSlot, targetType.ToNoscorePocketType())?.ItemInstance
                 is not WearableInstance gear)
         {
-            await session.SendPacketAsync(session.Character.GenerateSay(
-                "把解除鎖定捲軸留在背包，使用：$UnlockOption bag <格> 或 $UnlockOption wear <格>。",
-                SayColorType.Yellow));
+            var message = evt.Packet.TargetType is null
+                ? "雙擊解除鎖定捲軸，再點選要解除的武器或防具。"
+                : "請對武器或防具使用解除鎖定捲軸。";
+            await session.SendPacketAsync(session.Character.GenerateSay(message, SayColorType.Yellow));
             return;
         }
 
-        var result = await optionLock.UnlockAsync(session.Character, gear);
-        await session.SendPacketAsync(session.Character.GenerateSay(
-            result.Message, result.Ok ? SayColorType.Green : SayColorType.Red));
+        await dialog.OpenAsync(session, gear, unlockScroll: true);
     }
 }

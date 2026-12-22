@@ -838,6 +838,12 @@ namespace NosCore.Parser.Parsers
                 _ => item.Effect,
             };
 
+            // Flag4 makes the client ask for a target item, so the scroll can be dropped on gear.
+            if (item.VNum is 5511 or 5422)
+            {
+                item.Flag4 = true;
+            }
+
             item.Material = item.VNum switch
             {
                 1013 => MaterialType.GillionStone,

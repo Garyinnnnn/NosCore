@@ -15,6 +15,7 @@ using NosCore.GameObject.Infastructure;
 using NosCore.GameObject.InterChannelCommunication.Hubs.AuthHub;
 using NosCore.GameObject.InterChannelCommunication.Hubs.PubSub;
 using NosCore.GameObject.Services.BroadcastService;
+using NosCore.GameObject.Services.OptionLockService;
 using NosCore.GameObject.Services.PacketHandlerService;
 using NosCore.Networking;
 using NosCore.Networking.Encoding;
@@ -65,6 +66,9 @@ namespace NosCore.GameObject.Networking.ClientSession
 
         // Set when a lock scroll is dropped on equipment; $LockOption then names the option.
         public Guid? PendingOptionLockEquipmentId { get; set; }
+
+        // Open lock dialog: which gear, which line is being offered, and whether the next Yes confirms.
+        public OptionLockDialogState? OptionLockDialog { get; set; }
 
         // Completes once every disconnect step has run and the entity is gone.
         public Task Disconnected => _disconnected.Task;
