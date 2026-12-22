@@ -123,7 +123,7 @@ public sealed class OptionLockDialogService(
             case OptionLockDialogStep.ChooseLine when yes:
                 dialog.Step = OptionLockDialogStep.ConfirmLock;
                 await Ask(session,
-                    $"確認將「第 {dialog.Line} 條：{OptionName(gear, options[dialog.Line - 1])}」設為唯一重洗目標？其他效果將被鎖定，消耗單條鎖定捲軸 x1。");
+                    $"確認將「第 {dialog.Line} 條：{OptionLabel(gear, options[dialog.Line - 1])}」設為唯一重洗目標？其他效果將被鎖定，消耗單條鎖定捲軸 x1。");
                 return;
             case OptionLockDialogStep.ChooseLine:
                 if (dialog.Line >= options.Count)
@@ -169,8 +169,10 @@ public sealed class OptionLockDialogService(
     private Task AskCurrentLine(ClientSession session, WearableInstance gear, List<EquipmentOptionDto> options, byte line)
     {
         var option = options[line - 1];
-        return Ask(session, $"鎖定此條（只洗這條）？第 {line} 條：{OptionName(gear, option)} 數值 {option.Value}");
+        return Ask(session, $"鎖定此條（只洗這條）？第 {line} 條：{OptionLabel(gear, option)} 數值 {option.Value}");
     }
+
+    public static string OptionLabel(WearableInstance gear, EquipmentOptionDto option) => OptionName(gear, option);
 
     private async Task ShowStatus(ClientSession session, WearableInstance gear, List<EquipmentOptionDto> options)
     {
@@ -185,7 +187,7 @@ public sealed class OptionLockDialogService(
         {
             var mark = locked == 0 ? "" : locked == i + 1 ? "[只洗此條] " : "[已鎖定保護] ";
             var option = options[i];
-            await Say(session, $"{mark}第 {i + 1} 條：{OptionName(gear, option)} 數值 {option.Value}", SayColorType.Yellow);
+            await Say(session, $"{mark}第 {i + 1} 條：{OptionLabel(gear, option)} 數值 {option.Value}", SayColorType.Yellow);
         }
     }
 

@@ -18,7 +18,7 @@ using NosCore.Packets.Enumerations;
 namespace NosCore.GameObject.Messaging.Handlers.UseItem;
 
 [UsedImplicitly]
-public sealed class OptionUnlockScrollHandler(IOptionLockDialogService dialog)
+public sealed class OptionUnlockScrollHandler(IOptionLockDialogService dialog, IOptionLockOverlayService overlay)
 {
     [UsedImplicitly]
     public async Task Handle(ItemUsedEvent evt)
@@ -37,6 +37,12 @@ public sealed class OptionUnlockScrollHandler(IOptionLockDialogService dialog)
                 ? "雙擊解除鎖定捲軸，再點選要解除的武器或防具。"
                 : "請對武器或防具使用解除鎖定捲軸。";
             await session.SendPacketAsync(session.Character.GenerateSay(message, SayColorType.Yellow));
+            return;
+        }
+
+        if (session.UiOverlayReady)
+        {
+            await overlay.OpenLockAsync(session, gear);
             return;
         }
 

@@ -18,7 +18,7 @@ using NosCore.Packets.Enumerations;
 namespace NosCore.GameObject.Messaging.Handlers.UseItem;
 
 [UsedImplicitly]
-public sealed class OptionLockScrollHandler(IOptionLockDialogService dialog)
+public sealed class OptionLockScrollHandler(IOptionLockDialogService dialog, IOptionLockOverlayService overlay)
 {
     [UsedImplicitly]
     public async Task Handle(ItemUsedEvent evt)
@@ -44,6 +44,12 @@ public sealed class OptionLockScrollHandler(IOptionLockDialogService dialog)
         }
 
         session.PendingOptionLockEquipmentId = gear.Id;
+        if (session.UiOverlayReady)
+        {
+            await overlay.OpenLockAsync(session, gear);
+            return;
+        }
+
         await dialog.OpenAsync(session, gear, unlockScroll: false);
     }
 }

@@ -51,10 +51,14 @@ namespace NosCore.PacketHandlers.Tests.Upgrades
             _otherOperation.Setup(o => o.Kind).Returns(UpgradePacketType.RarifyItem);
             _otherOperation.Setup(o => o.Window).Returns(NpcDialogWindow.Upgrade);
             _logger = new Mock<ILogger<UpgradePacketHandler>>();
+            var overlay = new Mock<NosCore.GameObject.Services.OptionLockService.IOptionLockOverlayService>();
+            overlay.Setup(o => o.TryHoldRarifyAsync(It.IsAny<ClientSession>(), It.IsAny<UpgradePacket>()))
+                .ReturnsAsync(false);
             _handler = new UpgradePacketHandler(
                 new[] { _otherOperation.Object, _matchingOperation.Object },
                 _logger.Object,
-                World.LogLanguageLocalizer, World.NpcDialogService, World.NpcServiceCatalog);
+                World.LogLanguageLocalizer, World.NpcDialogService, World.NpcServiceCatalog,
+                overlay.Object);
         }
 
         [TestMethod]

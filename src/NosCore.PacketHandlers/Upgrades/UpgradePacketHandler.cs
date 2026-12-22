@@ -12,6 +12,7 @@ using NosCore.Data.Enumerations.Interaction;
 using NosCore.GameObject.Infastructure;
 using NosCore.GameObject.Networking.ClientSession;
 using NosCore.GameObject.Services.NpcDialogService;
+using NosCore.GameObject.Services.OptionLockService;
 using NosCore.GameObject.Services.ShopService;
 using NosCore.GameObject.Services.UpgradeService;
 using NosCore.Packets.ClientPackets.Player;
@@ -28,7 +29,8 @@ namespace NosCore.PacketHandlers.Upgrades
         ILogger<UpgradePacketHandler> logger,
         ILogLanguageLocalizer<LogLanguageKey> logLanguage,
         INpcDialogService npcDialogService,
-        INpcServiceCatalog npcServices)
+        INpcServiceCatalog npcServices,
+        IOptionLockOverlayService overlay)
         : PacketHandler<UpgradePacket>, IWorldPacketHandler
     {
         public override async Task ExecuteAsync(UpgradePacket packet, ClientSession session)
@@ -50,6 +52,11 @@ namespace NosCore.PacketHandlers.Upgrades
             }
 
             if (operation.Service is { } service && !IsOfferedByOpenNpc(session, operation.Window, service))
+            {
+                return;
+            }
+
+            if (await overlay.TryHoldRarifyAsync(session, packet))
             {
                 return;
             }

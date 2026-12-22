@@ -21,6 +21,7 @@ using NosCore.Networking;
 using NosCore.Networking.Encoding;
 using NosCore.Packets.Attributes;
 using NosCore.Data.CommandPackets;
+using NosCore.Packets.ClientPackets.Player;
 using NosCore.Packets.Interfaces;
 using NosCore.Shared.I18N;
 using Microsoft.Extensions.Logging;
@@ -69,6 +70,17 @@ namespace NosCore.GameObject.Networking.ClientSession
 
         // Open lock dialog: which gear, which line is being offered, and whether the next Yes confirms.
         public OptionLockDialogState? OptionLockDialog { get; set; }
+
+        // Set after the injected overlay answers $NsUi hello.
+        public bool UiOverlayReady { get; set; }
+
+        public Guid? OverlayGearId { get; set; }
+
+        public string? OverlayMode { get; set; }
+
+        public UpgradePacket? PendingRarify { get; set; }
+
+        public bool RarifyOverlayConfirmed { get; set; }
 
         // Completes once every disconnect step has run and the entity is gone.
         public Task Disconnected => _disconnected.Task;
