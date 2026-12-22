@@ -36,6 +36,7 @@ static int g_sessionKnown;
 static unsigned short g_keepAlive;
 static int g_injected;
 static int g_helloSent;
+static int g_inGame;
 static HWND g_game;
 static HWND g_overlay;
 static HFONT g_font;
@@ -105,6 +106,7 @@ static void NoteWorldSocket(SOCKET s)
         g_sessionKnown = 0;
         g_injected = 0;
         g_helloSent = 0;
+        g_inGame = 0;
         g_keepAlive = 0;
         g_rxLen = 0;
         Log("world socket changed");
@@ -462,7 +464,9 @@ static void ObserveServerBytes(const char *buf, int len)
             g_loggedPackets++;
         }
         if (strncmp(plain, "nsui ", 5) == 0) ParseNsui(plain);
-        if (!g_helloSent && g_sessionKnown)
+        /* Hello is an in-game command. Sending it on the character list is refused. */
+        if (strncmp(plain, "stat ", 5) == 0 || strncmp(plain, "c_info ", 7) == 0) g_inGame = 1;
+        if (!g_helloSent && g_sessionKnown && g_inGame)
         {
             g_helloSent = 1;
             Log("sending hello");

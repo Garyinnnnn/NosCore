@@ -29,14 +29,21 @@ public sealed class OptionUnlockScrollHandler(IOptionLockDialogService dialog, I
         }
 
         var session = evt.ClientSession;
-        if (evt.Packet.TargetType is not { } targetType || evt.Packet.TargetSlot is not { } targetSlot
-            || session.Character.InventoryService.LoadBySlotAndType(targetSlot, targetType.ToNoscorePocketType())?.ItemInstance
-                is not WearableInstance gear)
+        if (evt.Packet.TargetType is not { } targetType || evt.Packet.TargetSlot is not { } targetSlot)
         {
-            var message = evt.Packet.TargetType is null
-                ? "雙擊解除鎖定捲軸，再點選要解除的武器或防具。"
-                : "請對武器或防具使用解除鎖定捲軸。";
-            await session.SendPacketAsync(session.Character.GenerateSay(message, SayColorType.Yellow));
+            // The local client sends u_i on double-click and does not enter target mode.
+            session.PendingOptionScroll = 2;
+            await session.SendPacketAsync(session.Character.GenerateSay(
+                "請右鍵點選要解除鎖定的武器或防具。", SayColorType.Yellow));
+            return;
+        }
+
+        session.PendingOptionScroll = 0;
+        if (session.Character.InventoryService.LoadBySlotAndType(targetSlot, targetType.ToNoscorePocketType())?.ItemInstance
+            is not WearableInstance gear)
+        {
+            await session.SendPacketAsync(session.Character.GenerateSay(
+                "請對武器或防具使用解除鎖定捲軸。", SayColorType.Yellow));
             return;
         }
 

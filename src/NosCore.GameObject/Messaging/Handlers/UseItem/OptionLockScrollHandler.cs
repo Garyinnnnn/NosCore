@@ -31,10 +31,14 @@ public sealed class OptionLockScrollHandler(IOptionLockDialogService dialog, IOp
         var session = evt.ClientSession;
         if (evt.Packet.TargetType is not { } targetType || evt.Packet.TargetSlot is not { } targetSlot)
         {
+            // The local client sends u_i on double-click and does not enter target mode.
+            session.PendingOptionScroll = 1;
             await session.SendPacketAsync(session.Character.GenerateSay(
-                "雙擊單條鎖定捲軸，再點選要鎖定的武器或防具。", SayColorType.Yellow));
+                "請右鍵點選要鎖定的武器或防具。", SayColorType.Yellow));
             return;
         }
+
+        session.PendingOptionScroll = 0;
 
         if (session.Character.InventoryService.LoadBySlotAndType(targetSlot, targetType.ToNoscorePocketType())?.ItemInstance
             is not WearableInstance gear)

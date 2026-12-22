@@ -18,6 +18,7 @@ using NosCore.GameObject.Networking.ClientSession;
 using NosCore.GameObject.Services.ItemGenerationService;
 using NosCore.GameObject.Services.ItemGenerationService.Item;
 using NosCore.GameObject.Services.ItemInfoService;
+using NosCore.GameObject.Services.OptionLockService;
 using NosCore.Packets.ClientPackets.Player;
 using NosCore.Packets.Enumerations;
 using NosCore.Data.Enumerations.Character;
@@ -27,7 +28,8 @@ namespace NosCore.PacketHandlers.Inventory
     public class EquipmentInfoPacketHandler(IItemInfoService itemInfoService, IItemCatalog itemCatalog,
             IItemGenerationService itemProvider, ISessionRegistry sessionRegistry,
             IPersonalWarehouseService personalWarehouse, IFamilyWarehouseService familyWarehouse,
-            IEquipmentStatsService equipmentStatsService)
+            IEquipmentStatsService equipmentStatsService, IOptionLockDialogService optionLockDialog,
+            IOptionLockOverlayService optionLockOverlay)
         : PacketHandler<EquipmentInfoPacket>, IWorldPacketHandler
     {
         public override async Task ExecuteAsync(EquipmentInfoPacket packet, ClientSession clientSession)
@@ -36,6 +38,21 @@ namespace NosCore.PacketHandlers.Inventory
             if (item == null)
             {
                 return;
+            }
+
+            if (ownedByCharacter && clientSession.PendingOptionScroll != 0 && item is WearableInstance gear)
+            {
+                var unlock = clientSession.PendingOptionScroll == 2;
+                clientSession.PendingOptionScroll = 0;
+                clientSession.PendingOptionLockEquipmentId = gear.Id;
+                if (clientSession.UiOverlayReady)
+                {
+                    await optionLockOverlay.OpenLockAsync(clientSession, gear);
+                }
+                else
+                {
+                    await optionLockDialog.OpenAsync(clientSession, gear, unlock);
+                }
             }
 
             // 檢視自己的 SP 卡時帶入目前穿戴武器殼的 SL 加成，讓介面顯示 (+N)；交易／個人商店／樣品則不帶。

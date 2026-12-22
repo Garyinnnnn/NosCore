@@ -16,6 +16,7 @@ using NosCore.GameObject.Ecs.Interfaces;
 using NosCore.GameObject.Services.EquipmentService;
 using NosCore.GameObject.Services.ExchangeService;
 using NosCore.GameObject.Services.FamilyService;
+using NosCore.GameObject.Networking.ClientSession;
 using NosCore.GameObject.Services.InventoryService;
 using NosCore.GameObject.Services.ItemInfoService;
 using NosCore.GameObject.Services.ItemGenerationService;
@@ -56,8 +57,14 @@ namespace NosCore.PacketHandlers.Tests.Inventory
             personalWarehouse.Setup(w => w.GetItemAsync(Session, WarehouseType.PetWarehouse, 5)).ReturnsAsync(ItemProvider.Create(1, 1));
             var familyWarehouse = new Mock<IFamilyWarehouseService>();
             familyWarehouse.Setup(w => w.GetItemAsync(Session, 6)).ReturnsAsync(ItemProvider.Create(1, 1));
+            var optionLockDialog = new Mock<NosCore.GameObject.Services.OptionLockService.IOptionLockDialogService>();
+            var optionLockOverlay = new Mock<NosCore.GameObject.Services.OptionLockService.IOptionLockOverlayService>();
+            optionLockOverlay.Setup(o => o.OpenLockAsync(It.IsAny<ClientSession>(), It.IsAny<NosCore.GameObject.Services.ItemGenerationService.Item.WearableInstance>()))
+                .Returns(Task.CompletedTask);
+            optionLockDialog.Setup(d => d.OpenAsync(It.IsAny<ClientSession>(), It.IsAny<NosCore.GameObject.Services.ItemGenerationService.Item.WearableInstance>(), It.IsAny<bool>()))
+                .Returns(Task.CompletedTask);
             _handler = new EquipmentInfoPacketHandler(_itemInfoService.Object, itemCatalog.Object, ItemProvider, World.SessionRegistry,
-                personalWarehouse.Object, familyWarehouse.Object, _equipmentStatsService.Object);
+                personalWarehouse.Object, familyWarehouse.Object, _equipmentStatsService.Object, optionLockDialog.Object, optionLockOverlay.Object);
         }
 
         [TestMethod]

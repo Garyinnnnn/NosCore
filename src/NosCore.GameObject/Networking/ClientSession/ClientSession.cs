@@ -74,6 +74,10 @@ namespace NosCore.GameObject.Networking.ClientSession
         // Set after the injected overlay answers $NsUi hello.
         public bool UiOverlayReady { get; set; }
 
+        // Client Item.dat does not mark the lock scrolls as targeted items, so a double-click
+        // arrives without a gear slot. 1 waits for a lock target, 2 waits for an unlock target.
+        public byte PendingOptionScroll { get; set; }
+
         public Guid? OverlayGearId { get; set; }
 
         public string? OverlayMode { get; set; }
