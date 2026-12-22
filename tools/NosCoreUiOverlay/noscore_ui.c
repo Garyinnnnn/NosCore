@@ -34,6 +34,7 @@ static SOCKET g_world = INVALID_SOCKET;
 static int g_sessionId;
 static int g_sessionKnown;
 static unsigned short g_keepAlive;
+static int g_injected;
 static int g_helloSent;
 static HWND g_game;
 static HWND g_overlay;
@@ -97,6 +98,20 @@ static int IsWorld(SOCKET s)
     return ntohs(addr.sin_port) == WORLD_PORT;
 }
 
+static void NoteWorldSocket(SOCKET s)
+{
+    if (g_world != INVALID_SOCKET && g_world != s)
+    {
+        g_sessionKnown = 0;
+        g_injected = 0;
+        g_helloSent = 0;
+        g_keepAlive = 0;
+        g_rxLen = 0;
+        Log("world socket changed");
+    }
+    g_world = s;
+}
+
 static void DecodeServerPacket(const unsigned char *src, int len, char *out, int outCap)
 {
     int i = 0, o = 0;
@@ -111,14 +126,23 @@ static void DecodeServerPacket(const unsigned char *src, int len, char *out, int
     out[o] = 0;
 }
 
-static void DecryptClientBody(const unsigned char *src, int len, int sessionId, char *out, int outCap)
+static unsigned short NextKeep(unsigned short last)
+{
+    return last >= 65534 ? 0 : (unsigned short)(last + 1);
+}
+
+static unsigned short AdvanceKeep(unsigned short last, int steps)
+{
+    while (steps-- > 0) last = NextKeep(last);
+    return last;
+}
+
+static void SessionDecrypt(const unsigned char *src, int len, int sessionId, unsigned char *plain)
 {
     unsigned char key = (unsigned char)(sessionId & 0xFF);
     unsigned char mode = (unsigned char)(((sessionId >> 6) & 0xFF) & 0x03);
-    unsigned char plain[2048];
-    int i, n = len < 2048 ? len : 2048;
-    int o = 0;
-    for (i = 0; i < n; i++)
+    int i;
+    for (i = 0; i < len; i++)
     {
         unsigned char b = src[i];
         switch (mode)
@@ -130,32 +154,73 @@ static void DecryptClientBody(const unsigned char *src, int len, int sessionId, 
         }
         plain[i] = b;
     }
-    i = 0;
-    while (i < n && o + 1 < outCap)
+}
+
+/* Same packed-mode index skip as Utf8WorldDecoder.DecryptPrivate. */
+static void DecryptPrivatePiece(const unsigned char *str, int strLen, char *out, int outCap)
+{
+    static const char alphabet[] = " -.0123456789n";
+    int count, o = 0;
+    for (count = 0; count < strLen; count++)
     {
-        unsigned char c = plain[i++];
-        int k;
-        if (c <= 0x7A)
+        if (str[count] <= 0x7A)
         {
-            for (k = 0; k < c && i < n && o + 1 < outCap; k++)
-                out[o++] = (char)(plain[i++] ^ 0xFF);
+            int n = str[count];
+            int i;
+            for (i = 0; i < n; i++)
+            {
+                unsigned char b = 255;
+                count++;
+                if (count < strLen) b = (unsigned char)(str[count] ^ 0xFF);
+                if (o + 1 < outCap) out[o++] = (char)b;
+            }
         }
         else
         {
-            static const char alphabet[] = " -.0123456789n";
-            int count = c & 0x7F;
-            for (k = 0; k < count && i < n; k++)
+            int n = str[count] & 0x7F;
+            int i;
+            for (i = 0; i < n; i++)
             {
-                unsigned char packed = plain[i++];
-                int high = (packed & 0xF0) >> 4;
-                int low = packed & 0x0F;
-                if (high != 0 && high != 0xF && o + 1 < outCap) out[o++] = alphabet[high - 1];
-                if (low != 0 && low != 0xF && o + 1 < outCap) out[o++] = alphabet[low - 1];
+                unsigned char packed = 0;
+                int high, low;
+                count++;
+                if (count < strLen) packed = str[count];
+                high = (packed & 0xF0) >> 4;
+                low = packed & 0x0F;
+                if (high != 0 && high != 0xF)
+                {
+                    if (high >= 1 && high <= 14 && o + 1 < outCap) out[o++] = alphabet[high - 1];
+                    i++;
+                }
+                if (low != 0 && low != 0xF)
+                {
+                    if (low >= 1 && low <= 14 && o + 1 < outCap) out[o++] = alphabet[low - 1];
+                }
             }
         }
-        if (i < n && plain[i] == 0xFF) break;
     }
     out[o] = 0;
+}
+
+static int DecodeClientPackets(const unsigned char *src, int len, int sessionId, char packets[][512], int maxPackets)
+{
+    unsigned char plain[2048];
+    int i = 0, count = 0;
+    if (len <= 0 || len > (int)sizeof(plain)) return -1;
+    SessionDecrypt(src, len, sessionId, plain);
+    while (i < len && count < maxPackets)
+    {
+        int start = i;
+        while (i < len && plain[i] != 0xFF) i++;
+        if (i > start)
+        {
+            DecryptPrivatePiece(plain + start, i - start, packets[count], 512);
+            count++;
+        }
+        if (i >= len) break;
+        i++;
+    }
+    return count;
 }
 
 static int EncryptClientPacket(const char *plain, int sessionId, unsigned char *out, int outCap)
@@ -260,13 +325,42 @@ static void RememberSessionFromFirstPacket(const unsigned char *src, int len)
     }
 }
 
+static int RewriteClientSend(const unsigned char *src, int len, unsigned char *out, int outCap)
+{
+    char packets[8][512];
+    int count = DecodeClientPackets(src, len, g_sessionId, packets, 8);
+    int i, used = 0;
+    if (count <= 0) return -1;
+    for (i = 0; i < count; i++)
+    {
+        unsigned int keep = 0;
+        char rebuilt[512];
+        char *rest;
+        unsigned char enc[640];
+        int n;
+        unsigned short sent;
+        if (sscanf(packets[i], "%u", &keep) != 1 || keep > 65534) return -1;
+        sent = AdvanceKeep((unsigned short)keep, g_injected);
+        rest = strchr(packets[i], ' ');
+        sprintf(rebuilt, "%u%s", (unsigned)sent, rest ? rest : "");
+        n = EncryptClientPacket(rebuilt, g_sessionId, enc, sizeof(enc));
+        if (n <= 0 || used + n > outCap) return -1;
+        memcpy(out + used, enc, n);
+        used += n;
+        g_keepAlive = sent;
+    }
+    return used;
+}
+
 static void RememberKeepAlive(const unsigned char *src, int len)
 {
-    char plain[256];
+    char packets[8][512];
+    int count;
     unsigned int keep = 0;
     if (!g_sessionKnown) return;
-    DecryptClientBody(src, len, g_sessionId, plain, sizeof(plain));
-    if (sscanf(plain, "%u", &keep) == 1) g_keepAlive = (unsigned short)keep;
+    count = DecodeClientPackets(src, len, g_sessionId, packets, 8);
+    if (count > 0 && sscanf(packets[count - 1], "%u", &keep) == 1 && keep <= 65534)
+        g_keepAlive = (unsigned short)keep;
 }
 
 static void SendUi(const char *action, int line)
@@ -277,13 +371,19 @@ static void SendUi(const char *action, int line)
     SOCKET s;
     EnterCriticalSection(&g_lock);
     s = g_world;
-    LeaveCriticalSection(&g_lock);
-    if (!g_sessionKnown || s == INVALID_SOCKET || !g_send) return;
-    g_keepAlive++;
-    if (line > 0) sprintf(plain, "%u $NsUi %s %d", g_keepAlive, action, line);
-    else sprintf(plain, "%u $NsUi %s", g_keepAlive, action);
+    if (!g_sessionKnown || s == INVALID_SOCKET || !g_send)
+    {
+        LeaveCriticalSection(&g_lock);
+        return;
+    }
+    /* 插入的封包會佔用下一個存活序號。之後客戶端封包要一併往後推，否則伺服器會斷線。 */
+    g_keepAlive = NextKeep(g_keepAlive);
+    g_injected++;
+    if (line > 0) sprintf(plain, "%u $NsUi %s %d", (unsigned)g_keepAlive, action, line);
+    else sprintf(plain, "%u $NsUi %s", (unsigned)g_keepAlive, action);
     n = EncryptClientPacket(plain, g_sessionId, enc, sizeof(enc));
     if (n > 0) g_send(s, (const char *)enc, n, 0);
+    LeaveCriticalSection(&g_lock);
 }
 
 static void CaretToText(char *s)
@@ -383,7 +483,7 @@ static int WINAPI HookRecv(SOCKET s, char *buf, int len, int flags)
     if (n > 0 && IsWorld(s))
     {
         EnterCriticalSection(&g_lock);
-        g_world = s;
+        NoteWorldSocket(s);
         LeaveCriticalSection(&g_lock);
         ObserveServerBytes(buf, n);
     }
@@ -397,7 +497,7 @@ static int WINAPI HookWSARecv(SOCKET s, LPWSABUF bufs, DWORD count, LPDWORD recv
     if (r == 0 && recvd && *recvd > 0 && IsWorld(s) && bufs && count > 0 && bufs[0].buf)
     {
         EnterCriticalSection(&g_lock);
-        g_world = s;
+        NoteWorldSocket(s);
         LeaveCriticalSection(&g_lock);
         ObserveServerBytes(bufs[0].buf, (int)*recvd);
     }
@@ -410,33 +510,61 @@ static int WINAPI HookWSARecv(SOCKET s, LPWSABUF bufs, DWORD count, LPDWORD recv
 
 static int WINAPI HookSend(SOCKET s, const char *buf, int len, int flags)
 {
-    if (len > 0 && IsWorld(s))
+    unsigned char rewritten[4096];
+    int rewrittenLen = 0;
+    int result;
+    if (len <= 0 || !IsWorld(s)) return g_send(s, buf, len, flags);
+
+    EnterCriticalSection(&g_lock);
+    NoteWorldSocket(s);
+    if (!g_sessionKnown)
     {
-        EnterCriticalSection(&g_lock);
-        g_world = s;
+        char line[80];
+        sprintf(line, "world send len=%d first=%02X", len, (unsigned char)buf[0]);
+        Log(line);
+        RememberSessionFromFirstPacket((const unsigned char *)buf, len);
+        result = g_send(s, buf, len, flags);
         LeaveCriticalSection(&g_lock);
-        if (!g_sessionKnown)
+        return result;
+    }
+
+    {
+        char packets[8][512];
+        char line[180];
+        int count = DecodeClientPackets((const unsigned char *)buf, len, g_sessionId, packets, 8);
+        if (count > 0 && g_loggedPackets < 40)
         {
-            char line[80];
-            sprintf(line, "world send len=%d first=%02X", len, (unsigned char)buf[0]);
+            sprintf(line, "client packet %s", packets[0]);
             Log(line);
-            RememberSessionFromFirstPacket((const unsigned char *)buf, len);
+            g_loggedPackets++;
         }
-        else
+        else if (count <= 0 && g_loggedPackets < 40)
         {
-            char plain[128];
-            char line[160];
-            RememberKeepAlive((const unsigned char *)buf, len);
-            DecryptClientBody((const unsigned char *)buf, len, g_sessionId, plain, sizeof(plain));
-            if (g_loggedPackets < 40)
-            {
-                sprintf(line, "client packet %s", plain);
-                Log(line);
-                g_loggedPackets++;
-            }
+            sprintf(line, "client decode failed len=%d", len);
+            Log(line);
+            g_loggedPackets++;
         }
     }
-    return g_send(s, buf, len, flags);
+
+    if (g_injected > 0)
+    {
+        rewrittenLen = RewriteClientSend((const unsigned char *)buf, len, rewritten, sizeof(rewritten));
+        if (rewrittenLen <= 0)
+        {
+            Log("client rewrite failed");
+            result = g_send(s, buf, len, flags);
+            LeaveCriticalSection(&g_lock);
+            return result;
+        }
+        result = g_send(s, (const char *)rewritten, rewrittenLen, flags);
+        LeaveCriticalSection(&g_lock);
+        return result;
+    }
+
+    RememberKeepAlive((const unsigned char *)buf, len);
+    result = g_send(s, buf, len, flags);
+    LeaveCriticalSection(&g_lock);
+    return result;
 }
 
 static BOOL CALLBACK FindGame(HWND hwnd, LPARAM pid)
