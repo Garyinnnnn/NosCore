@@ -36,6 +36,7 @@ static void *g_savedTex;
 static void *g_atlasHost;
 static int g_d3dOff = -1;
 static int g_iconReady;
+static int g_imagesReady;
 
 static void DrawDetour(void);
 
@@ -327,12 +328,16 @@ static int InD3d9(const void *p)
 static int ComLooksValid(void *obj, int slots)
 {
     void **vt;
+    void *inner;
     int i;
-    if (!Readable(obj, 4)) return 0;
+    if (!Readable(obj, 0x20)) return 0;
     vt = *(void ***)obj;
     if (!InD3d9(vt) || !Readable(vt, (SIZE_T)slots * 4)) return 0;
     for (i = 0; i < 3; i++)
         if (!Executable(vt[i])) return 0;
+    /* d3d9 GetType 會讀 [this] 再讀 +0x18；內層指標係空就會讀 0x18 而即刻崩潰。 */
+    inner = *(void **)obj;
+    if (!inner || !Readable(inner, 0x1C)) return 0;
     return 1;
 }
 
@@ -364,7 +369,6 @@ static void *AtlasD3dTexture(void)
     void *lbs;
     void *tex;
     int off;
-    int nest;
     if (g_atlasHost && g_d3dOff >= 0 && Readable(g_atlasHost, (SIZE_T)g_d3dOff + 4))
     {
         tex = *(void **)((char *)g_atlasHost + g_d3dOff);
@@ -378,16 +382,6 @@ static void *AtlasD3dTexture(void)
     if (tex)
     {
         g_atlasHost = lbs;
-        g_d3dOff = off;
-        return tex;
-    }
-    if (!Readable(lbs, 0x40)) return NULL;
-    for (nest = 4; nest <= 0x20; nest += 4)
-    {
-        void *inner = *(void **)((char *)lbs + nest);
-        tex = ProbeTexture(inner, &off);
-        if (!tex) continue;
-        g_atlasHost = inner;
         g_d3dOff = off;
         return tex;
     }
@@ -529,23 +523,54 @@ __declspec(naked) static void DrawDetour(void)
     }
 }
 
-static int ApplyNativeImages(void *btn)
+static int CopyNativeImages(void *btn, void *bottom)
+{
+    static const int fields[] = { 0xB8, 0xC0, 0xC4, 0xC8 };
+    int i;
+    int state;
+    for (i = 0; i < 4; i++)
+    {
+        void *src = *(void **)((char *)bottom + fields[i]);
+        short *arr;
+        unsigned short count;
+        if (!Readable(src, 0x60)) continue;
+        count = *(unsigned short *)((char *)src + 0x4F);
+        arr = *(short **)((char *)src + 0x59);
+        if (count < 3 || !Readable(arr, 24)) continue;
+        DelphiSelfEdx((void *)VA_SET_STATES, btn, 3);
+        for (state = 0; state < 3; state++)
+            DelphiImage((void *)VA_SET_IMAGE, btn, state, arr + state * 4);
+        Log("native assist copied toolbar icon");
+        return 1;
+    }
+    return 0;
+}
+
+static int ApplyNativeImages(void *btn, void *bottom)
 {
     short desc[4];
     int state;
-    if (!EnsureIconTexture() || !InstallDrawHook()) return 0;
-    /* 底部原生掣維持 mode 0：SetStates(3) 之後逐態寫入圖集矩形。 */
-    DelphiSelfEdx((void *)VA_SET_STATES, btn, 3);
-    if (!Readable(btn, 0x60)) return 0;
-    for (state = 0; state < 3; state++)
+    if (g_imagesReady) return 1;
+    if (EnsureIconTexture() && InstallDrawHook())
     {
-        desc[0] = (short)(state * 32);
-        desc[1] = 0;
-        desc[2] = (short)(state * 32 + HUD_BTN);
-        desc[3] = HUD_BTN;
-        DelphiImage((void *)VA_SET_IMAGE, btn, state, desc);
-        g_desc[state] = *(void **)((char *)btn + 0x59);
+        /* 底部原生掣維持 mode 0：SetStates(3) 之後逐態寫入圖集矩形。 */
+        DelphiSelfEdx((void *)VA_SET_STATES, btn, 3);
+        if (!Readable(btn, 0x60)) return 0;
+        for (state = 0; state < 3; state++)
+        {
+            desc[0] = (short)(state * 32);
+            desc[1] = 0;
+            desc[2] = (short)(state * 32 + HUD_BTN);
+            desc[3] = HUD_BTN;
+            DelphiImage((void *)VA_SET_IMAGE, btn, state, desc);
+            g_desc[state] = *(void **)((char *)btn + 0x59);
+        }
+        g_imagesReady = 1;
+        return 1;
     }
+    /* 搵唔到可用圖集紋理時，先沿用原生工具列圖，避免再呼叫 d3d9。 */
+    if (!bottom || !CopyNativeImages(btn, bottom)) return 0;
+    g_imagesReady = 1;
     return 1;
 }
 
@@ -564,7 +589,7 @@ static void *CreateNativeButton(void *bottom)
     SetNativeBounds(btn, 0, 0, HUD_BTN, HUD_BTN);
     *(unsigned *)((char *)btn + 0x51) = 0x5F000030;
     *(unsigned *)((char *)btn + 0x41) = 0xFFFFFFFF;
-    if (!ApplyNativeImages(btn))
+    if (!ApplyNativeImages(btn, bottom))
         Log("native assist icon pending");
     *(void **)((char *)btn + 0xBC) = btn;
     *(void **)((char *)btn + 0xB8) = (void *)OnNativeClick;
@@ -674,7 +699,7 @@ static void NativeTick(void)
     bottom = BottomUi();
     if (!bottom) return;
     if (!g_btn) g_btn = CreateNativeButton(bottom);
-    if (g_btn && !g_iconReady && !ApplyNativeImages(g_btn))
+    if (g_btn && !g_imagesReady && !ApplyNativeImages(g_btn, bottom))
     {
         DelphiSelfEdx((void *)VA_SET_VISIBLE, g_btn, 0);
         return;
