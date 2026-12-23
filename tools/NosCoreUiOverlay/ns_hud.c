@@ -1,51 +1,87 @@
 #include "ns_plugin.h"
 
-/* Measured from the bottom-right corner crop: N and gear are 28px squares.
-   Gear sits 16px from the window right edge. N starts 78px from that edge.
-   The new button sits 4px left of N, on the same baseline, 9px above the window bottom. */
+/* Measured from the live 1280x800 client: N and gear are 28px squares.
+   N starts 64px left of the client right edge. The button sits 4px left of N,
+   on the same baseline, 9px above the client bottom. */
 #define HUD_BTN 28
 #define HUD_GAP 4
-#define HUD_N_FROM_RIGHT 78
+#define HUD_N_FROM_RIGHT 64
 #define HUD_BOTTOM_GAP 9
 #define HUD_TIP_W 92
 #define HUD_TIP_H 22
 
 static int g_hudHover;
+static int g_hudShown;
 
 int NsHudIsChrome(HWND hwnd)
 {
     return hwnd && (hwnd == g_hud || hwnd == g_hudTip);
 }
 
+static int GameIsForeground(void)
+{
+    HWND fg = GetForegroundWindow();
+    DWORD fgPid = 0;
+    if (!fg) return 0;
+    GetWindowThreadProcessId(fg, &fgPid);
+    return fgPid == GetCurrentProcessId();
+}
+
+static void HudHide(void)
+{
+    if (g_hud) ShowWindow(g_hud, SW_HIDE);
+    if (g_hudTip) ShowWindow(g_hudTip, SW_HIDE);
+    if (g_hudShown)
+    {
+        g_hudShown = 0;
+        Log("hud hidden");
+    }
+}
+
 static void HudPlace(void)
 {
-    RECT game;
+    RECT client;
     RECT now;
+    POINT origin;
+    POINT corner;
     int x;
     int y;
-    if (!g_hud || !g_game || !IsWindow(g_game) || IsIconic(g_game) || !g_inGame)
+    if (!g_game || !IsWindow(g_game)) NsGameWndRefresh();
+    if (!g_hud || !g_game || !IsWindow(g_game) || IsIconic(g_game) || !g_inGame || !GameIsForeground())
     {
-        if (g_hud) ShowWindow(g_hud, SW_HIDE);
-        if (g_hudTip) ShowWindow(g_hudTip, SW_HIDE);
+        HudHide();
         return;
     }
 
-    GetWindowRect(g_game, &game);
-    x = game.right - HUD_N_FROM_RIGHT - HUD_GAP - HUD_BTN;
-    y = game.bottom - HUD_BOTTOM_GAP - HUD_BTN;
-    if (x < game.left + 4) x = game.left + 4;
-    if (y < game.top + 4) y = game.top + 4;
+    GetClientRect(g_game, &client);
+    origin.x = 0;
+    origin.y = 0;
+    corner.x = client.right;
+    corner.y = client.bottom;
+    ClientToScreen(g_game, &origin);
+    ClientToScreen(g_game, &corner);
+    x = corner.x - HUD_N_FROM_RIGHT - HUD_GAP - HUD_BTN;
+    y = corner.y - HUD_BOTTOM_GAP - HUD_BTN;
+    if (x < origin.x + 4) x = origin.x + 4;
+    if (y < origin.y + 4) y = origin.y + 4;
     GetWindowRect(g_hud, &now);
     if (now.left != x || now.top != y || !IsWindowVisible(g_hud))
         SetWindowPos(g_hud, HWND_TOPMOST, x, y, HUD_BTN, HUD_BTN, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    if (!g_hudShown)
+    {
+        char line[96];
+        g_hudShown = 1;
+        sprintf(line, "hud shown %d,%d", x, y);
+        Log(line);
+    }
 
     if (g_hudHover && g_hudTip)
     {
         int tipX = x + HUD_BTN / 2 - HUD_TIP_W / 2;
         int tipY = y - HUD_TIP_H - 4;
-        if (tipX < game.left + 4) tipX = game.left + 4;
-        if (tipX + HUD_TIP_W > game.right - 4) tipX = game.right - 4 - HUD_TIP_W;
-        if (tipY < game.top + 4) tipY = y + HUD_BTN + 4;
+        if (tipX < origin.x + 4) tipX = origin.x + 4;
+        if (tipX + HUD_TIP_W > corner.x - 4) tipX = corner.x - 4 - HUD_TIP_W;
+        if (tipY < origin.y + 4) tipY = y + HUD_BTN + 4;
         SetWindowPos(g_hudTip, HWND_TOPMOST, tipX, tipY, HUD_TIP_W, HUD_TIP_H, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
     else if (g_hudTip)
@@ -76,6 +112,7 @@ static LRESULT CALLBACK HudTipProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         RECT rc;
         GetClientRect(hwnd, &rc);
         DrawPanel(dc, rc, RGB(0x12, 0x10, 0x0E), g_skin.border_gold);
+        if (g_font) SelectObject(dc, g_font);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, g_skin.border_gold);
         DrawUtf8(dc, "輔助強化", &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -103,6 +140,7 @@ static LRESULT CALLBACK HudProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         inner.top += 1;
         inner.right -= 1;
         inner.bottom -= 1;
+        if (g_font) SelectObject(dc, g_font);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, g_skin.text_main);
         DrawUtf8(dc, "輔", &inner, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -163,5 +201,11 @@ void NsHudCreate(HINSTANCE inst)
         "NosCoreUiHud", "輔助強化", WS_POPUP, 0, 0, HUD_BTN, HUD_BTN, NULL, NULL, inst, NULL);
     g_hudTip = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         "NosCoreUiHudTip", "輔助強化", WS_POPUP, 0, 0, HUD_TIP_W, HUD_TIP_H, NULL, NULL, inst, NULL);
+    if (!g_hud)
+    {
+        Log("hud create failed");
+        return;
+    }
+    Log("hud created");
     SetTimer(g_hud, 1, 200, NULL);
 }
