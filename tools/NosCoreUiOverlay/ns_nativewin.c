@@ -44,6 +44,7 @@ static void *g_oldMove;
 static void *g_oldUp;
 static int g_wantShow;
 static int g_loggedPlace;
+static int g_canvasFailed;
 static int g_tipHooked;
 static unsigned char g_tipStolen[8];
 static void *g_tipTramp;
@@ -207,7 +208,11 @@ static int PrepareCanvas32(void *canvas, int height)
     if (!row0 || !row1 || !last) return 0;
     pitch = (int)(row0 - row1);
     if (pitch == 0) return 0;
-    if (last + (height - 1) * pitch != row0) return 0;
+    if (last + (height - 1) * pitch != row0)
+    {
+        Log("assist canvas cache mismatch");
+        return 0;
+    }
     *(void **)((char *)canvas + 8) = last;
     *(int *)((char *)canvas + 0x0C) = pitch;
     ReleaseTex((char *)canvas + 0x10);
@@ -377,13 +382,17 @@ static int EnsureCanvas(void)
 {
     void *cls;
     if (g_canvas && Readable(g_canvas, 0x2C)) return 1;
+    if (g_canvasFailed) return 0;
     if (!Readable((void *)VA_CANVAS_CLASS, 4)) return 0;
     cls = *(void **)VA_CANVAS_CLASS;
     if (!cls) return 0;
+    Log("assist canvas begin");
     g_canvas = CanvasNew((void *)VA_CANVAS_CTOR, cls, WIN_W, WIN_H);
     if (!Readable(g_canvas, 0x2C))
     {
         g_canvas = NULL;
+        g_canvasFailed = 1;
+        Log("assist canvas alloc failed");
         return 0;
     }
     {
@@ -391,12 +400,15 @@ static int EnsureCanvas(void)
         if (!Readable(bmp, 0x30))
         {
             g_canvas = NULL;
+            g_canvasFailed = 1;
+            Log("assist canvas bitmap missing");
             return 0;
         }
         if (!PrepareCanvas32(g_canvas, WIN_H))
         {
             Log("assist canvas texture failed");
             g_canvas = NULL;
+            g_canvasFailed = 1;
             return 0;
         }
     }
@@ -471,9 +483,9 @@ static void DrawCanvasOnForm(void)
     short oldH;
     float oldSx;
     float oldSy;
-    /* g_canvas 一開始是空的，要先建立，唔可以因為未建立就直接返回。 */
+    /* 畫布在計時器建立。繪製期間再建紋理會在上傳時閃退。 */
     if (!g_form || !g_wantShow) return;
-    if (!EnsureSurface() || !EnsureCanvas()) return;
+    if (!g_canvas || !EnsureSurface()) return;
     EnterCriticalSection(&g_lock);
     NsAssistRender(g_memDc);
     LeaveCriticalSection(&g_lock);
@@ -515,10 +527,34 @@ static void CallOrigPaint(void *self)
     }
 }
 
+static int DrawFaultFilter(EXCEPTION_POINTERS *info)
+{
+    char line[96];
+    unsigned code = 0;
+    void *addr = NULL;
+    if (info && info->ExceptionRecord)
+    {
+        code = info->ExceptionRecord->ExceptionCode;
+        addr = info->ExceptionRecord->ExceptionAddress;
+    }
+    sprintf(line, "assist draw exception %08X at %p", code, addr);
+    Log(line);
+    g_canvasFailed = 1;
+    g_canvas = NULL;
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 static void FormPaint(void *self)
 {
     CallOrigPaint(self);
-    if (self == g_form) DrawCanvasOnForm();
+    if (self != g_form) return;
+    __try
+    {
+        DrawCanvasOnForm();
+    }
+    __except (DrawFaultFilter(GetExceptionInformation()))
+    {
+    }
 }
 
 static void __declspec(naked) PaintDetour(void)
@@ -813,6 +849,17 @@ void NsNativeWinTick(void)
         return;
     }
     if (!CreateForm()) return;
+    /* 在計時器建立畫布，避免表單繪製中途建立 D3D 紋理。 */
+    if (!g_canvas && !g_canvasFailed)
+    {
+        __try
+        {
+            EnsureCanvas();
+        }
+        __except (DrawFaultFilter(GetExceptionInformation()))
+        {
+        }
+    }
     if (g_wantShow)
     {
         if (!*((unsigned char *)g_form + 0x18))

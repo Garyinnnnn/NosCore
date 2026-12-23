@@ -758,10 +758,33 @@ static void DrawAssistIcon(void *btn)
     CanvasDraw(g_iconCanvas);
 }
 
+static int IconFaultFilter(EXCEPTION_POINTERS *info)
+{
+    char line[96];
+    unsigned code = 0;
+    void *addr = NULL;
+    if (info && info->ExceptionRecord)
+    {
+        code = info->ExceptionRecord->ExceptionCode;
+        addr = info->ExceptionRecord->ExceptionAddress;
+    }
+    sprintf(line, "assist icon exception %08X at %p", code, addr);
+    Log(line);
+    g_iconFailed = 1;
+    g_iconCanvas = NULL;
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 static void PaintAssistButton(void *self)
 {
     if (g_oldBtnPaint) DelphiSelf(g_oldBtnPaint, self);
-    DrawAssistIcon(self);
+    __try
+    {
+        DrawAssistIcon(self);
+    }
+    __except (IconFaultFilter(GetExceptionInformation()))
+    {
+    }
 }
 
 __declspec(naked) static void ButtonPaintDetour(void)
@@ -1009,7 +1032,15 @@ static void NativeTick(void)
         return;
     }
     if (g_btn && g_imagesReady && !g_iconReady)
-        ApplyAssistIcon(g_btn);
+    {
+        __try
+        {
+            ApplyAssistIcon(g_btn);
+        }
+        __except (IconFaultFilter(GetExceptionInformation()))
+        {
+        }
+    }
     if (g_btn) PlaceNativeButton();
 }
 

@@ -1,4 +1,5 @@
 #include "ns_plugin.h"
+#include <share.h>
 
 char g_logPath[MAX_PATH];
 char g_iniPath[MAX_PATH];
@@ -17,7 +18,8 @@ void NsLogInit(HINSTANCE inst)
 
 void Log(const char *msg)
 {
-    FILE *f = fopen(g_logPath, "a");
+    /* 三開客戶端同時寫同一份 log，要共用寫入，否則會丟行。 */
+    FILE *f = _fsopen(g_logPath, "a", _SH_DENYNO);
     if (!f) return;
     fprintf(f, "%s\n", msg);
     fclose(f);
