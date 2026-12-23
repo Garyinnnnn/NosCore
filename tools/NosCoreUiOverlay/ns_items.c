@@ -9,8 +9,14 @@ static int g_nameKeys;
 static char *g_nameBlob;
 static int g_itemIcon[MAX_VNUM];
 static int g_itemNameAt[MAX_VNUM];
+static int g_itemType[MAX_VNUM];
 static int g_bagVnum[BAG_SLOTS];
 static int g_bagUpgrade[BAG_SLOTS];
+static int g_bagRare[BAG_SLOTS];
+static int g_shellCount[BAG_SLOTS];
+static int g_shellType[BAG_SLOTS][8];
+static int g_shellValue[BAG_SLOTS][8];
+static int g_inspectSlot = -1;
 static int g_loaded;
 
 typedef struct IconCache
@@ -125,6 +131,7 @@ static void LoadItems(void)
     }
     memset(g_itemIcon, 0xFF, sizeof(g_itemIcon));
     memset(g_itemNameAt, 0, sizeof(g_itemNameAt));
+    memset(g_itemType, 0xFF, sizeof(g_itemType));
     while (fgets(line, sizeof(line), f))
     {
         char *p = line;
@@ -154,6 +161,11 @@ static void LoadItems(void)
                 field++;
             }
             if (field >= 6) g_itemIcon[vnum] = atoi(cur);
+            /* INDEX 第一欄是物品類型：0 武器、1 防具。 */
+            {
+                char *typeAt = strchr(p, '\t');
+                if (typeAt) g_itemType[vnum] = atoi(typeAt + 1);
+            }
             if (key > 0) g_itemNameAt[vnum] = key;
         }
     }
@@ -191,16 +203,41 @@ int NsBagUpgrade(int slot)
     return g_bagUpgrade[slot];
 }
 
-static void RememberItem(int slot, int vnum, int upgrade)
+int NsBagRare(int slot)
+{
+    if (slot < 0 || slot >= BAG_SLOTS) return 0;
+    return g_bagRare[slot];
+}
+
+int NsItemType(int vnum)
+{
+    if (vnum <= 0 || vnum >= MAX_VNUM) return -1;
+    return g_itemType[vnum];
+}
+
+static void ClearShells(int slot)
+{
+    if (slot < 0 || slot >= BAG_SLOTS) return;
+    g_shellCount[slot] = 0;
+    memset(g_shellType[slot], 0, sizeof(g_shellType[slot]));
+    memset(g_shellValue[slot], 0, sizeof(g_shellValue[slot]));
+}
+
+static void RememberItem(int slot, int vnum, int rare, int upgrade)
 {
     if (slot < 0 || slot >= BAG_SLOTS) return;
     if (vnum <= 0)
     {
         g_bagVnum[slot] = 0;
         g_bagUpgrade[slot] = 0;
+        g_bagRare[slot] = 0;
+        ClearShells(slot);
         return;
     }
+    /* 同格換成另一件時清掉舊盾效，避免清單沿用上一件的摘要。 */
+    if (g_bagVnum[slot] != vnum) ClearShells(slot);
     g_bagVnum[slot] = vnum;
+    g_bagRare[slot] = rare;
     g_bagUpgrade[slot] = upgrade > 0 ? upgrade : 0;
 }
 
@@ -221,14 +258,233 @@ void NsItemsObserve(const char *packet)
     if (pocket != 0) return;
     /* Equipment ivn may carry one spacer token before the dotted item. */
     tok = strtok_s(NULL, " ", &ctx);
-    if (tok && !strchr(tok, '.')) tok = strtok_s(NULL, " ", &ctx);
+    if (tok && !strchr(tok, '.') && ctx && strchr(ctx, '.'))
+        tok = strtok_s(NULL, " ", &ctx);
     while (tok)
     {
         int slot = -1, vnum = 0, rare = 0, upgrade = 0;
-        if (sscanf(tok, "%d.%d.%d.%d", &slot, &vnum, &rare, &upgrade) >= 2)
-            RememberItem(slot, vnum, upgrade);
+        int parsed = sscanf(tok, "%d.%d.%d.%d", &slot, &vnum, &rare, &upgrade);
+        if (parsed >= 2) RememberItem(slot, vnum, rare, upgrade);
+        else if (sscanf(tok, "%d", &slot) == 1) RememberItem(slot, 0, 0, 0);
         tok = strtok_s(NULL, " ", &ctx);
     }
+    NsGearCheckStale();
+    if (g_overlay) PostMessage(g_overlay, WM_NSGEAR, 0, 0);
+}
+
+void NsItemsNoteInspect(int pocketType, int slot)
+{
+    /* eqinfo 1 是裝備欄。e_info 只有物品編號，要靠這次檢視對回格子。 */
+    if (pocketType == 1 && slot >= 0 && slot < BAG_SLOTS) g_inspectSlot = slot;
+    else g_inspectSlot = -1;
+}
+
+static const char *WeaponShort(int type)
+{
+    static const char *names[] = {
+        "", "攻擊", "攻%", "微出血", "出血", "重出血", "暈厥", "冰凍", "重暈厥",
+        "植物", "動物", "魔物", "不死", "狼人", "大型", "致命率", "致命傷", "抗中斷",
+        "火", "水", "光", "暗", "全屬", "MP減", "殺敵HP", "殺敵MP", "SL攻", "SL防",
+        "SL屬", "SL能", "SL全", "金幣", "經驗", "職業經驗", "PVP攻", "PVP防", "PVP火",
+        "PVP水", "PVP光", "PVP暗", "PVP全抗", "PVP命中", "PVP增傷", "PVP消魔",
+        "PVP火抗", "PVP水抗", "PVP光抗", "PVP暗抗", "殺敵SP"
+    };
+    if (type < 1 || type > 48) return "盾效";
+    return names[type];
+}
+
+static const char *ArmorShort(int type)
+{
+    static const char *names[] = {
+        "", "近防", "遠防", "魔防", "全防%", "微出血抗", "出血抗", "全出血抗", "暈厥抗",
+        "全暈抗", "亡者抗", "冰凍抗", "黑霧抗", "抽搐抗", "弱化抗", "休克抗", "麻痺抗",
+        "負效抗", "休息HP", "自然HP", "休息MP", "自然MP", "防禦回HP", "被致命減",
+        "火抗", "水抗", "光抗", "暗抗", "全抗", "面子", "生產減耗", "小遊戲", "裝備恢復",
+        "PVP全防", "PVP近避", "PVP遠避", "PVP魔免", "PVP全避", "PVP魔護",
+        "PVP火免", "PVP水免", "PVP光免", "PVP暗免"
+    };
+    if (type < 1 || type > 42) return "盾效";
+    return names[type];
+}
+
+static const char *WeaponFull(int type)
+{
+    static const char *names[] = {
+        "", "攻擊力增加", "攻擊力增加%", "攻擊時微弱出血", "攻擊時出血", "攻擊時嚴重出血",
+        "攻擊時暈厥", "攻擊時冰凍", "攻擊時嚴重暈厥", "植物傷害增加", "動物傷害增加",
+        "魔物傷害增加", "不死系傷害增加", "對狼人傷害增加", "大型怪物傷害增加",
+        "致命打擊機率增加", "致命打擊傷害增加", "施展魔法不受中斷", "火屬性之力增加",
+        "水屬性之力增加", "光屬性之力增加", "暗屬性之力增加", "全體屬性之力增加",
+        "MP消耗量減少", "殺死敵方時HP恢復", "殺死敵方時MP恢復", "SL攻擊力狀態增加",
+        "SL防禦力狀態增加", "SL屬性狀態增加", "SL能量狀態增加", "SL所有狀態增加",
+        "黃金獲得量增加", "EXP獲得量增加", "CXP獲得量增加", "PVP時攻擊力增加",
+        "PVP時對方防禦力減少", "PVP時對方火抵抗力減少", "PVP時對方水抵抗力減少",
+        "PVP時對方光抵抗力減少", "PVP時對方暗抵抗力減少", "PVP時對方全體抵抗力減少",
+        "PVP時一律命中", "PVP時傷害增加", "PVP時對方魔力消滅", "PVP時火抗無作用",
+        "PVP時水抗無作用", "PVP時光抗無作用", "PVP時暗抗無作用", "殺死敵方時SP恢復"
+    };
+    if (type < 1 || type > 48) return "盾效";
+    return names[type];
+}
+
+static const char *ArmorFull(int type)
+{
+    static const char *names[] = {
+        "", "近距離防禦力增加", "遠距離防禦力增加", "魔法防禦力增加", "全體防禦力增加%",
+        "微弱出血機率降低", "出血機率降低", "所有出血機率降低", "暈厥機率降低",
+        "所有暈厥機率降低", "亡者之手機率降低", "冰凍機率降低", "黑霧機率降低",
+        "抽搐機率降低", "弱化防具機率降低", "休克機率降低", "麻痺毒機率降低",
+        "所有負效果機率降低", "休息時HP恢復率增加", "自然HP恢復率增加",
+        "休息時MP恢復率增加", "自然MP恢復率增加", "防禦時HP再生", "致命打擊遭受機率減少",
+        "火屬性抵抗增加", "水屬性抵抗增加", "光屬性抵抗增加", "暗屬性抵抗增加",
+        "全體屬性抵抗增加", "面子減低量減少", "生產點數消耗量減少", "小遊戲生產機率增加",
+        "裝備恢復量增加", "PVP時全體防禦力增加", "PVP時近距離攻擊迴避", "PVP時遠距離攻擊迴避",
+        "PVP時無視魔法攻擊", "PVP時所有攻擊迴避", "PVP時魔力受到保護", "PVP時不會受到火傷害",
+        "PVP時不會受到水傷害", "PVP時不會受到光傷害", "PVP時不會受到暗傷害"
+    };
+    if (type < 1 || type > 42) return "盾效";
+    return names[type];
+}
+
+static void Big5ToUtf8(const char *src, char *out, int cap)
+{
+    wchar_t wide[64];
+    out[0] = 0;
+    if (!src) return;
+    wide[0] = 0;
+    MultiByteToWideChar(950, 0, src, -1, wide, 64);
+    WideCharToMultiByte(CP_UTF8, 0, wide, -1, out, cap, NULL, NULL);
+    out[cap - 1] = 0;
+}
+
+static void FormatShells(int slot, int shells, int full, char *out, int cap)
+{
+    int armor;
+    int i;
+    int used = 0;
+    int limit;
+    out[0] = 0;
+    /* 選定中的裝備直接用伺服器給的盾效名稱，不必等玩家再右鍵檢視。 */
+    if (slot >= 0 && slot == g_selectedSlot && g_count > 0)
+    {
+        limit = full ? g_count : (g_count > 2 ? 2 : g_count);
+        for (i = 0; i < limit; i++)
+        {
+            char name[80];
+            char piece[96];
+            Big5ToUtf8(g_names[i], name, sizeof(name));
+            if (!full && (int)strlen(name) > 12) name[12] = 0;
+            _snprintf(piece, sizeof(piece), "%s%s%d", used ? " " : "", name, g_values[i]);
+            piece[sizeof(piece) - 1] = 0;
+            if (used + (int)strlen(piece) >= cap - 1) break;
+            strcpy(out + used, piece);
+            used += (int)strlen(piece);
+        }
+        if (!full && g_count > 2 && used < cap - 4) strcat(out, " …");
+        out[cap - 1] = 0;
+        return;
+    }
+    if (slot < 0 || slot >= BAG_SLOTS || g_shellCount[slot] <= 0)
+    {
+        _snprintf(out, cap, "盾效 %d", shells);
+        out[cap - 1] = 0;
+        return;
+    }
+    armor = NsItemType(g_bagVnum[slot]) == 1;
+    limit = full ? g_shellCount[slot] : (g_shellCount[slot] > 2 ? 2 : g_shellCount[slot]);
+    for (i = 0; i < limit; i++)
+    {
+        char piece[48];
+        const char *name = full
+            ? (armor ? ArmorFull(g_shellType[slot][i]) : WeaponFull(g_shellType[slot][i]))
+            : (armor ? ArmorShort(g_shellType[slot][i]) : WeaponShort(g_shellType[slot][i]));
+        _snprintf(piece, sizeof(piece), "%s%s%d", used ? " " : "", name, g_shellValue[slot][i]);
+        piece[sizeof(piece) - 1] = 0;
+        if (used + (int)strlen(piece) >= cap - 1) break;
+        strcpy(out + used, piece);
+        used += (int)strlen(piece);
+    }
+    if (!full && g_shellCount[slot] > 2 && used < cap - 4) strcat(out, " …");
+    out[cap - 1] = 0;
+}
+
+void NsGearShellSummary(int slot, int shells, char *out, int cap)
+{
+    FormatShells(slot, shells, 0, out, cap);
+}
+
+void NsGearShellDetail(int slot, int shells, char *out, int cap)
+{
+    FormatShells(slot, shells, 1, out, cap);
+}
+
+void NsGearSyncSelectedShells(void)
+{
+    /* 選定列改由 FormatShells 讀 nsui 名稱；這裡只在重畫前確認選定格仍在原位。 */
+    NsGearCheckStale();
+}
+
+void NsItemsObserveEInfo(const char *packet)
+{
+    char buf[2048];
+    char *tok[64];
+    char *cursor;
+    int n = 0;
+    int type;
+    int countAt;
+    int count;
+    int i;
+    int slot;
+    int armor;
+    if (!packet || strncmp(packet, "e_info ", 7) != 0) return;
+    strncpy(buf, packet, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = 0;
+    cursor = buf;
+    while (n < 64)
+    {
+        while (*cursor == ' ') cursor++;
+        if (!*cursor) break;
+        tok[n++] = cursor;
+        while (*cursor && *cursor != ' ') cursor++;
+        if (*cursor) *cursor++ = 0;
+    }
+    if (n < 16) return;
+    type = atoi(tok[1]);
+    armor = type == 2;
+    if (!(type == 0 || type == 1 || type == 2 || type == 5)) return;
+    countAt = armor ? 15 : 18;
+    if (countAt >= n) return;
+    count = atoi(tok[countAt]);
+    slot = g_inspectSlot;
+    if (slot < 0)
+    {
+        int vnum = atoi(tok[2]);
+        int found = -1;
+        int hits = 0;
+        for (i = 0; i < BAG_SLOTS; i++)
+        {
+            if (g_bagVnum[i] == vnum)
+            {
+                found = i;
+                hits++;
+            }
+        }
+        if (hits == 1) slot = found;
+    }
+    g_inspectSlot = -1;
+    if (slot < 0 || slot >= BAG_SLOTS || count < 0) return;
+    if (count > 8) count = 8;
+    ClearShells(slot);
+    for (i = 0; i < count && countAt + 1 + i < n; i++)
+    {
+        int level = 0, shellType = 0, value = 0;
+        if (sscanf(tok[countAt + 1 + i], "%d.%d.%d", &level, &shellType, &value) < 3) continue;
+        (void)level;
+        g_shellType[slot][g_shellCount[slot]] = shellType;
+        g_shellValue[slot][g_shellCount[slot]] = value;
+        g_shellCount[slot]++;
+    }
+    if (g_overlay) PostMessage(g_overlay, WM_NSGEAR, 0, 0);
 }
 
 static HBITMAP LoadIconBitmap(int icon)

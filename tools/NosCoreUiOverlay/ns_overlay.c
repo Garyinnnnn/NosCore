@@ -2,7 +2,13 @@
 
 static RECT GearPickRect(void)
 {
-    RECT rc = { WIN_W - 112, 6, WIN_W - 36, 28 };
+    RECT rc = { WIN_W - 116, 6, WIN_W - 36, 28 };
+    return rc;
+}
+
+static RECT BagPickRect(void)
+{
+    RECT rc = { WIN_W - 214, 6, WIN_W - 122, 28 };
     return rc;
 }
 
@@ -40,15 +46,52 @@ static void GearLine(int index, char *line, int cap)
     int upgrade = NsBagUpgrade(slot);
     const char *raw = vnum > 0 ? NsItemName(vnum) : NULL;
     char name[128];
+    char shells[96];
     if (raw && raw[0]) Big5ToUtf8(raw, name, sizeof(name));
     else if (vnum > 0) sprintf(name, "#%d", vnum);
     else Big5ToUtf8(g_gearNames[index], name, sizeof(name));
     if (!name[0] && vnum > 0) sprintf(name, "#%d", vnum);
+    NsGearShellSummary(slot, g_gearShells[index], shells, sizeof(shells));
+    /* 格號用玩家看到的 1 起算，方便對上物品欄位置。 */
     if (upgrade > 0)
-        _snprintf(line, cap, "%s R%d +%d | 盾效 %d", name, g_gearRare[index], upgrade, g_gearShells[index]);
+        _snprintf(line, cap, "[#%02d] %s R%d +%d | %s", slot + 1, name, g_gearRare[index], upgrade, shells);
     else
-        _snprintf(line, cap, "%s R%d | 盾效 %d", name, g_gearRare[index], g_gearShells[index]);
+        _snprintf(line, cap, "[#%02d] %s R%d | %s", slot + 1, name, g_gearRare[index], shells);
     line[cap - 1] = 0;
+}
+
+static void DrawGearDetail(HDC dc)
+{
+    int index = g_gearHover;
+    int slot;
+    int i;
+    char name[96];
+    char shells[160];
+    char line[240];
+    RECT rc = { 168, 6, WIN_W - 222, 28 };
+    if (index < 0 || index >= g_gearCount)
+    {
+        index = -1;
+        for (i = 0; i < g_gearCount; i++)
+            if (g_gearSlot[i] == g_selectedSlot) index = i;
+    }
+    if (index < 0) 
+    {
+        RECT gr = { 200, 6, WIN_W - 222, 28 };
+        DrawServerText(dc, g_gear, &gr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        return;
+    }
+    slot = g_gearSlot[index];
+    if (NsBagVnum(slot) > 0 && NsItemName(NsBagVnum(slot)))
+        Big5ToUtf8(NsItemName(NsBagVnum(slot)), name, sizeof(name));
+    else
+        Big5ToUtf8(g_gearNames[index], name, sizeof(name));
+    NsGearShellDetail(slot, g_gearShells[index], shells, sizeof(shells));
+    _snprintf(line, sizeof(line), "[#%02d] %s R%d +%d | %s", slot + 1, name,
+        g_gearRare[index], NsBagUpgrade(slot), shells);
+    line[sizeof(line) - 1] = 0;
+    SetTextColor(dc, g_gearStale ? g_skin.danger_hover : g_skin.border_gold);
+    DrawUtf8(dc, line, &rc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 }
 
 static void DrawGearMenu(HDC dc)
@@ -73,7 +116,8 @@ static void DrawGearMenu(HDC dc)
         RECT text = row;
         char line[180];
         int vnum = NsBagVnum(g_gearSlot[index]);
-        DrawPanel(dc, row, g_gearSlot[index] == g_selectedSlot ? RGB(0x29, 0x22, 0x19) : g_skin.bg_row_set,
+        DrawPanel(dc, row,
+            (g_gearSlot[index] == g_selectedSlot || g_gearHover == index) ? RGB(0x29, 0x22, 0x19) : g_skin.bg_row_set,
             g_gearSlot[index] == g_selectedSlot ? g_skin.border_gold : g_skin.border_dim);
         NsDrawItemIcon(dc, vnum, row.left + 2, row.top + 2, 22);
         text.left += 28;
@@ -289,6 +333,9 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_ERASEBKGND:
         /* 底層不再先擦成背景色，避免浮動選單與頁面互相閃爍。 */
         return 1;
+    case WM_NSGEAR:
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
     case WM_NSUI:
         if (wp == 0)
         {
@@ -296,6 +343,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_editValueRow = -1;
             g_targetMenu = 0;
             g_editRow = -1;
+            NsGearClearSelection();
             ShowWindow(hwnd, SW_HIDE);
         }
         else
@@ -366,12 +414,11 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, g_skin.border_gold);
         {
-            RECT tr = { 12, 6, 280, 28 };
-            RECT gr = { 280, 6, WIN_W - 120, 28 };
-            RECT pick = { WIN_W - 112, 6, WIN_W - 36, 28 };
+            RECT tr = { 12, 6, 160, 28 };
             DrawUtf8(dc, "輔助強化視窗", &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            DrawServerText(dc, g_gear, &gr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-            DrawButton(dc, pick, "裝備欄", g_gearMenu ? RGB(96, 64, 24) : RGB(48, 44, 36));
+            DrawGearDetail(dc);
+            DrawButton(dc, BagPickRect(), "點選背包", g_bagPick ? RGB(96, 64, 24) : RGB(48, 44, 36));
+            DrawButton(dc, GearPickRect(), "裝備欄", g_gearMenu ? RGB(96, 64, 24) : RGB(48, 44, 36));
         }
         DrawButton(dc, CloseRect(), "X", RGB(72, 40, 40));
         for (i = 0; i < TAB_COUNT; i++) DrawTab(dc, i, tabs[i]);
@@ -531,8 +578,14 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (!IsResultMode())
         {
             DrawButton(dc, StartRect(), IsStoppedMode() && strcmp(g_stopReason, "MaxAttempts") == 0 ? "繼續沖" : "開始強化",
-                g_canStart ? RGB(120, 84, 28) : RGB(48, 48, 48));
-            if (!g_canStart && g_blockReason[0] && strcmp(g_blockReason, "-") != 0)
+                (g_canStart && !g_gearStale) ? RGB(120, 84, 28) : RGB(48, 48, 48));
+            if (g_pickHint[0] || g_gearStale)
+            {
+                RECT hint = { 12, 436, 400, 456 };
+                SetTextColor(dc, g_skin.danger_hover);
+                DrawUtf8(dc, g_gearStale ? "裝備已移動，請重新選裝" : g_pickHint, &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            }
+            else if (!g_canStart && g_blockReason[0] && strcmp(g_blockReason, "-") != 0)
             {
                 RECT hint = { 12, 436, 400, 456 };
                 SetTextColor(dc, g_skin.danger_hover);
@@ -568,14 +621,22 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         {
             g_editMatch = 0;
             g_editValueRow = -1;
+            NsGearClearSelection();
             SendUi("cancel", 0);
             return 0;
         }
-        /* Header drag uses y < 32, which also covers the equipment-bag button. Handle that button first. */
+        /* Header drag uses y < 32, which also covers the equipment buttons. Handle those first. */
+        if (Hit(BagPickRect(), x, y))
+        {
+            NsBagPickToggle();
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
         if (Hit(GearPickRect(), x, y) && (g_gearCount > 0 || strcmp(g_blockReason, "-") != 0))
         {
             g_gearMenu = !g_gearMenu;
             g_gearOffset = 0;
+            g_gearHover = -1;
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
@@ -602,7 +663,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 return 0;
             }
         }
-        if (y < 32 && !Hit(CloseRect(), x, y) && !Hit(GearPickRect(), x, y))
+        if (y < 32 && !Hit(CloseRect(), x, y) && !Hit(GearPickRect(), x, y) && !Hit(BagPickRect(), x, y))
         {
             POINT pt;
             RECT now;
@@ -723,8 +784,8 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             {
                 if (Hit(GearMenuRowRect(i), x, y))
                 {
-                    SendUiPick(g_gearSlot[g_gearOffset + i]);
-                    g_gearMenu = 0;
+                    NsSelectGearSlot(g_gearSlot[g_gearOffset + i]);
+                    InvalidateRect(hwnd, NULL, FALSE);
                     return 0;
                 }
             }
@@ -736,13 +797,26 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (Hit(prev, x, y) && g_gearOffset >= GEAR_PAGE) g_gearOffset -= GEAR_PAGE;
                 else if (Hit(next, x, y) && g_gearOffset + GEAR_PAGE < g_gearCount) g_gearOffset += GEAR_PAGE;
             }
-            if (!Hit(GearMenuRect(), x, y) && !Hit(GearPickRect(), x, y)) g_gearMenu = 0;
-            else if (Hit(GearPickRect(), x, y)) g_gearMenu = 0;
+            if (!Hit(GearMenuRect(), x, y) && !Hit(GearPickRect(), x, y))
+            {
+                g_gearMenu = 0;
+                g_gearHover = -1;
+            }
+            else if (Hit(GearPickRect(), x, y))
+            {
+                g_gearMenu = 0;
+                g_gearHover = -1;
+            }
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
         if (Hit(StartRect(), x, y))
         {
+            if (NsGearSelectionStale())
+            {
+                InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
+            }
             if (!g_canStart) return 0;
             if (IsStoppedMode() && strcmp(g_stopReason, "MaxAttempts") == 0) SendUi("resume", 0);
             else SendUi("start", 0);
@@ -810,6 +884,19 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (Hit(PageValueRect(i), x, y) && g_condType[g_tab][i] > 0) valueHover = i;
             }
         }
+        if (g_gearMenu)
+        {
+            int shown = g_gearCount - g_gearOffset;
+            int gearHover = -1;
+            if (shown > GEAR_PAGE) shown = GEAR_PAGE;
+            for (i = 0; i < shown; i++)
+                if (Hit(GearMenuRowRect(i), x, y)) gearHover = g_gearOffset + i;
+            if (gearHover != g_gearHover)
+            {
+                g_gearHover = gearHover;
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+        }
         if (hover != g_pickerHover || clear != g_hoverClear || valueHover != g_hoverValue)
         {
             g_pickerHover = hover;
@@ -836,6 +923,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_TIMER:
         PollEditKeys(hwnd);
+        NsBagPickAttach();
         if (!g_dragging && g_game && g_game != hwnd)
         {
             RECT rc;

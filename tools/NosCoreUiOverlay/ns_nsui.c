@@ -301,6 +301,8 @@ void ParseNsui(const char *text)
     g_blockReason[sizeof(g_blockReason) - 1] = 0;
     CaretToText(g_blockReason);
     g_selectedSlot = n > 26 ? atoi(tok[26]) : -1;
+    NsGearRememberSelection();
+    NsGearSyncSelectedShells();
     LeaveCriticalSection(&g_lock);
     if (g_overlay) PostMessage(g_overlay, WM_NSUI, 1, 0);
 }

@@ -25,3 +25,8 @@ int g_dragDx;
 int g_dragDy;
 int g_gearMenu;
 int g_gearOffset;
+volatile int g_bagPick;
+int g_bagPage;
+int g_gearHover = -1;
+int g_gearStale;
+char g_pickHint[96];

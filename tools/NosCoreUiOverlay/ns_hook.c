@@ -73,6 +73,7 @@ void ObserveServerBytes(const char *buf, int len)
         }
         if (strncmp(plain, "nsui ", 5) == 0) ParseNsui(plain);
         if (strncmp(plain, "inv ", 4) == 0 || strncmp(plain, "ivn ", 4) == 0) NsItemsObserve(plain);
+        if (strncmp(plain, "e_info ", 7) == 0) NsItemsObserveEInfo(plain);
         /* Hello is an in-game command. Sending it on the character list is refused. */
         if (strncmp(plain, "stat ", 5) == 0 || strncmp(plain, "c_info ", 7) == 0) g_inGame = 1;
         if (!g_helloSent && g_sessionKnown && g_inGame)
@@ -151,12 +152,31 @@ static int WINAPI HookSend(SOCKET s, const char *buf, int len, int flags)
             Log(line);
             g_loggedPackets++;
         }
+        if (count > 0)
+        {
+            int pi;
+            for (pi = 0; pi < count; pi++) NsBagPickObserveClient(packets[pi]);
+        }
         else if (count <= 0 && g_loggedPackets < 40)
         {
             sprintf(line, "client decode failed len=%d", len);
             Log(line);
             g_loggedPackets++;
         }
+    }
+
+    rewrittenLen = NsBagPickFilterSend((const unsigned char *)buf, len, rewritten, sizeof(rewritten));
+    if (rewrittenLen < 0)
+    {
+        Log("bag pick rewrite failed");
+        LeaveCriticalSection(&g_lock);
+        return len;
+    }
+    if (rewrittenLen > 0)
+    {
+        result = g_send(s, (const char *)rewritten, rewrittenLen, flags);
+        LeaveCriticalSection(&g_lock);
+        return result;
     }
 
     if (g_injected > 0)

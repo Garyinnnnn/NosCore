@@ -9,6 +9,7 @@
 #include "ui_template_spec.h"
 
 #define WM_NSUI (WM_APP + 41)
+#define WM_NSGEAR (WM_APP + 42)
 #define MAX_ROWS 10
 #define MAX_GEAR 64
 #define WORLD_PORT 1337
@@ -111,6 +112,11 @@ extern int g_gearOffset;
 extern int g_hasOffset;
 extern int g_offX;
 extern int g_offY;
+extern volatile int g_bagPick;
+extern int g_bagPage;
+extern int g_gearHover;
+extern int g_gearStale;
+extern char g_pickHint[96];
 
 #define g_mode g_model.mode
 #define g_gear g_model.gear
@@ -196,7 +202,25 @@ void NsItemsObserve(const char *packet);
 const char *NsItemName(int vnum);
 int NsBagVnum(int slot);
 int NsBagUpgrade(int slot);
+int NsBagRare(int slot);
+int NsItemType(int vnum);
+void NsItemsObserveEInfo(const char *packet);
+void NsItemsNoteInspect(int pocketType, int slot);
+void NsGearShellSummary(int slot, int shells, char *out, int cap);
+void NsGearShellDetail(int slot, int shells, char *out, int cap);
+void NsGearSyncSelectedShells(void);
 void NsDrawItemIcon(HDC dc, int vnum, int x, int y, int size);
+void NsBagPickAttach(void);
+void NsBagPickToggle(void);
+void NsBagPickCancel(void);
+int NsSelectGearSlot(int slot);
+void NsGearClearSelection(void);
+void NsGearRememberSelection(void);
+void NsGearCheckStale(void);
+int NsGearSelectionStale(void);
+void NsGearFocusSlot(int slot);
+int NsBagPickFilterSend(const unsigned char *src, int len, unsigned char *out, int outCap);
+void NsBagPickObserveClient(const char *plain);
 void NsTextHookInstall(void);
 void DrawButton(HDC dc, RECT rc, const char *label, COLORREF fill);
 void DrawPanel(HDC dc, RECT rc, COLORREF fill, COLORREF border);
