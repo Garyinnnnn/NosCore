@@ -90,7 +90,10 @@ public sealed class OptionLockOverlayService(
         }
 
         session.OverlayGearId = gear.Id;
-        await SendWindow(session, gear, session.PausedForConfirm ? "result" : "refresh");
+        var followMode = session.PausedForConfirm ? "result"
+            : session.OverlayMode == "stopped" ? "stopped"
+            : "refresh";
+        await SendWindow(session, gear, followMode);
     }
 
     public async Task<bool> TryHoldRarifyAsync(ClientSession session, UpgradePacket packet)
@@ -293,7 +296,9 @@ public sealed class OptionLockOverlayService(
 
     private async Task RefreshAsync(ClientSession session)
     {
-        var mode = session.PausedForConfirm ? "result" : "refresh";
+        var mode = session.PausedForConfirm ? "result"
+            : session.OverlayMode == "stopped" ? "stopped"
+            : "refresh";
         if (FindGear(session) is { } gear)
         {
             await SendWindow(session, gear, mode);
@@ -357,6 +362,7 @@ public sealed class OptionLockOverlayService(
             return Fail(session, "請先確認今次結果。");
         }
 
+        session.AutoBet.Run.BeginSession();
         return RunChainAsync(session);
     }
 
@@ -369,6 +375,7 @@ public sealed class OptionLockOverlayService(
         }
 
         session.PausedForConfirm = false;
+        session.AutoBet.Run.BeginSegment();
         await RunChainAsync(session);
     }
 
@@ -381,6 +388,12 @@ public sealed class OptionLockOverlayService(
         session.PausedForConfirm = false;
         session.RarifyOverlayConfirmed = false;
         session.AutoBet.RareLockActive = false;
+        if (session.AutoBet.Run.StopReason is "-" or "")
+        {
+            session.AutoBet.Run.StopReason = "Cancelled";
+        }
+
+        session.AutoBet.Run.EndSegment();
         await session.SendPacketAsync(ClosePacket());
     }
 
@@ -395,6 +408,7 @@ public sealed class OptionLockOverlayService(
         var operation = operations.FirstOrDefault(o => o.Kind == packet.UpgradeType);
         if (operation is null || !npcDialogService.IsOpen(session.Character, operation.Window))
         {
+            session.AutoBet.Run.StopReason = "WindowClosed";
             await StopAsync(session);
             await Fail(session, "強化視窗已關閉，請重新選擇裝備。");
             return;
@@ -404,15 +418,21 @@ public sealed class OptionLockOverlayService(
             && (npcDialogService.FindOpenNpc(session.Character, operation.Window) is not { } npc
                 || !npcServices.Offers(npc, service)))
         {
+            session.AutoBet.Run.StopReason = "WindowClosed";
             await StopAsync(session);
             await Fail(session, "強化視窗已關閉，請重新選擇裝備。");
             return;
         }
 
+        if (!session.AutoBet.Run.Recording)
+        {
+            session.AutoBet.Run.BeginSession();
+        }
+
         session.RarifyOverlayConfirmed = true;
         session.OverlayVisible = false;
         await session.SendPacketAsync(ClosePacket());
-        var paused = false;
+        var keepOpen = false;
         try
         {
             var packets = await operation.ExecuteAsync(session, packet);
@@ -421,19 +441,46 @@ public sealed class OptionLockOverlayService(
                 await session.SendPacketsAsync(packets);
             }
 
-            if (PauseHitGear(session) is { } gear)
+            // Re-read the current shells. A page match is reported only when that reload confirms it.
+            var gear = FindGear(session);
+            var options = gear is null ? [] : shellOptionService.Load(gear.Id).ToList();
+            var matchedPage = gear is null ? 0 : AutoBetConditionMatcher.FirstMatchedPage(session.AutoBet, options);
+            if (matchedPage > 0)
             {
-                paused = true;
+                session.AutoBet.Run.StopReason = $"MatchedPage:{matchedPage}";
+            }
+            else if (session.AutoBet.Run.StopReason.StartsWith("MatchedPage:", StringComparison.Ordinal))
+            {
+                session.AutoBet.Run.StopReason = "RareReached";
+            }
+
+            session.AutoBet.Run.EndSegment();
+            await Say(session, Summary(session), matchedPage > 0 ? SayColorType.Green : SayColorType.Yellow);
+
+            if (matchedPage > 0 && gear is not null)
+            {
+                keepOpen = true;
                 session.PausedForConfirm = true;
                 session.RarifyOverlayConfirmed = false;
                 session.OverlayVisible = true;
                 session.OverlayMode = "result";
                 await SendWindow(session, gear, "result");
             }
+            else if (gear is not null)
+            {
+                keepOpen = true;
+                session.PausedForConfirm = false;
+                session.RarifyOverlayConfirmed = false;
+                session.OverlayVisible = true;
+                session.OverlayMode = "stopped";
+                session.PendingRarify = packet;
+                await SendWindow(session, gear, "stopped");
+            }
         }
         finally
         {
-            if (!paused)
+            session.AutoBet.Run.EndSegment();
+            if (!keepOpen)
             {
                 session.PendingRarify = null;
                 session.OverlayGearId = null;
@@ -443,19 +490,16 @@ public sealed class OptionLockOverlayService(
         }
     }
 
-    private WearableInstance? PauseHitGear(ClientSession session)
+    private static string Summary(ClientSession session)
     {
-        if (FindGear(session) is not { } found)
+        var run = session.AutoBet.Run;
+        var reason = string.IsNullOrEmpty(run.StopReason) ? "-" : run.StopReason;
+        if (run.Continued)
         {
-            return null;
+            return $"自動強化完成：本輪沖 {run.SegmentAttempts} 次，使用符咒 {run.SegmentAmuletUses} 次。累計沖 {run.Attempts} 次，使用符咒 {run.AmuletUses} 次。原因 {reason}。";
         }
 
-        var options = shellOptionService.Load(found.Id).ToList();
-        var pageHit = session.AutoBet.HasAnyCondition && AutoBetConditionMatcher.AnyPageMet(session.AutoBet, options);
-        var rareHit = session.AutoBet.RareLockActive
-            && session.AutoBet.TargetRare > 0
-            && found.Rare >= session.AutoBet.TargetRare;
-        return pageHit || rareHit ? found : null;
+        return $"自動強化完成：共沖 {run.SegmentAttempts} 次，使用符咒 {run.SegmentAmuletUses} 次。原因 {reason}。";
     }
 
     private async Task SendWindow(ClientSession session, WearableInstance gear, string mode)
@@ -480,12 +524,10 @@ public sealed class OptionLockOverlayService(
         var matches = string.Join(',', session.AutoBet.Pages.Select(page => page.MinMatchCount));
         var pool = string.Join(';', ShellOptionNames.For(gear).OrderBy(pair => pair.Key)
             .Select(pair => $"{pair.Key},{pair.Value}"));
-        var pageHit = AutoBetConditionMatcher.AnyPageMet(session.AutoBet, options);
-        var rareHit = session.AutoBet.RareLockActive
-            && session.AutoBet.TargetRare > 0
-            && gear.Rare >= session.AutoBet.TargetRare;
+        var pageHit = AutoBetConditionMatcher.FirstMatchedPage(session.AutoBet, options) > 0;
+        var rareHit = false;
 
-        await session.SendPacketAsync(new NsUiWindowPacket
+        await session.SendPacketAsync(FillStats(session, new NsUiWindowPacket
         {
             Mode = mode,
             Locked = gear.RerollTargetSlot is byte slot ? slot : (byte)0,
@@ -506,7 +548,7 @@ public sealed class OptionLockOverlayService(
             HitKind = mode == "result" ? HitKind(pageHit, rareHit) : "-",
             HitPages = mode == "result" ? AutoBetConditionMatcher.PageFlags(session.AutoBet, options) : "-",
             HitSlots = mode == "result" ? AutoBetConditionMatcher.MatchedSlots(session.AutoBet, options) : "-",
-        });
+        }));
     }
 
     private async Task SendEmptyWindow(ClientSession session, string mode)
@@ -520,7 +562,7 @@ public sealed class OptionLockOverlayService(
         var pool = string.Join(';', ShellOptionNames.ForWeapon().OrderBy(pair => pair.Key)
             .Select(pair => $"{pair.Key},{pair.Value}"));
 
-        await session.SendPacketAsync(new NsUiWindowPacket
+        await session.SendPacketAsync(FillStats(session, new NsUiWindowPacket
         {
             Mode = mode,
             Locked = 0,
@@ -541,7 +583,18 @@ public sealed class OptionLockOverlayService(
             HitKind = "-",
             HitPages = "-",
             HitSlots = "-",
-        });
+        }));
+    }
+
+    private static NsUiWindowPacket FillStats(ClientSession session, NsUiWindowPacket packet)
+    {
+        var run = session.AutoBet.Run;
+        var show = packet.Mode is "result" or "stopped";
+        packet.StopReason = show && !string.IsNullOrEmpty(run.StopReason) ? run.StopReason : "-";
+        packet.Attempts = show ? run.SegmentAttempts : 0;
+        packet.GoldSpent = show ? (int)Math.Clamp(run.SegmentGold, 0, int.MaxValue) : 0;
+        packet.Consumed = show ? run.ConsumedText() : "-";
+        return packet;
     }
 
     private static NsUiWindowPacket ClosePacket() => new()
@@ -556,6 +609,10 @@ public sealed class OptionLockOverlayService(
         HitKind = "-",
         HitPages = "-",
         HitSlots = "-",
+        StopReason = "-",
+        Attempts = 0,
+        GoldSpent = 0,
+        Consumed = "-",
     };
 
     private static string HitKind(bool pageHit, bool rareHit) =>

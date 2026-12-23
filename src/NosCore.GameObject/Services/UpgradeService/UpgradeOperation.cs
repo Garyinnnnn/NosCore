@@ -111,7 +111,7 @@ public abstract class UpgradeOperation(IRandomProvider random, IGameLanguageLoca
 
         await EmitOutcomeEffectsAsync(session, ctx, outcome, packets);
 
-        if (AnnouncesResult)
+        if (AnnouncesResult && AnnounceRound(session))
         {
             if (BuildSay(session, ctx, outcome, SayMessageFor(outcome)) is { } say)
             {
@@ -155,6 +155,9 @@ public abstract class UpgradeOperation(IRandomProvider random, IGameLanguageLoca
 
     // False for a window that words the result itself.
     protected virtual bool AnnouncesResult => true;
+
+    // Overlay auto-rarify mutes each round and sends one summary when the chain stops.
+    protected virtual bool AnnounceRound(ClientSession session) => true;
 
     protected abstract Game18NConstString SuccessMessage { get; }
 
@@ -266,12 +269,16 @@ public abstract class UpgradeOperation(IRandomProvider random, IGameLanguageLoca
         return true;
     }
 
-    protected static async Task AnnounceExpiredAmuletAsync(ClientSession session, List<IPacket> playerPackets)
+    protected static async Task AnnounceExpiredAmuletAsync(ClientSession session, List<IPacket> playerPackets,
+        bool announce = true)
     {
         await session.Character.MapInstance.SendPacketAsync(session.Character.GenerateEq());
         playerPackets.Add(session.Character.GenerateEquipment());
         playerPackets.Add(session.Character.GenerateEmptyAmuletBuff());
-        playerPackets.Add(session.Character.GenerateSayi(SayColorType.Red, Game18NConstString.AmuletExpired));
+        if (announce)
+        {
+            playerPackets.Add(session.Character.GenerateSayi(SayColorType.Red, Game18NConstString.AmuletExpired));
+        }
     }
 
     // 護符用完後自動補上新一件：刷新外觀／裝備欄／護符剩餘次數圖示，唔提示『護符已用完』。

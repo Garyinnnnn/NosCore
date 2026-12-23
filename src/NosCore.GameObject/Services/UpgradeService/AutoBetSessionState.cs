@@ -37,4 +37,6 @@ public sealed class AutoBetSessionState
     public bool TargetRareSpecified { get; set; }
 
     public bool HasAnyCondition => Pages.Any(page => page.FilledCount > 0);
+
+    public AutoBetRunState Run { get; } = new();
 }

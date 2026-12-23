@@ -7,7 +7,21 @@ namespace NosCore.GameObject.Services.UpgradeService;
 public static class AutoBetConditionMatcher
 {
     public static bool AnyPageMet(AutoBetSessionState state, IReadOnlyList<EquipmentOptionDto> options) =>
-        state.Pages.Any(page => PageMet(page, options));
+        FirstMatchedPage(state, options) > 0;
+
+    // 1-based page index, or 0 when every page is empty or unmet.
+    public static int FirstMatchedPage(AutoBetSessionState state, IReadOnlyList<EquipmentOptionDto> options)
+    {
+        for (var i = 0; i < state.Pages.Length; i++)
+        {
+            if (PageMet(state.Pages[i], options))
+            {
+                return i + 1;
+            }
+        }
+
+        return 0;
+    }
 
     public static bool PageMet(AutoBetPage page, IReadOnlyList<EquipmentOptionDto> options)
     {

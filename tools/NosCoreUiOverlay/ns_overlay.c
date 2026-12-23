@@ -43,6 +43,56 @@ static void DrawPicker(HDC dc)
     DrawButton(dc, PickerNextRect(), "下一頁", g_poolOffset + 6 < FilteredPoolCount() ? RGB(48, 44, 36) : RGB(36, 34, 32));
 }
 
+static void FormatConsumed(char *out, int cap)
+{
+    char copy[160];
+    char *ctx = NULL;
+    char *item;
+    int used = 0;
+    out[0] = 0;
+    if (!g_consumed[0] || strcmp(g_consumed, "-") == 0)
+    {
+        strncpy(out, "-", cap - 1);
+        out[cap - 1] = 0;
+        return;
+    }
+    strncpy(copy, g_consumed, sizeof(copy) - 1);
+    copy[sizeof(copy) - 1] = 0;
+    item = strtok_s(copy, ",", &ctx);
+    while (item && used < cap - 1)
+    {
+        int vnum = 0, amount = 0;
+        char piece[48];
+        if (sscanf(item, "%d:%d", &vnum, &amount) == 2)
+        {
+            if (vnum == 1014) sprintf(piece, "賽爾 %d", amount);
+            else sprintf(piece, "%d 次數 %d", vnum, amount);
+            if (used > 0 && used < cap - 1) out[used++] = ' ';
+            strncpy(out + used, piece, cap - 1 - used);
+            used = (int)strlen(out);
+        }
+        item = strtok_s(NULL, ",", &ctx);
+    }
+    if (!out[0])
+    {
+        strncpy(out, g_consumed, cap - 1);
+        out[cap - 1] = 0;
+    }
+}
+
+static void DrawStatus(HDC dc)
+{
+    char line[240];
+    char items[180];
+    RECT rc = { 12, 462, 680, 486 };
+    if (!IsStoppedMode() && strcmp(g_stopReason, "-") == 0) return;
+    if (!g_stopReason[0] || strcmp(g_stopReason, "-") == 0) return;
+    FormatConsumed(items, sizeof(items));
+    sprintf(line, "已沖 %d 次｜金幣 %d｜%s｜原因 %s", g_attempts, g_goldSpent, items, g_stopReason);
+    SetTextColor(dc, g_skin.border_gold);
+    DrawUtf8(dc, line, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+}
+
 static void DrawResult(HDC dc)
 {
     RECT box = { 120, 120, 580, 400 };
@@ -57,10 +107,16 @@ static void DrawResult(HDC dc)
     if (strcmp(g_hitKind, "rare") == 0) DrawUtf8(dc, "稀鎖已達目標稀有度。關閉視窗即停止。", &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     else if (strcmp(g_hitKind, "both") == 0) DrawUtf8(dc, "頁條件與稀鎖皆已達成。關閉視窗即停止。", &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     else DrawUtf8(dc, "高亮列為符合條件的盾效。關閉視窗即停止。", &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    for (i = 0; i < g_count && i < 8; i++)
+    {
+        char stats[220];
+        RECT statsRc = { 136, 176, 564, 196 };
+        sprintf(stats, "原因 %s｜已沖 %d 次｜金幣 %d｜%s", g_stopReason, g_attempts, g_goldSpent, g_consumed);
+        DrawUtf8(dc, stats, &statsRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    }
+    for (i = 0; i < g_count && i < 7; i++)
     {
         char line[160];
-        RECT row = { 136, 184 + i * 20, 564, 202 + i * 20 };
+        RECT row = { 136, 200 + i * 20, 564, 218 + i * 20 };
         sprintf(line, "%d.  %s  %s  %d", i + 1, LevelText(g_levels[i]), g_names[i], g_values[i]);
         if (g_hitSlot[i]) DrawPanel(dc, row, RGB(72, 56, 28), g_skin.border_gold);
         SetTextColor(dc, g_hitSlot[i] ? g_skin.text_main : g_skin.text_hint);
@@ -237,7 +293,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
             }
             SetTextColor(dc, g_skin.text_hint);
-            DrawUtf8(dc, "稀鎖會鎖住全部盾效，只重骰稀有度 0–8。達到目標稀有度即停止。", &hintRc, DT_LEFT | DT_WORDBREAK);
+            DrawUtf8(dc, "稀鎖不再凍結盾效。有頁條件時以頁條件為準；沒有頁條件時達到目標稀有度停止。", &hintRc, DT_LEFT | DT_WORDBREAK);
         }
         else if (g_tab != TAB_SHIELD)
         {
@@ -376,6 +432,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             DrawButton(dc, StartRect(), "開始強化", RGB(120, 84, 28));
             DrawButton(dc, CancelRect(), "取消", RGB(64, 40, 40));
         }
+        DrawStatus(dc);
         DrawResult(dc);
         if (dc == memDc)
         {

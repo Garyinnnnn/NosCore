@@ -67,5 +67,19 @@ namespace NosCore.Data.Packets
         // 1-based shell rows on the gear that matched a met page.
         [PacketIndex(16, EscapeSpaces = true)]
         public string? HitSlots { get; set; }
+
+        // MatchedPage:n, RareReached, MaxAttempts, or - while the player is still editing.
+        [PacketIndex(17, IsOptional = true, EscapeSpaces = true)]
+        public string? StopReason { get; set; }
+
+        [PacketIndex(18, IsOptional = true)]
+        public int Attempts { get; set; }
+
+        [PacketIndex(19, IsOptional = true)]
+        public int GoldSpent { get; set; }
+
+        // vnum:amount,vnum:amount for this segment. "-" when nothing was spent.
+        [PacketIndex(20, IsOptional = true, EscapeSpaces = true)]
+        public string? Consumed { get; set; }
     }
 }

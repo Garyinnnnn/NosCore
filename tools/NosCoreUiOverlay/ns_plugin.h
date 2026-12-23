@@ -50,6 +50,10 @@ typedef struct OverlayModel
     char hitKind[8];
     int hitPage[5];
     int hitSlot[MAX_ROWS];
+    char stopReason[32];
+    int attempts;
+    int goldSpent;
+    char consumed[160];
 } OverlayModel;
 
 extern OverlayModel g_model;
@@ -121,6 +125,10 @@ extern int g_offY;
 #define g_hitKind g_model.hitKind
 #define g_hitPage g_model.hitPage
 #define g_hitSlot g_model.hitSlot
+#define g_stopReason g_model.stopReason
+#define g_attempts g_model.attempts
+#define g_goldSpent g_model.goldSpent
+#define g_consumed g_model.consumed
 
 void NsLogInit(HINSTANCE inst);
 void Log(const char *msg);
@@ -161,6 +169,7 @@ void DrawPanel(HDC dc, RECT rc, COLORREF fill, COLORREF border);
 void DrawTab(HDC dc, int index, const char *label);
 int Hit(RECT rc, int x, int y);
 int IsResultMode(void);
+int IsStoppedMode(void);
 RECT TabRect(int index);
 RECT CloseRect(void);
 RECT PageHeaderRect(void);

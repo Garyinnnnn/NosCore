@@ -174,13 +174,13 @@ void ParseNsui(const char *text)
 {
     char buf[12288];
     char *cursor;
-    char *tok[18];
+    char *tok[24];
     int n = 0;
     int locked, count, rare, lockScrolls, unlockScrolls, rareLock, targetRare;
     strncpy(buf, text, sizeof(buf) - 1);
     buf[sizeof(buf) - 1] = 0;
     cursor = buf;
-    while (n < 18)
+    while (n < 24)
     {
         tok[n] = NextToken(&cursor);
         if (!tok[n]) break;
@@ -219,7 +219,7 @@ void ParseNsui(const char *text)
     g_pick = 0;
     g_targetMenu = 0;
     /* Refresh and result keep the row the player is editing. First open still follows the packet mode. */
-    if (strcmp(tok[1], "refresh") != 0 && strcmp(tok[1], "result") != 0)
+    if (strcmp(tok[1], "refresh") != 0 && strcmp(tok[1], "result") != 0 && strcmp(tok[1], "stopped") != 0)
     {
         g_editRow = -1;
         g_tab = strcmp(tok[1], "shield") == 0 ? 5 : 0;
@@ -256,6 +256,13 @@ void ParseNsui(const char *text)
     g_hitKind[sizeof(g_hitKind) - 1] = 0;
     ParseHitPages(n > 16 ? tok[16] : "-");
     ParseHitSlots(n > 17 ? tok[17] : "-");
+    strncpy(g_stopReason, n > 18 ? tok[18] : "-", sizeof(g_stopReason) - 1);
+    g_stopReason[sizeof(g_stopReason) - 1] = 0;
+    g_attempts = n > 19 ? atoi(tok[19]) : 0;
+    g_goldSpent = n > 20 ? atoi(tok[20]) : 0;
+    strncpy(g_consumed, n > 21 ? tok[21] : "-", sizeof(g_consumed) - 1);
+    g_consumed[sizeof(g_consumed) - 1] = 0;
+    CaretToText(g_consumed);
     LeaveCriticalSection(&g_lock);
     if (g_overlay) PostMessage(g_overlay, WM_NSUI, 1, 0);
 }

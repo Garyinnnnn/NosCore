@@ -962,7 +962,7 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         [TestMethod]
         public async Task RareLockKeepsShellOptionsAndStopsAtTheTargetRare()
         {
-            await new Spec("Rare lock skips the legendary shell reroll and stops once the target rare is reached")
+            await new Spec("Rare lock still rerolls legendary shells and stops at the target rare when no page is set")
                 .Given(MinRareOnNpcUpgradeIs_, (byte)8)
                 .And(RareLockIsOn)
                 .And(ChampionWearableAtRarity_, (sbyte)0)
@@ -972,7 +972,27 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
                 .And(NextRollWillBe_, 0.0)
                 .WhenAsync(UnprotectedRarifyIsExecuted)
                 .Then(WearableRarityShouldBe_, (sbyte)8)
-                .And(TheLegendaryOptionsShouldNotHaveBeenRolled)
+                .And(TheLegendaryOptionsShouldHaveBeenRolledForRare_, (sbyte)8)
+                .And(TheStopReasonShouldBe_, "RareLockReached")
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task RareLockDoesNotStopAnUnmetPageAtTheTargetRare()
+        {
+            await new Spec("Rare lock with an unmet page keeps rerolling shells after the target rare")
+                .Given(RareLockIsOn)
+                .And(TheFirstPageRequiresWeaponDamage)
+                .And(TheGearAlreadyHas_, (byte)3, (byte)1, 9)
+                .And(ChampionWearableAtRarity_, (sbyte)8)
+                .And(LegendaryAmuletWith_UsesIsWorn_, 5)
+                .And(CellonInInventoryNoScroll)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollsAre_, new[] { 0.95, 0.95, 0.95, 0.95, 0.95 })
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)8)
+                .And(GoldShouldBe_, 97_500L)
+                .And(TheStopReasonShouldBe_, "AmuletGone")
                 .ExecuteAsync();
         }
 
@@ -1634,6 +1654,9 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
             Assert.AreEqual(4, _session.Character.InventoryService.CountItem(ScrollVNum));
 
         private void GoldShouldBe_(long expected) => Assert.AreEqual(expected, _session.Character.Gold);
+
+        private void TheStopReasonShouldBe_(string expected) =>
+            Assert.AreEqual(expected, _session.AutoBet.Run.StopReason);
 
         private void NoPacketsShouldHaveBeenReturned() => Assert.AreEqual(0, _result?.Count ?? 0);
 

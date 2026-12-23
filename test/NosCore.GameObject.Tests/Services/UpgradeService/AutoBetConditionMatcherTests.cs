@@ -16,6 +16,25 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
+        public void UnmatchedPageOneAndEmptyLaterPagesAreNotAMatch()
+        {
+            var state = new AutoBetSessionState();
+            state.Pages[0].MinMatchCount = 3;
+            state.Pages[0].Rows[0].Type = 1;
+            state.Pages[0].Rows[0].Level = 3;
+            state.Pages[0].Rows[1].Type = 2;
+            state.Pages[0].Rows[1].Level = 4;
+            state.Pages[0].Rows[1].MinValue = 30;
+            state.Pages[0].Rows[2].Type = 34;
+            state.Pages[0].Rows[2].Level = 12;
+            state.Pages[0].Rows[2].MinValue = 40;
+
+            var options = new List<EquipmentOptionDto> { Option(1, 16, 57), Option(9, 35, 11) };
+            Assert.AreEqual(0, AutoBetConditionMatcher.FirstMatchedPage(state, options));
+            Assert.IsFalse(AutoBetConditionMatcher.AnyPageMet(state, options));
+        }
+
+        [TestMethod]
         public void AllFilledRowsMustMatchWhenMinMatchCountIsUnset()
         {
             var page = new AutoBetPage();

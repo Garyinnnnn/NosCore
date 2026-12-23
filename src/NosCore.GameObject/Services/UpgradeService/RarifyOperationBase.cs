@@ -133,16 +133,40 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         var startedWithAmulet = WornBettingAmulet(session) is not null;
         var tracker = new RoundTracker();
         LastRound.Value = tracker;
+        var before = CaptureSpend(session);
         var packets = new List<IPacket>(await base.ExecuteAsync(session, packet));
-        for (var round = 1; round < MaxChainRounds && ShouldChain(session, packet, startedWithAmulet, tracker); round++)
+        RecordSpend(session, before);
+        var rounds = session.AutoBet.Run.Recording && SpendHappened(session, before) ? 1 : CompletedRound(tracker) ? 1 : 0;
+        string? stop = null;
+        for (var round = 1; round < MaxChainRounds; round++)
         {
+            stop = ChainStop(session, packet, startedWithAmulet, tracker);
+            if (stop is not null)
+            {
+                break;
+            }
+
             // 只保留最後一輪嘅關閉視窗封包。
             packets.RemoveAll(p => p is ShopEndPacket);
+            before = CaptureSpend(session);
             packets.AddRange(await base.ExecuteAsync(session, packet));
+            RecordSpend(session, before);
+            rounds++;
         }
+
+        if (stop is null && rounds >= MaxChainRounds
+            && ChainStop(session, packet, startedWithAmulet, tracker) is null)
+        {
+            stop = "MaxAttempts";
+        }
+
+        stop ??= ChainStop(session, packet, startedWithAmulet, tracker) ?? InferStop(session, packet, tracker, packets);
+        session.AutoBet.Run.StopReason = stop;
 
         return packets;
     }
+
+    private static bool CompletedRound(RoundTracker tracker) => tracker.Outcome is not null;
 
     private sealed class RoundTracker
     {
@@ -152,25 +176,31 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     // StoreOutcomeAsync 喺 base.ExecuteAsync 內執行，用 AsyncLocal 帶住可變容器先可將最後一輪結果帶返嚟連衝迴圈。
     private static readonly AsyncLocal<RoundTracker?> LastRound = new();
 
-    private bool ShouldChain(ClientSession session, UpgradePacket packet, bool startedWithAmulet, RoundTracker tracker)
+    // Null means the chain continues. A stop reason is returned only after the current shells are reloaded.
+    private string? ChainStop(ClientSession session, UpgradePacket packet, bool startedWithAmulet, RoundTracker tracker)
     {
         var auto = session.AutoBet;
         var overlayFloor = auto.TargetRareSpecified || auto.TargetRare > 0 || auto.HasAnyCondition || auto.RareLockActive;
-        if ((worldConfiguration.Value.MinRareOnNpcUpgrade == 0 && !overlayFloor) || TryReject(session, packet) is not null)
+        if (worldConfiguration.Value.MinRareOnNpcUpgrade == 0 && !overlayFloor)
         {
-            return false;
+            return "RareReached";
+        }
+
+        if (TryReject(session, packet) is not null)
+        {
+            return "Rejected";
         }
 
         // 若原本靠身上護符防爆（非保護卷且未自動補上），護符用完消失後即停，避免下一輪裸衝毀裝。
         if (startedWithAmulet && !IsProtected && WornBettingAmulet(session) is null)
         {
-            return false;
+            return "AmuletGone";
         }
 
         var ctx = TryPrepareContext(session, packet);
         if (ctx?.Source.ItemInstance is not WearableInstance wearable)
         {
-            return false;
+            return tracker.Outcome == UpgradeOutcome.Failure ? "GearDestroyed" : "PrepareFailed";
         }
 
         var state = ctx.Data<RarifyRollState>();
@@ -181,28 +211,50 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             && wearable.Rare >= MaxRarity
             && tracker.Outcome == UpgradeOutcome.ProtectedSave;
         var rarityOpen = wearable.Rare < target || failedAtCeiling;
-        if (!CanAfford(session, ctx, out _))
+        if (!CanAfford(session, ctx, out var rejection))
         {
-            return false;
+            return rejection?.Message == Game18NConstString.NotEnoughGold ? "OutOfGold" : "OutOfMaterial";
+        }
+
+        // Rare lock does not freeze shells and does not override page conditions.
+        if (auto.HasAnyCondition)
+        {
+            var options = shellOptionService.Load(wearable.Id) ?? [];
+            var page = AutoBetConditionMatcher.FirstMatchedPage(auto, options);
+            if (page > 0)
+            {
+                return $"MatchedPage:{page}";
+            }
+
+            return rarityOpen || CanRerollShells(wearable, state) ? null : "RareReached";
         }
 
         if (auto.RareLockActive)
         {
-            return rarityOpen && target > 0;
+            return rarityOpen && target > 0 ? null : "RareLockReached";
         }
 
-        if (auto.HasAnyCondition)
+        return rarityOpen && target > 0 ? null : "RareReached";
+    }
+
+    private string InferStop(ClientSession session, UpgradePacket packet, RoundTracker tracker, IReadOnlyList<IPacket> packets)
+    {
+        if (tracker.Outcome == UpgradeOutcome.Failure)
         {
-            var options = shellOptionService.Load(wearable.Id) ?? [];
-            if (AutoBetConditionMatcher.AnyPageMet(auto, options))
-            {
-                return false;
-            }
-
-            return rarityOpen || CanRerollShells(wearable, state);
+            return "GearDestroyed";
         }
 
-        return rarityOpen && target > 0;
+        if (TryReject(session, packet) is not null)
+        {
+            return "Rejected";
+        }
+
+        if (packets.Count == 0)
+        {
+            return "PrepareFailed";
+        }
+
+        return "RareReached";
     }
 
     private static bool CanRerollShells(WearableInstance wearable, RarifyRollState state) =>
@@ -353,22 +405,19 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         }
 
         // 4261 與 4262 成功時一併重擲殼屬性並綁定裝備（4264 固定護符保留原有殼效不進入此分支）；4261 只對勇者裝重擲。
+        // Rare lock does not skip this reroll.
         var wearable = (WearableInstance)ctx.Source.ItemInstance;
         var shouldRollShells = state.Amulet is { ItemInstance.Item.Effect: ItemEffectType.RandomHeroic }
             || (state.Amulet is { } worn && IsLegendaryAmulet(worn) && wearable.Item.IsHeroic);
         if (shouldRollShells)
         {
             wearable.BoundCharacterId ??= ctx.Source.CharacterId;
-            // Session rare lock keeps every shell option and only the rarity reroll proceeds.
-            if (state.RareLockActive)
-            {
-                return;
-            }
-
             var honorLock = state.Amulet is { } amulet && IsLegendaryAmulet(amulet);
             await legendaryAwakening.ApplyAsync(wearable, state.NewRare, honorLock);
         }
     }
+
+    protected override bool AnnounceRound(ClientSession session) => !session.AutoBet.Run.MuteRoundMessages;
 
     protected override void ConsumeFixedSlots(ClientSession session, UpgradeContext ctx)
     {
@@ -456,7 +505,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         }
         else if (state.AmuletExpired)
         {
-            await AnnounceExpiredAmuletAsync(session, playerPackets);
+            await AnnounceExpiredAmuletAsync(session, playerPackets, announce: !session.AutoBet.Run.MuteRoundMessages);
         }
         else if (state.Amulet is not null)
         {
@@ -611,6 +660,102 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             Game18NArguments = new Game18NArguments(1) { (long)newRare },
         };
     }
+
+    private SpendSnapshot CaptureSpend(ClientSession session)
+    {
+        var worn = session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear);
+        return new SpendSnapshot(
+            session.Character.Gold,
+            Count(session, itemCatalog.GetMaterialVNum(MaterialType.CellaPowder)),
+            Count(session, itemCatalog.GetMaterialVNum(MaterialType.EquipmentProtectionScroll)),
+            Count(session, OptionLockScrolls.Lock),
+            Count(session, OptionLockScrolls.Unlock),
+            worn?.ItemInstance.ItemVNum ?? 0,
+            worn is null ? 0 : AmuletUses(session, worn),
+            RisingCount(session),
+            RisingVNum(session));
+    }
+
+    private void RecordSpend(ClientSession session, SpendSnapshot before)
+    {
+        var run = session.AutoBet.Run;
+        if (!run.Recording)
+        {
+            return;
+        }
+
+        var gold = before.Gold - session.Character.Gold;
+        if (gold > 0)
+        {
+            run.GoldSpent += gold;
+            run.SegmentGold += gold;
+        }
+
+        AddDelta(run, itemCatalog.GetMaterialVNum(MaterialType.CellaPowder), before.Cellon, Count(session, itemCatalog.GetMaterialVNum(MaterialType.CellaPowder)));
+        AddDelta(run, itemCatalog.GetMaterialVNum(MaterialType.EquipmentProtectionScroll), before.Scrolls,
+            Count(session, itemCatalog.GetMaterialVNum(MaterialType.EquipmentProtectionScroll)));
+        AddDelta(run, OptionLockScrolls.Lock, before.LockScrolls, Count(session, OptionLockScrolls.Lock));
+        AddDelta(run, OptionLockScrolls.Unlock, before.UnlockScrolls, Count(session, OptionLockScrolls.Unlock));
+
+        var worn = session.Character.InventoryService.LoadBySlotAndType(EquipmentType.Amulet, NoscorePocketType.Wear);
+        var usesNow = worn is null || worn.ItemInstance.ItemVNum != before.AmuletVNum ? 0 : AmuletUses(session, worn);
+        var used = before.AmuletUses - usesNow;
+        if (before.AmuletVNum > 0 && used > 0)
+        {
+            run.AmuletUses += used;
+            run.SegmentAmuletUses += used;
+            run.AddConsumed(before.AmuletVNum, used);
+        }
+
+        var risingUsed = before.Rising - RisingCount(session);
+        if (risingUsed > 0)
+        {
+            run.AddConsumed(before.RisingVNum, risingUsed);
+        }
+
+        if (gold > 0 || used > 0 || risingUsed > 0)
+        {
+            run.Attempts++;
+            run.SegmentAttempts++;
+        }
+    }
+
+    private static void AddDelta(AutoBetRunState run, short vnum, int before, int after) =>
+        run.AddConsumed(vnum, before - after);
+
+    private static bool SpendHappened(ClientSession session, SpendSnapshot before) =>
+        session.Character.Gold < before.Gold;
+
+    private static int Count(ClientSession session, short vnum) =>
+        vnum <= 0 ? 0 : session.Character.InventoryService.CountItem(vnum);
+
+    private static int AmuletUses(ClientSession session, InventoryItemInstance worn) =>
+        worn.ItemInstance.Item.IsStackableMainAmulet()
+            ? session.Character.InventoryService.GetStackableAmuletRemainingUses(worn.ItemInstance)
+            : Math.Max(worn.ItemInstance.DurabilityPoint, 0);
+
+    private static int RisingCount(ClientSession session) =>
+        session.Character.InventoryService.GetAll()
+            .Where(item => item.Type != NoscorePocketType.Wear
+                && item.ItemInstance.Item.Effect is ItemEffectType.RarityIncreaseAmulet or ItemEffectType.HeroicRarityIncreaseAmulet)
+            .Sum(item => item.ItemInstance.Amount);
+
+    private static short RisingVNum(ClientSession session) =>
+        session.Character.InventoryService.GetAll()
+            .Where(item => item.Type != NoscorePocketType.Wear
+                && item.ItemInstance.Item.Effect is ItemEffectType.RarityIncreaseAmulet or ItemEffectType.HeroicRarityIncreaseAmulet)
+            .Select(item => item.ItemInstance.ItemVNum)
+            .FirstOrDefault();
+
+    private static class OptionLockScrolls
+    {
+        public const short Lock = NosCore.GameObject.Services.OptionLockService.OptionLockService.LockScrollVNum;
+        public const short Unlock = NosCore.GameObject.Services.OptionLockService.OptionLockService.UnlockScrollVNum;
+    }
+
+    private readonly record struct SpendSnapshot(
+        long Gold, int Cellon, int Scrolls, int LockScrolls, int UnlockScrolls,
+        short AmuletVNum, int AmuletUses, int Rising, short RisingVNum);
 
     private sealed class RarifyRollState
     {

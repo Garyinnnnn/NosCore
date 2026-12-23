@@ -50,6 +50,11 @@ int IsResultMode(void)
     return strcmp(g_mode, "result") == 0;
 }
 
+int IsStoppedMode(void)
+{
+    return strcmp(g_mode, "stopped") == 0;
+}
+
 RECT TabRect(int index)
 {
     RECT rc = { 8 + index * 96, 34, 100 + index * 96, 58 };
