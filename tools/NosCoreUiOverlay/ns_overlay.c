@@ -732,6 +732,7 @@ DWORD WINAPI UiThread(LPVOID unused)
     g_overlay = CreateWindowExA(WS_EX_TOPMOST, "NosCoreUiOverlay", "輔助強化視窗",
         WS_POPUP | WS_BORDER, 200, 160, WIN_W, WIN_H, NULL, NULL, wc.hInstance, NULL);
     SetTimer(g_overlay, 1, 40, NULL);
+    NsHudCreate(wc.hInstance);
     while (GetMessage(&msg, NULL, 0, 0) > 0)
     {
         TranslateMessage(&msg);

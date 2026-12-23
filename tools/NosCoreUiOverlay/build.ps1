@@ -14,7 +14,8 @@ $sources = @(
     "ns_gamewnd.c",
     "ns_draw.c",
     "ns_input.c",
-    "ns_overlay.c"
+    "ns_overlay.c",
+    "ns_hud.c"
 ) | ForEach-Object { "`"$here\$_`"" }
 $src = $sources -join " "
 $cmd = "`"$vcvars`" && cl /nologo /LD /O2 /W3 /utf-8 /D_CRT_SECURE_NO_WARNINGS /I `"$here`" $src /Fe:`"$out`" /link /DLL ws2_32.lib user32.lib gdi32.lib"

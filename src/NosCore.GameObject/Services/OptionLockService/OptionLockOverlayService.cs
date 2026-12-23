@@ -57,6 +57,46 @@ public sealed class OptionLockOverlayService(
         await SendWindow(session, gear, "shield");
     }
 
+    private async Task OpenFromHudAsync(ClientSession session)
+    {
+        if (!session.UiOverlayReady)
+        {
+            return;
+        }
+
+        if (session.PausedForConfirm)
+        {
+            session.OverlayVisible = true;
+            if (FindGear(session) is { } pausedGear)
+            {
+                await SendWindow(session, pausedGear, "result");
+            }
+            else
+            {
+                await SendEmptyWindow(session, "result");
+            }
+
+            return;
+        }
+
+        if (session.OverlayVisible && session.OverlayMode == "stopped")
+        {
+            if (FindGear(session) is { } stoppedGear)
+            {
+                await SendWindow(session, stoppedGear, "stopped");
+            }
+            else
+            {
+                await SendEmptyWindow(session, "stopped");
+            }
+
+            return;
+        }
+
+        session.OverlayOpenedTick = 0;
+        await OpenFromNpcAsync(session);
+    }
+
     public async Task OpenFromNpcAsync(ClientSession session)
     {
         if (!session.UiOverlayReady)
@@ -160,6 +200,9 @@ public sealed class OptionLockOverlayService(
         {
             case "hello":
                 await MarkReadyAsync(session);
+                return;
+            case "open":
+                await OpenFromHudAsync(session);
                 return;
             case "lock" when packet.Line is { } slot:
                 await LockAsync(session, slot);

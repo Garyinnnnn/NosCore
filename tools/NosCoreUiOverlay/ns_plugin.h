@@ -74,6 +74,8 @@ extern SendFn g_send;
 extern WsaRecvFn g_wsaRecv;
 extern HWND g_game;
 extern HWND g_overlay;
+extern HWND g_hud;
+extern HWND g_hudTip;
 extern HFONT g_font;
 extern char g_logPath[MAX_PATH];
 extern char g_iniPath[MAX_PATH];
@@ -163,6 +165,8 @@ DWORD WINAPI HookThread(LPVOID unused);
 
 void NsGameWndRefresh(void);
 HWND NsGameWnd(void);
+void NsHudCreate(HINSTANCE inst);
+int NsHudIsChrome(HWND hwnd);
 
 void DrawCp(HDC dc, UINT cp, const char *text, RECT *rc, UINT format);
 void DrawUtf8(HDC dc, const char *text, RECT *rc, UINT format);

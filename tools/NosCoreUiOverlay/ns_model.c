@@ -2,6 +2,8 @@
 
 OverlayModel g_model;
 HWND g_overlay;
+HWND g_hud;
+HWND g_hudTip;
 HFONT g_font;
 int g_tab;
 int g_pick;
