@@ -1,4 +1,5 @@
 #include "ns_plugin.h"
+#include "assist_btn_pixels.h"
 
 /* 原生底部按鈕係 TEWRollOverButtonWidget，尺寸 30×30。
    新按鈕跟藍色圖示同一列，放喺左欄；若該格已被彩炮佔用，就再上一列。 */
@@ -22,6 +23,12 @@
 #define VA_SET_IMAGE 0x4A4D5C
 #define VA_DRAW_DESC 0x49F6A0
 #define VA_ATLAS_SLOT 0x791ABC
+#define VA_ROLL_VMT 0x738C40
+#define VA_SET_TEXSIZE 0x4A1480
+#define VA_CANVAS_CLASS 0x47D064
+#define VA_CANVAS_CTOR 0x47D9A8
+#define VA_CANVAS_DRAW 0x47E354
+#define VA_SCANLINE 0x42C0CC
 
 static void *g_btn;
 static void *g_desc[3];
@@ -38,6 +45,11 @@ static int g_d3dOff = -1;
 static int g_iconReady;
 static int g_imagesReady;
 static int g_loggedPlace;
+static void *g_iconCanvas;
+static void *g_btnVmt;
+static void *g_oldBtnPaint;
+static int g_iconState = -1;
+static int g_iconFailed;
 
 static void DrawDetour(void);
 
@@ -88,6 +100,15 @@ __declspec(naked) static unsigned DelphiAbsPos(void *widget)
         mov eax, [esp+4]
         mov edx, 0x47C974
         call edx
+        ret
+    }
+}
+
+__declspec(naked) static void DelphiSelf(void *fn, void *self)
+{
+    __asm {
+        mov eax, [esp+8]
+        call dword ptr [esp+4]
         ret
     }
 }
@@ -523,6 +544,187 @@ __declspec(naked) static void DrawDetour(void)
     }
 }
 
+__declspec(naked) static void *CanvasNew(void *fn, void *cls, int width, int height)
+{
+    __asm {
+        push ebp
+        mov ebp, esp
+        push dword ptr [ebp+20]
+        mov eax, [ebp+12]
+        mov edx, 1
+        mov ecx, [ebp+16]
+        call dword ptr [ebp+8]
+        pop ebp
+        ret
+    }
+}
+
+__declspec(naked) static void *ScanLine(void *bmp, int row)
+{
+    __asm {
+        mov eax, [esp+4]
+        mov edx, [esp+8]
+        mov ecx, VA_SCANLINE
+        call ecx
+        ret
+    }
+}
+
+__declspec(naked) static void CanvasDraw(void *canvas)
+{
+    __asm {
+        mov eax, [esp+4]
+        mov edx, 0xFFFFFFFF
+        mov ecx, VA_CANVAS_DRAW
+        call ecx
+        ret
+    }
+}
+
+/* 把按鈕圖集尺寸清零，mode 0 就唔再畫原本齒輪。 */
+__declspec(naked) static void ClearButtonImage(void *btn)
+{
+    __asm {
+        mov eax, [esp+4]
+        xor edx, edx
+        mov ecx, VA_SET_TEXSIZE
+        call ecx
+        ret
+    }
+}
+
+static int EnsureIconCanvas(void)
+{
+    void *cls;
+    if (g_iconCanvas && Readable(g_iconCanvas, 0x2C)) return 1;
+    if (g_iconFailed) return 0;
+    if (!Readable((void *)VA_CANVAS_CLASS, 4)) return 0;
+    cls = *(void **)VA_CANVAS_CLASS;
+    if (!cls) return 0;
+    g_iconCanvas = CanvasNew((void *)VA_CANVAS_CTOR, cls, HUD_BTN, HUD_BTN);
+    if (!Readable(g_iconCanvas, 0x2C))
+    {
+        g_iconCanvas = NULL;
+        g_iconFailed = 1;
+        Log("native assist icon canvas failed");
+        return 0;
+    }
+    g_iconState = -1;
+    Log("native assist icon canvas ready");
+    return 1;
+}
+
+static int UploadIconState(int state)
+{
+    void *bmp;
+    unsigned char *row0;
+    unsigned char *row1;
+    int pitch;
+    int y;
+    if (state < 0 || state > 2) state = 0;
+    if (!EnsureIconCanvas()) return 0;
+    if (g_iconState == state) return 1;
+    bmp = *(void **)((char *)g_iconCanvas + 4);
+    if (!Readable(bmp, 0x30)) return 0;
+    row0 = (unsigned char *)ScanLine(bmp, 0);
+    row1 = (unsigned char *)ScanLine(bmp, 1);
+    if (!row0 || !row1) return 0;
+    pitch = (int)(row1 - row0);
+    if (pitch < 0) pitch = -pitch;
+    if (g_iconState < 0)
+    {
+        char line[64];
+        sprintf(line, "native assist icon pitch %d", pitch);
+        Log(line);
+    }
+    for (y = 0; y < HUD_BTN; y++)
+    {
+        unsigned char *dst = (unsigned char *)ScanLine(bmp, y);
+        const unsigned char *src = g_assistBtnBgra[state] + y * HUD_BTN * 4;
+        int x;
+        if (!dst) return 0;
+        if (pitch >= HUD_BTN * 4)
+            memcpy(dst, src, HUD_BTN * 4);
+        else if (pitch >= HUD_BTN * 2)
+        {
+            for (x = 0; x < HUD_BTN; x++)
+            {
+                unsigned b = src[x * 4 + 0];
+                unsigned g = src[x * 4 + 1];
+                unsigned r = src[x * 4 + 2];
+                unsigned short px = (unsigned short)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+                dst[x * 2] = (unsigned char)(px & 0xFF);
+                dst[x * 2 + 1] = (unsigned char)(px >> 8);
+            }
+        }
+        else return 0;
+    }
+    *((unsigned char *)g_iconCanvas + 0x24) = 1;
+    g_iconState = state;
+    return 1;
+}
+
+static void DrawAssistIcon(void *btn)
+{
+    RECT abs;
+    int state;
+    if (!btn || btn != g_btn || !Readable(btn, 0x56)) return;
+    state = *(unsigned short *)((char *)btn + 0x4D);
+    if (!UploadIconState(state)) return;
+    WidgetAbsRect(btn, &abs);
+    *(short *)((char *)g_iconCanvas + 0x28) = (short)abs.left;
+    *(short *)((char *)g_iconCanvas + 0x2A) = (short)abs.top;
+    CanvasDraw(g_iconCanvas);
+}
+
+static void PaintAssistButton(void *self)
+{
+    if (g_oldBtnPaint) DelphiSelf(g_oldBtnPaint, self);
+    DrawAssistIcon(self);
+}
+
+__declspec(naked) static void ButtonPaintDetour(void)
+{
+    __asm {
+        push eax
+        call PaintAssistButton
+        add esp, 4
+        ret
+    }
+}
+
+static int HookButtonPaint(void *btn)
+{
+    void **vmt;
+    DWORD old;
+    if (g_btnVmt) return 1;
+    if (!Readable(btn, 4)) return 0;
+    vmt = *(void ***)btn;
+    if (!Readable(vmt, 8) || (unsigned)(INT_PTR)vmt != VA_ROLL_VMT) return 0;
+    /* 只改呢粒掣自己的 VMT，唔改原生齒輪同 N。 */
+    g_btnVmt = VirtualAlloc(NULL, 0x100, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!g_btnVmt) return 0;
+    memcpy(g_btnVmt, (char *)vmt - 0x80, 0x100);
+    g_oldBtnPaint = vmt[0];
+    ((void **)((char *)g_btnVmt + 0x80))[0] = (void *)ButtonPaintDetour;
+    if (!VirtualProtect(btn, 4, PAGE_READWRITE, &old)) return 0;
+    *(void **)btn = (char *)g_btnVmt + 0x80;
+    VirtualProtect(btn, 4, old, &old);
+    return 1;
+}
+
+static int ApplyAssistIcon(void *btn)
+{
+    if (!btn || !EnsureIconCanvas() || !HookButtonPaint(btn)) return 0;
+    ClearButtonImage(btn);
+    if (!g_iconReady)
+    {
+        g_iconReady = 1;
+        Log("native assist anvil icon applied");
+    }
+    return 1;
+}
+
 static int CopyNativeImages(void *btn, void *bottom)
 {
     static const int fields[] = { 0xB8, 0xC0, 0xC4, 0xC8 };
@@ -551,6 +753,9 @@ static int ApplyNativeImages(void *btn, void *bottom)
     if (g_imagesReady) return 1;
     /* 唔好再探測或呼叫 d3d9。上次 GetType 讀到未完成物件的 +0x14，直接閃退。 */
     if (!bottom || !CopyNativeImages(btn, bottom)) return 0;
+    /* 畫布未就緒就先留原生框，避免空白掣；成功就改畫鐵砧。 */
+    if (!ApplyAssistIcon(btn))
+        Log("native assist anvil icon pending");
     g_imagesReady = 1;
     return 1;
 }
@@ -720,6 +925,8 @@ static void NativeTick(void)
         DelphiSelfEdx((void *)VA_SET_VISIBLE, g_btn, 0);
         return;
     }
+    if (g_btn && g_imagesReady && !g_iconReady)
+        ApplyAssistIcon(g_btn);
     if (g_btn) PlaceNativeButton();
 }
 
