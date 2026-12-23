@@ -165,18 +165,23 @@ static int WINAPI HookSend(SOCKET s, const char *buf, int len, int flags)
         }
     }
 
-    rewrittenLen = NsBagPickFilterSend((const unsigned char *)buf, len, rewritten, sizeof(rewritten));
-    if (rewrittenLen < 0)
     {
-        Log("bag pick rewrite failed");
-        LeaveCriticalSection(&g_lock);
-        return len;
-    }
-    if (rewrittenLen > 0)
-    {
-        result = g_send(s, (const char *)rewritten, rewrittenLen, flags);
-        LeaveCriticalSection(&g_lock);
-        return result;
+        int pickedSlot = -1;
+        rewrittenLen = NsBagPickFilterSend((const unsigned char *)buf, len, rewritten, sizeof(rewritten), &pickedSlot);
+        if (rewrittenLen < 0)
+        {
+            /* 改寫失敗時仍送出原包，避免丟掉序號後被伺服器踢線。 */
+            Log("bag pick rewrite failed");
+            rewrittenLen = 0;
+        }
+        if (rewrittenLen > 0)
+        {
+            result = g_send(s, (const char *)rewritten, rewrittenLen, flags);
+            /* 先讓被替換的原序號到達伺服器，再注入選裝。 */
+            if (pickedSlot >= 0) NsSelectGearSlot(pickedSlot);
+            LeaveCriticalSection(&g_lock);
+            return result;
+        }
     }
 
     if (g_injected > 0)

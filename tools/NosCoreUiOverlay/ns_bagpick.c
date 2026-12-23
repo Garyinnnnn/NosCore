@@ -228,7 +228,7 @@ static int ShouldSwallow(const char *plain, int *pickedSlot)
     return 0;
 }
 
-int NsBagPickFilterSend(const unsigned char *src, int len, unsigned char *out, int outCap)
+int NsBagPickFilterSend(const unsigned char *src, int len, unsigned char *out, int outCap, int *pickedSlot)
 {
     char packets[8][512];
     int count;
@@ -236,6 +236,7 @@ int NsBagPickFilterSend(const unsigned char *src, int len, unsigned char *out, i
     int used = 0;
     int changed = 0;
     int picked = -1;
+    if (pickedSlot) *pickedSlot = -1;
     if (!g_sessionKnown || len <= 0) return 0;
     count = DecodeClientPackets(src, len, g_sessionId, packets, 8);
     if (count <= 0) return 0;
@@ -263,8 +264,8 @@ int NsBagPickFilterSend(const unsigned char *src, int len, unsigned char *out, i
         sent = g_injected > 0 ? AdvanceKeep((unsigned short)keep, g_injected) : (unsigned short)keep;
         if (ShouldSwallow(packets[i], &slot))
         {
-            /* 改寫成只帶序號的心跳，維持 keepalive 連續，伺服器收不到穿戴或使用。 */
-            sprintf(rebuilt, "%u", (unsigned)sent);
+            /* 客戶端閒置心跳是「序號 0」。只送序號會讓後面的選裝包搶先，伺服器判定 keepalive 錯亂並踢線。 */
+            sprintf(rebuilt, "%u 0", (unsigned)sent);
         }
         else
         {
@@ -277,8 +278,9 @@ int NsBagPickFilterSend(const unsigned char *src, int len, unsigned char *out, i
         used += n;
         g_keepAlive = sent;
     }
-    if (picked >= 0) NsSelectGearSlot(picked);
-    else
+    /* 選裝注入必須等這包改寫送出後再做，否則 $NsUi pick 會用到下一個序號並先到達伺服器。 */
+    if (pickedSlot) *pickedSlot = picked;
+    if (picked < 0)
     {
         SetHint("請打開裝備欄，點選可強化的武器或防具");
         NotifyOverlay();

@@ -219,7 +219,7 @@ void NsGearRememberSelection(void);
 void NsGearCheckStale(void);
 int NsGearSelectionStale(void);
 void NsGearFocusSlot(int slot);
-int NsBagPickFilterSend(const unsigned char *src, int len, unsigned char *out, int outCap);
+int NsBagPickFilterSend(const unsigned char *src, int len, unsigned char *out, int outCap, int *pickedSlot);
 void NsBagPickObserveClient(const char *plain);
 void NsTextHookInstall(void);
 void DrawButton(HDC dc, RECT rc, const char *label, COLORREF fill);
