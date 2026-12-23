@@ -68,6 +68,10 @@ static int g_poolOffset;
 static int g_targetMenu;
 static int g_editMatch;
 static char g_matchDraft[8];
+static int g_editValueRow;
+static char g_valueDraft[8];
+static BYTE g_keyWas[256];
+static int g_editFresh;
 static int g_dragging;
 static int g_dragDx;
 static int g_dragDy;
@@ -886,21 +890,188 @@ static int FilledOnTab(int tab)
     return n;
 }
 
+static void CommitValueDraft(void);
 static void CommitMatchDraft(void)
 {
     int filled = FilledOnTab(g_tab);
     int value;
     if (!g_editMatch) return;
     g_editMatch = 0;
+    g_editFresh = 0;
     if (filled <= 0)
     {
         SendUiPage("match", 0, g_tab);
+        return;
+    }
+    if (!g_matchDraft[0])
+    {
+        /* Empty input keeps the previous K instead of sending a broken packet. */
         return;
     }
     value = atoi(g_matchDraft);
     if (value < 1) value = 1;
     if (value > filled) value = filled;
     SendUiPage("match", value, g_tab);
+}
+
+static void GrabKeyboard(HWND hwnd)
+{
+    DWORD gameThread = 0;
+    DWORD ourThread = GetCurrentThreadId();
+    if (g_game) gameThread = GetWindowThreadProcessId(g_game, NULL);
+    if (gameThread && gameThread != ourThread) AttachThreadInput(ourThread, gameThread, TRUE);
+    SetForegroundWindow(hwnd);
+    SetActiveWindow(hwnd);
+    SetFocus(hwnd);
+    if (gameThread && gameThread != ourThread) AttachThreadInput(ourThread, gameThread, FALSE);
+}
+
+static void SyncKeyState(void)
+{
+    int vk;
+    for (vk = 0; vk < 256; vk++)
+        g_keyWas[vk] = (GetAsyncKeyState(vk) & 0x8000) ? 1 : 0;
+}
+
+static void BeginMatchEdit(HWND hwnd)
+{
+    int filled = FilledOnTab(g_tab);
+    int shown;
+    if (filled <= 0) return;
+    if (g_editValueRow >= 0) CommitValueDraft();
+    if (g_editMatch)
+    {
+        GrabKeyboard(hwnd);
+        return;
+    }
+    g_editMatch = 1;
+    shown = g_match[g_tab] > 0 ? g_match[g_tab] : filled;
+    sprintf(g_matchDraft, "%d", shown);
+    g_editFresh = 1;
+    SyncKeyState();
+    GrabKeyboard(hwnd);
+}
+
+static void CommitValueDraft(void)
+{
+    int value;
+    if (g_editValueRow < 0 || g_tab < 0 || g_tab > 4) return;
+    /* Empty min value means any roll, sent as -1. */
+    if (!g_valueDraft[0]) value = -1;
+    else
+    {
+        value = atoi(g_valueDraft);
+        if (value < 0) value = -1;
+        if (value > 1000) value = 1000;
+    }
+    g_condValue[g_tab][g_editValueRow] = value;
+    SendCondition(g_tab, g_editValueRow);
+    g_editValueRow = -1;
+    g_valueDraft[0] = 0;
+    g_editFresh = 0;
+}
+
+static void BeginValueEdit(HWND hwnd, int row)
+{
+    if (g_editMatch) CommitMatchDraft();
+    if (g_editValueRow == row)
+    {
+        GrabKeyboard(hwnd);
+        return;
+    }
+    if (g_editValueRow >= 0) CommitValueDraft();
+    g_editValueRow = row;
+    if (g_condValue[g_tab][row] >= 0) sprintf(g_valueDraft, "%d", g_condValue[g_tab][row]);
+    else g_valueDraft[0] = 0;
+    g_editFresh = 1;
+    SyncKeyState();
+    GrabKeyboard(hwnd);
+}
+
+static void CommitActiveEdits(void)
+{
+    if (g_editMatch) CommitMatchDraft();
+    if (g_editValueRow >= 0) CommitValueDraft();
+}
+
+static void AppendDigit(char *draft, int cap, char digit)
+{
+    size_t n;
+    if (g_editFresh)
+    {
+        draft[0] = 0;
+        g_editFresh = 0;
+    }
+    n = strlen(draft);
+    if ((int)n + 1 >= cap) return;
+    draft[n] = digit;
+    draft[n + 1] = 0;
+}
+
+static void BackspaceDraft(char *draft)
+{
+    size_t n = strlen(draft);
+    if (n > 0) draft[n - 1] = 0;
+    g_editFresh = 0;
+}
+
+static int KeyPressed(int vk)
+{
+    SHORT now = GetAsyncKeyState(vk);
+    int down = (now & 0x8000) != 0;
+    int pressed = (now & 0x0001) || (down && !g_keyWas[vk]);
+    g_keyWas[vk] = down ? 1 : 0;
+    return pressed;
+}
+
+static int EditDigitCap(void)
+{
+    return g_editMatch ? 2 : 4;
+}
+
+static void PollEditKeys(HWND hwnd)
+{
+    int vk;
+    char *draft;
+    int cap;
+    int changed = 0;
+    if (!g_editMatch && g_editValueRow < 0)
+    {
+        SyncKeyState();
+        return;
+    }
+    /* Overlay already receives WM_CHAR when it owns focus; polling is the fallback. */
+    if (GetFocus() == hwnd)
+    {
+        SyncKeyState();
+        return;
+    }
+    draft = g_editMatch ? g_matchDraft : g_valueDraft;
+    cap = EditDigitCap() + 1;
+    if (KeyPressed(VK_RETURN) || KeyPressed(VK_ESCAPE))
+    {
+        CommitActiveEdits();
+        InvalidateRect(hwnd, NULL, TRUE);
+        return;
+    }
+    if (KeyPressed(VK_BACK))
+    {
+        BackspaceDraft(draft);
+        changed = 1;
+    }
+    for (vk = '0'; vk <= '9'; vk++)
+        if (KeyPressed(vk) && (g_editFresh || (int)strlen(draft) < EditDigitCap()))
+        {
+            AppendDigit(draft, cap, (char)vk);
+            changed = 1;
+        }
+    for (vk = VK_NUMPAD0; vk <= VK_NUMPAD9; vk++)
+        if (KeyPressed(vk) && (g_editFresh || (int)strlen(draft) < EditDigitCap()))
+        {
+            AppendDigit(draft, cap, (char)('0' + (vk - VK_NUMPAD0)));
+            changed = 1;
+        }
+    if (changed) InvalidateRect(hwnd, NULL, TRUE);
 }
 
 static RECT MatchRect(void)
@@ -996,6 +1167,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == 0)
         {
             g_editMatch = 0;
+            g_editValueRow = -1;
             g_targetMenu = 0;
             ShowWindow(hwnd, SW_HIDE);
         }
@@ -1005,27 +1177,29 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             InvalidateRect(hwnd, NULL, TRUE);
         }
         return 0;
+    case WM_MOUSEACTIVATE:
+        return MA_ACTIVATE;
     case WM_CHAR:
-        if (g_editMatch && g_tab >= 0 && g_tab <= 4)
+        if ((g_editMatch || g_editValueRow >= 0) && g_tab >= 0 && g_tab <= 4)
         {
+            char *draft = g_editMatch ? g_matchDraft : g_valueDraft;
+            int cap = g_editMatch ? (int)sizeof(g_matchDraft) : (int)sizeof(g_valueDraft);
             if (wp == '\r')
             {
-                CommitMatchDraft();
+                if (g_editMatch) CommitMatchDraft();
+                else CommitValueDraft();
                 InvalidateRect(hwnd, NULL, TRUE);
                 return 0;
             }
             if (wp == '\b')
             {
-                size_t n = strlen(g_matchDraft);
-                if (n > 0) g_matchDraft[n - 1] = 0;
+                BackspaceDraft(draft);
                 InvalidateRect(hwnd, NULL, TRUE);
                 return 0;
             }
-            if (wp >= '0' && wp <= '9' && strlen(g_matchDraft) < 2)
+            if (wp >= '0' && wp <= '9' && (g_editFresh || (int)strlen(draft) < (g_editMatch ? 2 : 4)))
             {
-                size_t n = strlen(g_matchDraft);
-                g_matchDraft[n] = (char)wp;
-                g_matchDraft[n + 1] = 0;
+                AppendDigit(draft, cap, (char)wp);
                 InvalidateRect(hwnd, NULL, TRUE);
                 return 0;
             }
@@ -1096,7 +1270,8 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 RECT del = { 572, rr.top, 596, rr.bottom };
                 int type = g_condType[g_tab][i];
                 sprintf(num, "%d.", i + 1);
-                if (g_condValue[g_tab][i] < 0) strcpy(value, "任何");
+                if (g_editValueRow == i) sprintf(value, "%s", g_valueDraft[0] ? g_valueDraft : "_");
+                else if (g_condValue[g_tab][i] < 0) strcpy(value, "任何");
                 else sprintf(value, ">=%d", g_condValue[g_tab][i]);
                 SetTextColor(dc, RGB(220, 200, 140));
                 DrawButton(dc, levelRc, CondLevelText(g_condLevel[g_tab][i]), RGB(40, 40, 44));
@@ -1194,14 +1369,26 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         int i;
         if (Hit(CloseRect(), x, y) || Hit(CancelRect(), x, y))
         {
+            g_editMatch = 0;
+            g_editValueRow = -1;
             SendUi("cancel", 0);
             return 0;
+        }
+        {
+            int keepMatch = (g_tab >= 0 && g_tab <= 4) && Hit(MatchRect(), x, y);
+            int keepValue = 0;
+            if (g_editValueRow >= 0 && g_tab >= 0 && g_tab <= 4)
+            {
+                RECT rr = PageRowRect(g_editValueRow);
+                RECT val = { 438, rr.top, 560, rr.bottom };
+                keepValue = Hit(val, x, y);
+            }
+            if (!keepMatch && !keepValue) CommitActiveEdits();
         }
         for (i = 0; i < TAB_COUNT; i++)
         {
             if (Hit(TabRect(i), x, y))
             {
-                if (g_editMatch) CommitMatchDraft();
                 g_tab = i;
                 g_editRow = -1;
                 g_targetMenu = 0;
@@ -1280,11 +1467,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         {
             if (Hit(MatchRect(), x, y))
             {
-                int filled = FilledOnTab(g_tab);
-                if (filled <= 0) return 0;
-                g_editMatch = 1;
-                g_matchDraft[0] = 0;
-                SetFocus(hwnd);
+                BeginMatchEdit(hwnd);
                 InvalidateRect(hwnd, NULL, TRUE);
                 return 0;
             }
@@ -1340,8 +1523,8 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
                 if (Hit(val, x, y) && g_condType[g_tab][i] > 0)
                 {
-                    g_condValue[g_tab][i] = g_condValue[g_tab][i] < 0 ? 1 : g_condValue[g_tab][i] + 1;
-                    SendCondition(g_tab, i);
+                    BeginValueEdit(hwnd, i);
+                    InvalidateRect(hwnd, NULL, TRUE);
                     return 0;
                 }
                 if (Hit(del, x, y))
@@ -1363,14 +1546,16 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         int y = (short)HIWORD(lp);
         int i;
         if (g_tab == TAB_SHIELD || g_tab == TAB_RARELOCK) return 0;
+        if (g_editMatch) CommitMatchDraft();
         for (i = 0; i < MAX_ROWS; i++)
         {
             RECT rr = PageRowRect(i);
             RECT val = { 438, rr.top, 560, rr.bottom };
             if (Hit(val, x, y) && g_condType[g_tab][i] > 0)
             {
-                if (g_condValue[g_tab][i] <= 1) g_condValue[g_tab][i] = -1;
-                else g_condValue[g_tab][i]--;
+                g_condValue[g_tab][i] = -1;
+                g_editValueRow = -1;
+                g_valueDraft[0] = 0;
                 SendCondition(g_tab, i);
                 return 0;
             }
@@ -1401,6 +1586,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_TIMER:
+        PollEditKeys(hwnd);
         if (!g_dragging && g_game && g_game != hwnd)
         {
             RECT rc;
@@ -1433,9 +1619,10 @@ static DWORD WINAPI UiThread(LPVOID unused)
     g_font = CreateFontA(16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, "Microsoft JhengHei");
     LoadOffset();
     g_editRow = -1;
-    g_overlay = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "NosCoreUiOverlay", "輔助強化視窗",
+    g_editValueRow = -1;
+    g_overlay = CreateWindowExA(WS_EX_TOPMOST, "NosCoreUiOverlay", "輔助強化視窗",
         WS_POPUP | WS_BORDER, 200, 160, WIN_W, WIN_H, NULL, NULL, wc.hInstance, NULL);
-    SetTimer(g_overlay, 1, 250, NULL);
+    SetTimer(g_overlay, 1, 40, NULL);
     while (GetMessage(&msg, NULL, 0, 0) > 0)
     {
         TranslateMessage(&msg);

@@ -42,6 +42,9 @@ public sealed class OptionLockOverlayService(
     INpcDialogService npcDialogService,
     INpcServiceCatalog npcServices) : IOptionLockOverlayService
 {
+    // Legendary shell rolls currently top out at 1000.
+    private const int MaxConditionValue = 1000;
+
     public Task MarkReadyAsync(ClientSession session)
     {
         session.UiOverlayReady = true;
@@ -202,7 +205,7 @@ public sealed class OptionLockOverlayService(
         var condition = session.AutoBet.Pages[page].Rows[row];
         condition.Level = packet.Level ?? 0;
         condition.Type = packet.Type ?? 0;
-        condition.MinValue = packet.Value is { } min && min >= 0 ? min : null;
+        condition.MinValue = packet.Value is { } min && min >= 0 ? Math.Min(min, MaxConditionValue) : null;
         ClampMatch(session.AutoBet.Pages[page]);
         await RefreshAsync(session);
     }
