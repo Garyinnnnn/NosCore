@@ -39,9 +39,9 @@ void NsGearFocusSlot(int slot)
 {
     int index = ChoiceIndex(slot);
     if (index < 0) return;
-    g_gearOffset = (index / 7) * 7;
-    g_gearMenu = 1;
+    /* 選裝後只同步清單位置。強制打開選單會讓「裝備欄」看起來像被點過。 */
     g_gearHover = index;
+    if (g_gearMenu) g_gearOffset = (index / 7) * 7;
 }
 
 void NsGearClearSelection(void)
@@ -117,6 +117,7 @@ int NsSelectGearSlot(int slot)
     /* 放開滑鼠仍要吞掉。這裡清掉的話，遊戲會再送一次 eqinfo 或 wear。 */
     SendUiPick(slot);
     NsGearFocusSlot(slot);
+    g_gearMenu = 0;
     NotifyOverlay();
     return 1;
 }
