@@ -17,6 +17,7 @@
 #define VA_CANVAS_CTOR 0x47D9A8
 #define VA_CANVAS_DRAW 0x47E354
 #define VA_SCANLINE 0x42C0CC
+#define VA_SET_PIXELFORMAT 0x42CF0C
 #define VA_TIP_SLOT 0x791AB4
 #define VA_TIP_SHOW 0x67B498
 #define VA_TIP_HIDE 0x67B48C
@@ -146,6 +147,18 @@ __declspec(naked) static void CanvasDraw(void *canvas)
         mov eax, [esp+4]
         mov edx, 0xFFFFFFFF
         mov ecx, VA_CANVAS_DRAW
+        call ecx
+        ret
+    }
+}
+
+/* 畫布預設 pf8bit，列距不夠寫 BGRA。改成 pf32bit 之後 ScanLine 才是 4 bytes。 */
+__declspec(naked) static void SetBitmap32(void *bmp)
+{
+    __asm {
+        mov eax, [esp+4]
+        mov edx, 7
+        mov ecx, VA_SET_PIXELFORMAT
         call ecx
         ret
     }
@@ -321,6 +334,16 @@ static int EnsureCanvas(void)
         g_canvas = NULL;
         return 0;
     }
+    {
+        void *bmp = *(void **)((char *)g_canvas + 4);
+        if (!Readable(bmp, 0x30))
+        {
+            g_canvas = NULL;
+            return 0;
+        }
+        SetBitmap32(bmp);
+        *((unsigned char *)g_canvas + 0x24) = 1;
+    }
     Log("assist canvas created");
     return 1;
 }
@@ -340,6 +363,18 @@ static int CopySurfaceToCanvas(void)
     if (!row0 || !row1) return 0;
     pitch = (int)(row1 - row0);
     if (pitch < 0) pitch = -pitch;
+    if (pitch < WIN_W * 4)
+    {
+        static int logged;
+        if (!logged)
+        {
+            char line[72];
+            sprintf(line, "assist canvas pitch %d", pitch);
+            Log(line);
+            logged = 1;
+        }
+        return 0;
+    }
     for (y = 0; y < WIN_H; y++)
     {
         unsigned char *dst = (unsigned char *)ScanLine(bmp, y);
@@ -376,7 +411,8 @@ static void DrawCanvasOnForm(void)
     short oldH;
     float oldSx;
     float oldSy;
-    if (!g_form || !g_canvas || !g_wantShow) return;
+    /* g_canvas 一開始是空的，要先建立，唔可以因為未建立就直接返回。 */
+    if (!g_form || !g_wantShow) return;
     if (!EnsureSurface() || !EnsureCanvas()) return;
     EnterCriticalSection(&g_lock);
     NsAssistRender(g_memDc);

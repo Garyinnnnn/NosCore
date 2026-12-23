@@ -29,6 +29,7 @@
 #define VA_CANVAS_CTOR 0x47D9A8
 #define VA_CANVAS_DRAW 0x47E354
 #define VA_SCANLINE 0x42C0CC
+#define VA_SET_PIXELFORMAT 0x42CF0C
 
 static void *g_btn;
 static void *g_desc[3];
@@ -581,6 +582,18 @@ __declspec(naked) static void CanvasDraw(void *canvas)
     }
 }
 
+/* 圖示畫布同樣是 pf8bit，30px 列距只有 32，寫不進 BGRA。 */
+__declspec(naked) static void SetBitmap32(void *bmp)
+{
+    __asm {
+        mov eax, [esp+4]
+        mov edx, 7
+        mov ecx, VA_SET_PIXELFORMAT
+        call ecx
+        ret
+    }
+}
+
 /* 把按鈕圖集尺寸清零，mode 0 就唔再畫原本齒輪。 */
 __declspec(naked) static void ClearButtonImage(void *btn)
 {
@@ -608,6 +621,18 @@ static int EnsureIconCanvas(void)
         g_iconFailed = 1;
         Log("native assist icon canvas failed");
         return 0;
+    }
+    {
+        void *bmp = *(void **)((char *)g_iconCanvas + 4);
+        if (!Readable(bmp, 0x30))
+        {
+            g_iconCanvas = NULL;
+            g_iconFailed = 1;
+            Log("native assist icon bitmap missing");
+            return 0;
+        }
+        SetBitmap32(bmp);
+        *((unsigned char *)g_iconCanvas + 0x24) = 1;
     }
     g_iconState = -1;
     Log("native assist icon canvas ready");
@@ -716,6 +741,8 @@ static int HookButtonPaint(void *btn)
 static int ApplyAssistIcon(void *btn)
 {
     if (!btn || !EnsureIconCanvas() || !HookButtonPaint(btn)) return 0;
+    /* 像素未寫入前保留原生框，避免按鈕變成空白。 */
+    if (!UploadIconState(0)) return 0;
     ClearButtonImage(btn);
     if (!g_iconReady)
     {
