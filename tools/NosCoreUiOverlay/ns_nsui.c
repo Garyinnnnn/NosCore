@@ -8,6 +8,13 @@ void SendUi(const char *action, int line)
     SendUiText(command);
 }
 
+void SendUiPick(int slot)
+{
+    char command[96];
+    sprintf(command, "$NsUi pick 0 0 0 0 %d", slot);
+    SendUiText(command);
+}
+
 void SendUiPage(const char *action, int line, int page)
 {
     char command[96];
@@ -116,6 +123,30 @@ static void ParsePool(char *text)
     }
 }
 
+static void ParseGearChoices(char *text)
+{
+    char *ctx = NULL;
+    char *item;
+    g_gearCount = 0;
+    if (!text || !text[0] || strcmp(text, "-") == 0) return;
+    item = strtok_s(text, ";", &ctx);
+    while (item && g_gearCount < MAX_GEAR)
+    {
+        int slot = -1, rare = 0, shells = 0;
+        char name[96] = {0};
+        if (sscanf(item, "%d,%d,%d,%95s", &slot, &rare, &shells, name) >= 3)
+        {
+            g_gearSlot[g_gearCount] = slot;
+            g_gearRare[g_gearCount] = rare;
+            g_gearShells[g_gearCount] = shells;
+            strncpy(g_gearNames[g_gearCount], name, sizeof(g_gearNames[0]) - 1);
+            CaretToText(g_gearNames[g_gearCount]);
+            g_gearCount++;
+        }
+        item = strtok_s(NULL, ";", &ctx);
+    }
+}
+
 const char *PoolName(int type)
 {
     int i;
@@ -174,13 +205,13 @@ void ParseNsui(const char *text)
 {
     char buf[12288];
     char *cursor;
-    char *tok[24];
+    char *tok[32];
     int n = 0;
     int locked, count, rare, lockScrolls, unlockScrolls, rareLock, targetRare;
     strncpy(buf, text, sizeof(buf) - 1);
     buf[sizeof(buf) - 1] = 0;
     cursor = buf;
-    while (n < 24)
+    while (n < 32)
     {
         tok[n] = NextToken(&cursor);
         if (!tok[n]) break;
@@ -264,6 +295,12 @@ void ParseNsui(const char *text)
     g_consumed[sizeof(g_consumed) - 1] = 0;
     CaretToText(g_consumed);
     g_totalAttempts = n > 22 ? atoi(tok[22]) : g_attempts;
+    ParseGearChoices(n > 23 ? tok[23] : "-");
+    g_canStart = n > 24 ? atoi(tok[24]) : 1;
+    strncpy(g_blockReason, n > 25 ? tok[25] : "-", sizeof(g_blockReason) - 1);
+    g_blockReason[sizeof(g_blockReason) - 1] = 0;
+    CaretToText(g_blockReason);
+    g_selectedSlot = n > 26 ? atoi(tok[26]) : -1;
     LeaveCriticalSection(&g_lock);
     if (g_overlay) PostMessage(g_overlay, WM_NSUI, 1, 0);
 }

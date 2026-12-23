@@ -296,7 +296,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             return IsProtected ? Refusal(Game18NConstString.UnequipTheAmuletFirstThenYou) : null;
         }
 
-        var wearable = LoadSource(session, packet)?.ItemInstance as WearableInstance;
+        var wearable = LoadRarifySource(session, packet)?.ItemInstance as WearableInstance;
         Game18NConstString? refusal = IsProtected
             ? Game18NConstString.UnequipTheAmuletFirstThenYou
             : wearable is null
@@ -315,9 +315,34 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         new ShopEndPacket { Type = ShopEndPacketType.CloseSubWindow },
     ];
 
+    // Overlay sessions follow the chosen item id inside the equipment bag, so a moved slot still hits the same item.
+    private static InventoryItemInstance? LoadRarifySource(ClientSession session, UpgradePacket packet)
+    {
+        if (session.OverlayGearId is not { } id)
+        {
+            return LoadSource(session, packet);
+        }
+
+        var found = session.Character.InventoryService.GetAll()
+            .FirstOrDefault(item => item.Type == NoscorePocketType.Equipment && item.ItemInstance.Id == id);
+        if (found is null)
+        {
+            return null;
+        }
+
+        if (found.Slot < 0 || found.Slot > byte.MaxValue)
+        {
+            return null;
+        }
+
+        packet.Slot = (byte)found.Slot;
+        packet.InventoryType = PocketType.Equipment;
+        return found;
+    }
+
     protected override UpgradeContext? TryPrepareContext(ClientSession session, UpgradePacket packet)
     {
-        var source = LoadSource(session, packet);
+        var source = LoadRarifySource(session, packet);
         if (source?.ItemInstance is not WearableInstance wearable || !IsWeaponOrArmor(wearable))
         {
             return null;

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Options;
+using NosCore.Core.Configuration;
 using NosCore.Data.CommandPackets;
 using NosCore.Data.Enumerations;
 using NosCore.Data.Enumerations.Items;
@@ -40,7 +42,8 @@ public sealed class OptionLockOverlayService(
     IShellOptionService shellOptionService,
     IEnumerable<IUpgradeOperation> operations,
     INpcDialogService npcDialogService,
-    INpcServiceCatalog npcServices) : IOptionLockOverlayService
+    INpcServiceCatalog npcServices,
+    IOptions<WorldConfiguration> worldConfiguration) : IOptionLockOverlayService
 {
     public Task MarkReadyAsync(ClientSession session)
     {
@@ -129,6 +132,13 @@ public sealed class OptionLockOverlayService(
             return;
         }
 
+        if (worldConfiguration.Value.AllowRemoteAutoRarify
+            && !session.Character.InventoryService.GetAll().Any(item =>
+                item.Type == NoscorePocketType.Equipment && item.ItemInstance.Id == gear.Id))
+        {
+            return;
+        }
+
         session.OverlayGearId = gear.Id;
         var followMode = session.PausedForConfirm ? "result"
             : session.OverlayMode == "stopped" ? "stopped"
@@ -203,6 +213,9 @@ public sealed class OptionLockOverlayService(
                 return;
             case "open":
                 await OpenFromHudAsync(session);
+                return;
+            case "pick" when packet.Value is { } picked:
+                await PickAsync(session, picked);
                 return;
             case "lock" when packet.Line is { } slot:
                 await LockAsync(session, slot);
@@ -398,15 +411,70 @@ public sealed class OptionLockOverlayService(
         }
     }
 
-    private Task StartAsync(ClientSession session)
+    private async Task PickAsync(ClientSession session, int slot)
+    {
+        if (!worldConfiguration.Value.AllowRemoteAutoRarify)
+        {
+            await Fail(session, "遠端沖裝已關閉，請到 NPC 旁選擇裝備。");
+            return;
+        }
+
+        if (await RejectWhilePaused(session))
+        {
+            return;
+        }
+
+        if (slot < 0 || slot > byte.MaxValue
+            || session.Character.InventoryService.LoadBySlotAndType((short)slot, NoscorePocketType.Equipment)?.ItemInstance
+                is not WearableInstance gear
+            || !IsRarifyGear(gear))
+        {
+            await Fail(session, "請選擇裝備欄內的武器或防具。");
+            await RefreshAsync(session);
+            return;
+        }
+
+        session.OverlayGearId = gear.Id;
+        session.PendingRarify = BuildRemotePacket(session, gear);
+        if (!session.AutoBet.TargetRareSpecified && session.AutoBet.TargetRare <= 0)
+        {
+            session.AutoBet.TargetRare = gear.Item.IsHeroic ? (sbyte)8 : (sbyte)7;
+        }
+
+        session.OverlayMode = session.OverlayMode == "stopped" ? "stopped" : "rarify";
+        session.OverlayVisible = true;
+        await SendWindow(session, gear, session.OverlayMode == "stopped" ? "stopped" : "refresh");
+    }
+
+    private async Task StartAsync(ClientSession session)
     {
         if (session.PausedForConfirm)
         {
-            return Fail(session, "請先確認今次結果。");
+            await Fail(session, "請先確認今次結果。");
+            return;
+        }
+
+        if (worldConfiguration.Value.AllowRemoteAutoRarify)
+        {
+            var block = RemoteBlockReason(session);
+            if (block is not null)
+            {
+                await Fail(session, block);
+                await RefreshAsync(session);
+                return;
+            }
+
+            if (FindGear(session) is not { } selected)
+            {
+                await Fail(session, "請先選擇裝備欄的裝備。");
+                return;
+            }
+
+            session.PendingRarify = BuildRemotePacket(session, selected);
         }
 
         session.AutoBet.Run.BeginSession();
-        return RunChainAsync(session);
+        await RunChainAsync(session);
     }
 
     private async Task ResumeAsync(ClientSession session)
@@ -452,7 +520,7 @@ public sealed class OptionLockOverlayService(
         }
 
         var operation = operations.FirstOrDefault(o => o.Kind == packet.UpgradeType);
-        if (operation is null || !npcDialogService.IsOpen(session.Character, operation.Window))
+        if (operation is null)
         {
             session.AutoBet.Run.StopReason = "WindowClosed";
             await StopAsync(session);
@@ -460,14 +528,25 @@ public sealed class OptionLockOverlayService(
             return;
         }
 
-        if (operation.Service is { } service
-            && (npcDialogService.FindOpenNpc(session.Character, operation.Window) is not { } npc
-                || !npcServices.Offers(npc, service)))
+        if (!worldConfiguration.Value.AllowRemoteAutoRarify)
         {
-            session.AutoBet.Run.StopReason = "WindowClosed";
-            await StopAsync(session);
-            await Fail(session, "強化視窗已關閉，請重新選擇裝備。");
-            return;
+            if (!npcDialogService.IsOpen(session.Character, operation.Window))
+            {
+                session.AutoBet.Run.StopReason = "WindowClosed";
+                await StopAsync(session);
+                await Fail(session, "強化視窗已關閉，請重新選擇裝備。");
+                return;
+            }
+
+            if (operation.Service is { } service
+                && (npcDialogService.FindOpenNpc(session.Character, operation.Window) is not { } npc
+                    || !npcServices.Offers(npc, service)))
+            {
+                session.AutoBet.Run.StopReason = "WindowClosed";
+                await StopAsync(session);
+                await Fail(session, "強化視窗已關閉，請重新選擇裝備。");
+                return;
+            }
         }
 
         if (!session.AutoBet.Run.Recording)
@@ -573,7 +652,7 @@ public sealed class OptionLockOverlayService(
         var pageHit = AutoBetConditionMatcher.FirstMatchedPage(session.AutoBet, options) > 0;
         var rareHit = false;
 
-        await session.SendPacketAsync(FillStats(session, new NsUiWindowPacket
+        await session.SendPacketAsync(FillChoices(session, new NsUiWindowPacket
         {
             Mode = mode,
             Locked = gear.RerollTargetSlot is byte slot ? slot : (byte)0,
@@ -608,7 +687,7 @@ public sealed class OptionLockOverlayService(
         var pool = string.Join(';', ShellOptionNames.ForWeapon().OrderBy(pair => pair.Key)
             .Select(pair => $"{pair.Key},{pair.Value}"));
 
-        await session.SendPacketAsync(FillStats(session, new NsUiWindowPacket
+        await session.SendPacketAsync(FillChoices(session, new NsUiWindowPacket
         {
             Mode = mode,
             Locked = 0,
@@ -644,6 +723,109 @@ public sealed class OptionLockOverlayService(
         return packet;
     }
 
+    private NsUiWindowPacket FillChoices(ClientSession session, NsUiWindowPacket packet)
+    {
+        packet = FillStats(session, packet);
+        var remote = worldConfiguration.Value.AllowRemoteAutoRarify;
+        packet.GearChoices = remote ? GearChoiceText(session) : "-";
+        packet.SelectedSlot = remote ? SelectedEquipmentSlot(session) : (short)-1;
+        var block = remote ? RemoteBlockReason(session) : NpcBlockReason(session);
+        packet.CanStart = (byte)(block is null ? 1 : 0);
+        packet.BlockReason = block ?? "-";
+        return packet;
+    }
+
+    private string GearChoiceText(ClientSession session)
+    {
+        var rows = session.Character.InventoryService.GetAll()
+            .Where(item => item.Type == NoscorePocketType.Equipment && item.ItemInstance is WearableInstance gear && IsRarifyGear(gear))
+            .OrderBy(item => item.Slot)
+            .Select(item =>
+            {
+                var gear = (WearableInstance)item.ItemInstance;
+                var name = GearName(session, gear).Replace(',', ' ').Replace(';', ' ');
+                var shells = shellOptionService.Load(gear.Id).Count();
+                return $"{item.Slot},{gear.Rare},{shells},{name}";
+            });
+        var text = string.Join(';', rows);
+        return string.IsNullOrEmpty(text) ? "-" : text;
+    }
+
+    private short SelectedEquipmentSlot(ClientSession session)
+    {
+        if (session.OverlayGearId is not { } id)
+        {
+            return -1;
+        }
+
+        return session.Character.InventoryService.GetAll()
+            .FirstOrDefault(item => item.Type == NoscorePocketType.Equipment && item.ItemInstance.Id == id)
+            ?.Slot ?? -1;
+    }
+
+    private string? RemoteBlockReason(ClientSession session)
+    {
+        if (session.PausedForConfirm)
+        {
+            return "請先確認今次結果。";
+        }
+
+        if (!session.Character.IsAlive)
+        {
+            return "角色已死亡，無法沖裝。";
+        }
+
+        if (session.Character.InExchangeOrShop)
+        {
+            return "交易或商店進行中，無法沖裝。";
+        }
+
+        if (FindGear(session) is not { } gear || SelectedEquipmentSlot(session) < 0)
+        {
+            return "請先選擇裝備欄的裝備。";
+        }
+
+        if (shellOptionService.Load(gear.Id).Any() == false)
+        {
+            return "這件裝備沒有盾效，不能用輔助強化。";
+        }
+
+        return null;
+    }
+
+    private string? NpcBlockReason(ClientSession session) =>
+        session.PendingRarify is null ? "請先在 NPC 強化視窗選擇裝備。" : null;
+
+    private UpgradePacket? BuildRemotePacket(ClientSession session, WearableInstance gear)
+    {
+        var slot = SelectedEquipmentSlot(session);
+        if (slot < 0 || slot > byte.MaxValue || gear.Id != session.OverlayGearId)
+        {
+            return null;
+        }
+
+        return new UpgradePacket
+        {
+            UpgradeType = session.PendingRarify?.UpgradeType == UpgradePacketType.RarifyItemProtected
+                ? UpgradePacketType.RarifyItemProtected
+                : UpgradePacketType.RarifyItem,
+            InventoryType = PocketType.Equipment,
+            Slot = (byte)slot,
+        };
+    }
+
+    private static bool IsRarifyGear(WearableInstance gear) =>
+        gear.Item.EquipmentSlot is EquipmentType.MainWeapon or EquipmentType.SecondaryWeapon or EquipmentType.Armor;
+
+    private static string GearName(ClientSession session, WearableInstance gear)
+    {
+        var name = gear.Item.Name != null && gear.Item.Name.TryGetValue(session.Character.AccountLanguage, out var text)
+            && !string.IsNullOrWhiteSpace(text)
+            ? text
+            : $"物品{gear.ItemVNum}";
+        return gear.Upgrade > 0 ? $"{name}+{gear.Upgrade}" : name;
+    }
+
     private static NsUiWindowPacket ClosePacket() => new()
     {
         Mode = "close",
@@ -661,6 +843,10 @@ public sealed class OptionLockOverlayService(
         GoldSpent = 0,
         Consumed = "-",
         TotalAttempts = 0,
+        GearChoices = "-",
+        CanStart = 0,
+        BlockReason = "-",
+        SelectedSlot = -1,
     };
 
     private static string HitKind(bool pageHit, bool rareHit) =>

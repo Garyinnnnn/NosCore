@@ -23,3 +23,5 @@ int g_editFresh;
 int g_dragging;
 int g_dragDx;
 int g_dragDy;
+int g_gearMenu;
+int g_gearOffset;

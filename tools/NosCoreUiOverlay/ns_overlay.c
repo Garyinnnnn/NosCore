@@ -1,5 +1,65 @@
 #include "ns_plugin.h"
 
+static RECT GearPickRect(void)
+{
+    RECT rc = { WIN_W - 112, 6, WIN_W - 36, 28 };
+    return rc;
+}
+
+static RECT GearMenuRect(void)
+{
+    RECT rc = { 280, 32, WIN_W - 16, 250 };
+    return rc;
+}
+
+static RECT GearMenuRowRect(int visible)
+{
+    RECT menu = GearMenuRect();
+    RECT rc = { menu.left + 8, menu.top + 28 + visible * 28, menu.right - 8, menu.top + 54 + visible * 28 };
+    return rc;
+}
+
+static void DrawGearMenu(HDC dc)
+{
+    RECT menu;
+    RECT title;
+    int i;
+    int shown;
+    if (!g_gearMenu) return;
+    menu = GearMenuRect();
+    DrawPanel(dc, menu, RGB(0x12, 0x10, 0x0E), g_skin.border_gold);
+    title = menu;
+    title.bottom = menu.top + 24;
+    SetTextColor(dc, g_skin.text_main);
+    DrawUtf8(dc, "裝備欄", &title, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    shown = g_gearCount - g_gearOffset;
+    if (shown > 7) shown = 7;
+    for (i = 0; i < shown; i++)
+    {
+        int index = g_gearOffset + i;
+        RECT row = GearMenuRowRect(i);
+        char line[140];
+        DrawPanel(dc, row, g_gearSlot[index] == g_selectedSlot ? RGB(0x29, 0x22, 0x19) : g_skin.bg_row_set,
+            g_gearSlot[index] == g_selectedSlot ? g_skin.border_gold : g_skin.border_dim);
+        sprintf(line, "%s  R%d  盾效 %d", g_gearNames[index], g_gearRare[index], g_gearShells[index]);
+        SetTextColor(dc, g_skin.text_main);
+        DrawCp(dc, 950, line, &row, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (g_gearCount == 0)
+    {
+        RECT empty = { menu.left + 8, menu.top + 40, menu.right - 8, menu.top + 64 };
+        SetTextColor(dc, g_skin.text_hint);
+        DrawUtf8(dc, "裝備欄沒有可強化的武器或防具", &empty, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (g_gearCount > 7)
+    {
+        RECT prev = { menu.left + 8, menu.bottom - 24, menu.left + 70, menu.bottom - 4 };
+        RECT next = { menu.right - 70, menu.bottom - 24, menu.right - 8, menu.bottom - 4 };
+        DrawButton(dc, prev, "上頁", RGB(48, 44, 36));
+        DrawButton(dc, next, "下頁", RGB(48, 44, 36));
+    }
+}
+
 static void DrawPicker(HDC dc)
 {
     RECT menu;
@@ -271,9 +331,12 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetTextColor(dc, g_skin.border_gold);
         {
             RECT tr = { 12, 6, 280, 28 };
-            RECT gr = { 280, 6, WIN_W - 36, 28 };
+            RECT gr = { 280, 6, WIN_W - 120, 28 };
+            RECT pick = { WIN_W - 112, 6, WIN_W - 36, 28 };
             DrawUtf8(dc, "輔助強化視窗", &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             DrawCp(dc, 950, g_gear, &gr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            if (g_gearCount > 0 || strcmp(g_blockReason, "-") != 0)
+                DrawButton(dc, pick, "裝備欄", RGB(48, 44, 36));
         }
         DrawButton(dc, CloseRect(), "X", RGB(72, 40, 40));
         for (i = 0; i < TAB_COUNT; i++) DrawTab(dc, i, tabs[i]);
@@ -432,10 +495,18 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (!IsResultMode())
         {
-            DrawButton(dc, StartRect(), IsStoppedMode() && strcmp(g_stopReason, "MaxAttempts") == 0 ? "繼續沖" : "開始強化", RGB(120, 84, 28));
+            DrawButton(dc, StartRect(), IsStoppedMode() && strcmp(g_stopReason, "MaxAttempts") == 0 ? "繼續沖" : "開始強化",
+                g_canStart ? RGB(120, 84, 28) : RGB(48, 48, 48));
+            if (!g_canStart && g_blockReason[0] && strcmp(g_blockReason, "-") != 0)
+            {
+                RECT hint = { 12, 436, 400, 456 };
+                SetTextColor(dc, g_skin.danger_hover);
+                DrawUtf8(dc, g_blockReason, &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            }
             DrawButton(dc, CancelRect(), "取消", RGB(64, 40, 40));
         }
         DrawStatus(dc);
+        DrawGearMenu(dc);
         DrawResult(dc);
         if (dc == memDc)
         {
@@ -601,8 +672,42 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
             }
         }
+        if (g_gearMenu)
+        {
+            int shown = g_gearCount - g_gearOffset;
+            if (shown > 7) shown = 7;
+            for (i = 0; i < shown; i++)
+            {
+                if (Hit(GearMenuRowRect(i), x, y))
+                {
+                    SendUiPick(g_gearSlot[g_gearOffset + i]);
+                    g_gearMenu = 0;
+                    return 0;
+                }
+            }
+            if (g_gearCount > 7)
+            {
+                RECT menu = GearMenuRect();
+                RECT prev = { menu.left + 8, menu.bottom - 24, menu.left + 70, menu.bottom - 4 };
+                RECT next = { menu.right - 70, menu.bottom - 24, menu.right - 8, menu.bottom - 4 };
+                if (Hit(prev, x, y) && g_gearOffset >= 7) g_gearOffset -= 7;
+                else if (Hit(next, x, y) && g_gearOffset + 7 < g_gearCount) g_gearOffset += 7;
+            }
+            if (!Hit(GearMenuRect(), x, y) && !Hit(GearPickRect(), x, y)) g_gearMenu = 0;
+            else if (Hit(GearPickRect(), x, y)) g_gearMenu = 0;
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+        if (Hit(GearPickRect(), x, y) && (g_gearCount > 0 || strcmp(g_blockReason, "-") != 0))
+        {
+            g_gearMenu = 1;
+            g_gearOffset = 0;
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
         if (Hit(StartRect(), x, y))
         {
+            if (!g_canStart) return 0;
             if (IsStoppedMode() && strcmp(g_stopReason, "MaxAttempts") == 0) SendUi("resume", 0);
             else SendUi("start", 0);
         }

@@ -85,5 +85,19 @@ namespace NosCore.Data.Packets
         // Cumulative attempts across resume segments. Index 18 stays the current segment.
         [PacketIndex(21, IsOptional = true)]
         public int TotalAttempts { get; set; }
+
+        // Equipment-bag choices: slot,rare,shells,name;... "-" when remote rarify is off or the bag has none.
+        [PacketIndex(22, IsOptional = true, EscapeSpaces = true)]
+        public string? GearChoices { get; set; }
+
+        [PacketIndex(23, IsOptional = true)]
+        public byte CanStart { get; set; }
+
+        [PacketIndex(24, IsOptional = true, EscapeSpaces = true)]
+        public string? BlockReason { get; set; }
+
+        // Selected equipment-bag slot, or -1 when nothing is selected.
+        [PacketIndex(25, IsOptional = true)]
+        public short SelectedSlot { get; set; }
     }
 }

@@ -10,6 +10,7 @@
 
 #define WM_NSUI (WM_APP + 41)
 #define MAX_ROWS 10
+#define MAX_GEAR 64
 #define WORLD_PORT 1337
 #define WIN_W 700
 #define WIN_H 530
@@ -55,6 +56,14 @@ typedef struct OverlayModel
     int goldSpent;
     char consumed[160];
     int totalAttempts;
+    int gearCount;
+    int gearSlot[MAX_GEAR];
+    int gearRare[MAX_GEAR];
+    int gearShells[MAX_GEAR];
+    char gearNames[MAX_GEAR][96];
+    int canStart;
+    char blockReason[96];
+    int selectedSlot;
 } OverlayModel;
 
 extern OverlayModel g_model;
@@ -97,6 +106,8 @@ extern int g_editFresh;
 extern int g_dragging;
 extern int g_dragDx;
 extern int g_dragDy;
+extern int g_gearMenu;
+extern int g_gearOffset;
 extern int g_hasOffset;
 extern int g_offX;
 extern int g_offY;
@@ -133,6 +144,14 @@ extern int g_offY;
 #define g_goldSpent g_model.goldSpent
 #define g_consumed g_model.consumed
 #define g_totalAttempts g_model.totalAttempts
+#define g_gearCount g_model.gearCount
+#define g_gearSlot g_model.gearSlot
+#define g_gearRare g_model.gearRare
+#define g_gearShells g_model.gearShells
+#define g_gearNames g_model.gearNames
+#define g_canStart g_model.canStart
+#define g_blockReason g_model.blockReason
+#define g_selectedSlot g_model.selectedSlot
 
 void NsLogInit(HINSTANCE inst);
 void Log(const char *msg);
@@ -155,6 +174,7 @@ void RememberKeepAlive(const unsigned char *src, int len);
 void SendUiText(const char *command);
 
 void SendUi(const char *action, int line);
+void SendUiPick(int slot);
 void SendUiPage(const char *action, int line, int page);
 void SendCondition(int page, int row);
 void ParseNsui(const char *text);

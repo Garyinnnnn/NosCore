@@ -151,6 +151,9 @@ namespace NosCore.Core.Configuration
         // One auto-rarify click stops after this many rounds. 0 or negative falls back to 2000; values above 10000 are clamped.
         public int MaxAutoRarifyRounds { get; set; } = 2000;
 
+        // When true, the overlay may rarify a weapon or armour from the equipment bag without an open NPC window.
+        public bool AllowRemoteAutoRarify { get; set; } = true;
+
         public int ClampedMaxAutoRarifyRounds() => ClampAutoRarifyRounds(MaxAutoRarifyRounds);
 
         public static int ClampAutoRarifyRounds(int rounds)

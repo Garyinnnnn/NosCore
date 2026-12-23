@@ -980,6 +980,32 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
+        public async Task OverlayRarifyFollowsTheChosenItemAfterItMovesSlot()
+        {
+            await new Spec("Overlay rarify charges the chosen item id after that item moves to another equipment slot")
+                .Given(WearableAtRarity_, (sbyte)0)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.95)
+                .WhenAsync(ChosenGearIsMovedThenRarified)
+                .Then(GoldShouldBe_, 99_500L)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task OverlayRarifySpendsNothingWhenTheChosenItemLeftTheBag()
+        {
+            await new Spec("Overlay rarify spends nothing when the chosen item is no longer in the equipment bag")
+                .Given(WearableAtRarity_, (sbyte)0)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.0)
+                .WhenAsync(ChosenGearIsRemovedThenRarified)
+                .Then(GoldShouldBe_, 100_000L)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
         public async Task AConfiguredRoundCapStopsTheChainWithMaxAttempts()
         {
             await new Spec("A configured round cap stops an unmet page and reports MaxAttempts")
@@ -1589,6 +1615,20 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         // --- Whens ---
+
+        private async Task ChosenGearIsMovedThenRarified()
+        {
+            _session.OverlayGearId = _wearable.ItemInstance.Id;
+            _wearable.Slot = 3;
+            _result = await _unprotected.ExecuteAsync(_session, BuildPacket(UpgradePacketType.RarifyItem));
+        }
+
+        private async Task ChosenGearIsRemovedThenRarified()
+        {
+            _session.OverlayGearId = _wearable.ItemInstance.Id;
+            _session.Character.InventoryService.DeleteById(_wearable.ItemInstanceId);
+            _result = await _unprotected.ExecuteAsync(_session, BuildPacket(UpgradePacketType.RarifyItem));
+        }
 
         private async Task UnprotectedRarifyIsExecuted() => _result = await _unprotected.ExecuteAsync(
             _session, BuildPacket(UpgradePacketType.RarifyItem));
