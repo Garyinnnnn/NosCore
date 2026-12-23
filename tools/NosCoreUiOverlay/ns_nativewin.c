@@ -186,7 +186,9 @@ __declspec(naked) static void CreateTex(void *canvas)
     }
 }
 
-/* 只改點陣圖格式不夠。上傳仍用建立時的 8 位元快取和舊紋理，畫面會維持空白。 */
+/* 只改點陣圖格式不夠。上傳仍用建立時的 8 位元快取和舊紋理，畫面會維持空白。
+   客戶端上傳用 signed 列距：來源 = 最後一列 + (高度-1-列) * (ScanLine0 - ScanLine1)。
+   列距若取絕對值，由上而下的點陣圖會讀出緩衝區，992×560 視窗會在 0x4031AD 閃退。 */
 static int PrepareCanvas32(void *canvas, int height)
 {
     void *bmp;
@@ -204,7 +206,8 @@ static int PrepareCanvas32(void *canvas, int height)
     last = (unsigned char *)ScanLine(bmp, height - 1);
     if (!row0 || !row1 || !last) return 0;
     pitch = (int)(row0 - row1);
-    if (pitch < 0) pitch = -pitch;
+    if (pitch == 0) return 0;
+    if (last + (height - 1) * pitch != row0) return 0;
     *(void **)((char *)canvas + 8) = last;
     *(int *)((char *)canvas + 0x0C) = pitch;
     ReleaseTex((char *)canvas + 0x10);

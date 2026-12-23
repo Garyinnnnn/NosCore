@@ -616,7 +616,8 @@ __declspec(naked) static void CreateTex(void *canvas)
     }
 }
 
-/* 格式改完要重寫掃描快取並重建紋理，否則上傳仍走舊的 8 位元緩衝。 */
+/* 格式改完要重寫掃描快取並重建紋理，否則上傳仍走舊的 8 位元緩衝。
+   列距必須跟客戶端一樣保留正負號，否則上傳會從錯誤位址搬像素。 */
 static int PrepareCanvas32(void *canvas, int height)
 {
     void *bmp;
@@ -634,7 +635,8 @@ static int PrepareCanvas32(void *canvas, int height)
     last = (unsigned char *)ScanLine(bmp, height - 1);
     if (!row0 || !row1 || !last) return 0;
     pitch = (int)(row0 - row1);
-    if (pitch < 0) pitch = -pitch;
+    if (pitch == 0) return 0;
+    if (last + (height - 1) * pitch != row0) return 0;
     *(void **)((char *)canvas + 8) = last;
     *(int *)((char *)canvas + 0x0C) = pitch;
     ReleaseTex((char *)canvas + 0x10);
