@@ -220,6 +220,8 @@ void NsGearInfoStats(int slot, int *rare, int *upgrade, int *level, int *shellRa
     int *a, int *b, int *c, int *d, int *e);
 void NsItemsObserveEInfo(const char *packet);
 void NsGearInfoEnsure(void);
+void NsGearInfoForget(void);
+void NsGearInfoInvalidate(void);
 void NsGearInfoOnEInfo(int vnum);
 int NsStripSilentEInfo(char *buf, int len);
 void NsDrawGearInfo(HDC dc);

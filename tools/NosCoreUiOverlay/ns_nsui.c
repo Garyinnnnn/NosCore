@@ -303,6 +303,9 @@ void ParseNsui(const char *text)
     g_selectedSlot = n > 26 ? atoi(tok[26]) : -1;
     NsGearRememberSelection();
     NsGearSyncSelectedShells();
+    /* 停機或結果視窗回來時重拿情報，右方數值與盾效等級不會留在舊快取。 */
+    if (strcmp(tok[1], "refresh") == 0 || strcmp(tok[1], "result") == 0 || strcmp(tok[1], "stopped") == 0)
+        NsGearInfoInvalidate();
     LeaveCriticalSection(&g_lock);
     if (g_overlay) PostMessage(g_overlay, WM_NSUI, 1, 0);
 }

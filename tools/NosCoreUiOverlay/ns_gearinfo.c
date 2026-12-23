@@ -584,6 +584,13 @@ void NsGearInfoOnEInfo(int vnum)
     (void)vnum;
 }
 
+void NsGearInfoInvalidate(void)
+{
+    g_silentVnum = 0;
+    g_silentTick = 0;
+    NsGearInfoForget();
+}
+
 void NsGearInfoEnsure(void)
 {
     int slot = g_selectedSlot;

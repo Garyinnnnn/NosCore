@@ -443,7 +443,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
             }
             SetTextColor(dc, g_skin.text_hint);
-            DrawUtf8(dc, "稀鎖不再凍結盾效。有頁條件時以頁條件為準；沒有頁條件時達到目標稀有度停止。", &hintRc, DT_LEFT | DT_WORDBREAK);
+            DrawUtf8(dc, "鎖定整組盾效，只重骰稀有度。達到目標稀有度即停止；稀鎖開啟時頁條件不生效。", &hintRc, DT_LEFT | DT_WORDBREAK);
         }
         else if (g_tab != TAB_SHIELD)
         {

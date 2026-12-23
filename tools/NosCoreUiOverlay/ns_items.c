@@ -388,6 +388,13 @@ int NsGearInfoReady(int slot)
     return slot >= 0 && slot == g_infoSlot && g_infoVnum > 0 && g_infoVnum == g_bagVnum[slot];
 }
 
+void NsGearInfoForget(void)
+{
+    /* 結果回來後丟掉舊 e_info，避免稀有度沒變時右方仍顯示上一輪的盾效等級與加成。 */
+    g_infoSlot = -1;
+    g_infoVnum = 0;
+}
+
 void NsGearInfoStats(int slot, int *rare, int *upgrade, int *level, int *shellRarity,
     int *a, int *b, int *c, int *d, int *e)
 {

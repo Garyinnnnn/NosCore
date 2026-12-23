@@ -3206,6 +3206,13 @@ a Flamberge (`$CreateItem 299 5`), Rainbow Pearls (`$CreateItem 1429 20`) and a 
       shell line. Unlocking a weapon that is not locked is refused and the scroll stays
 - [ ] The Magic Eraser, or putting a new shell on the weapon, also clears the lock
 - [ ] A Random Champion Blessing Amulet 4262 success still rerolls every shell line
+- [ ] In the auxiliary window, turn 稀鎖 on with a target rare. The page says the whole shell set
+      stays locked and only rarity is rerolled. A successful 4261 gamble changes rarity and leaves
+      every shell line, the shell level and a single-line lock unchanged. The chain stops with
+      `RareLockReached` as soon as the target rare is reached, including a protected failure at
+      rare 8. Filled pages 1 to 5 do not keep the chain going and do not replace that stop reason.
+      After the result window returns, the right-hand 現時裝備數值 panel shows the new rarity and
+      the unchanged shell lines.
 - [ ] The eraser on a weapon without options: "There are no options on this item." and it stays
 - [ ] Note the attack in the Character window, then put a shell with "Enhanced damage" on the worn
       weapon: the window's attack rises by that amount straight away, and falls back after the

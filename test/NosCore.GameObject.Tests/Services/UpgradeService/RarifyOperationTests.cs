@@ -964,9 +964,10 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         [TestMethod]
         public async Task RareLockKeepsShellOptionsAndStopsAtTheTargetRare()
         {
-            await new Spec("Rare lock still rerolls legendary shells and stops at the target rare when no page is set")
+            await new Spec("Rare lock keeps the existing shells and stops once the target rare is reached")
                 .Given(MinRareOnNpcUpgradeIs_, (byte)8)
                 .And(RareLockIsOn)
+                .And(TheGearAlreadyHas_, (byte)3, (byte)1, 20)
                 .And(ChampionWearableAtRarity_, (sbyte)0)
                 .And(LegendaryAmuletWith_UsesIsWorn_, 5)
                 .And(MaterialsInInventory)
@@ -974,7 +975,8 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
                 .And(NextRollWillBe_, 0.0)
                 .WhenAsync(UnprotectedRarifyIsExecuted)
                 .Then(WearableRarityShouldBe_, (sbyte)8)
-                .And(TheLegendaryOptionsShouldHaveBeenRolledForRare_, (sbyte)8)
+                .And(TheLegendaryOptionsShouldNotHaveBeenRolled)
+                .And(TheLoadedShellShouldStay_, (byte)3, (byte)1, 20)
                 .And(TheStopReasonShouldBe_, "RareLockReached")
                 .ExecuteAsync();
         }
@@ -1034,9 +1036,9 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
-        public async Task RareLockDoesNotStopAnUnmetPageAtTheTargetRare()
+        public async Task RareLockStopsAnUnmetPageAtTheTargetRare()
         {
-            await new Spec("Rare lock with an unmet page keeps rerolling shells after the target rare")
+            await new Spec("Rare lock ignores an unmet page and stops on a protected failure once the target rare is already reached")
                 .Given(RareLockIsOn)
                 .And(TheFirstPageRequiresWeaponDamage)
                 .And(TheGearAlreadyHas_, (byte)3, (byte)1, 9)
@@ -1047,8 +1049,31 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
                 .And(NextRollsAre_, new[] { 0.95, 0.95, 0.95, 0.95, 0.95 })
                 .WhenAsync(UnprotectedRarifyIsExecuted)
                 .Then(WearableRarityShouldBe_, (sbyte)8)
-                .And(GoldShouldBe_, 97_500L)
-                .And(TheStopReasonShouldBe_, "AmuletGone")
+                .And(GoldShouldBe_, 99_500L)
+                .And(TheLegendaryOptionsShouldNotHaveBeenRolled)
+                .And(TheLoadedShellShouldStay_, (byte)3, (byte)1, 9)
+                .And(TheStopReasonShouldBe_, "RareLockReached")
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task RareLockKeepsChainingUntilTheTargetRare()
+        {
+            await new Spec("Rare lock keeps rerolling rarity below the target and still does not reroll shells")
+                .Given(RareLockIsOn)
+                .And(TheFirstPageRequiresWeaponDamage)
+                .And(TheGearAlreadyHas_, (byte)3, (byte)1, 9)
+                .And(ChampionWearableAtRarity_, (sbyte)0)
+                .And(LegendaryAmuletWith_UsesIsWorn_, 5)
+                .And(CellonInInventoryNoScroll)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollsAre_, new[] { 0.95, 0.0 })
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)8)
+                .And(GoldShouldBe_, 99_000L)
+                .And(TheLegendaryOptionsShouldNotHaveBeenRolled)
+                .And(TheLoadedShellShouldStay_, (byte)3, (byte)1, 9)
+                .And(TheStopReasonShouldBe_, "RareLockReached")
                 .ExecuteAsync();
         }
 
@@ -1419,6 +1444,16 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
             [
                 new EquipmentOptionDto { Level = level, Type = type, Value = value },
             ]);
+
+        private void TheLoadedShellShouldStay_(byte level, byte type, int value)
+        {
+            var options = _shellOptions.Object.Load(_wearable.ItemInstance.Id);
+            Assert.AreEqual(1, options.Count);
+            Assert.AreEqual(level, options[0].Level);
+            Assert.AreEqual(type, options[0].Type);
+            Assert.AreEqual(value, options[0].Value);
+            _shellOptions.Verify(s => s.ReplaceAsync(It.IsAny<Guid>(), It.IsAny<IReadOnlyList<EquipmentOptionDto>>()), Times.Never);
+        }
 
 
         private void AutoRefillIsEnabledFor_(short vnum)

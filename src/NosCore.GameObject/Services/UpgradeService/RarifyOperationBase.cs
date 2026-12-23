@@ -67,6 +67,7 @@ namespace NosCore.GameObject.Services.UpgradeService;
 // It also takes ordinary gear (acting as a Blessing Amulet without the rare 8 band). On a successful
 // champion gear roll it re-rolls shell options from the PvP slot table and binds the gear, like 4262.
 // If the gear has RerollTargetSlot set, only that one option is rerolled and the lock stays.
+// Rare lock skips that shell reroll and keeps the existing options, shell rarity and single-line lock.
 // Each gamble spends one of its uses like the other worn amulets, and AutoRefillAmuletVNums wears a fresh one.
 public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageLocalizer localizer,
         IItemCatalog itemCatalog, IRarityPointService rarityPoints,
@@ -207,16 +208,22 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         var target = TargetRare(session, wearable, state);
 
         // R8 裝備再衝失敗（護符保底、rare 不變）時 rare 已達下限，但並未擲中 R8 帶，故要繼續衝直至下一次擲中。
+        // 稀鎖開啟時不套用這條：稀有度已達目標就停，包括 R8 的保護失敗。
         var failedAtCeiling = target >= MaxRarity
             && wearable.Rare >= MaxRarity
             && tracker.Outcome == UpgradeOutcome.ProtectedSave;
-        var rarityOpen = wearable.Rare < target || failedAtCeiling;
+        var rarityOpen = wearable.Rare < target || (!auto.RareLockActive && failedAtCeiling);
         if (!CanAfford(session, ctx, out var rejection))
         {
             return rejection?.Message == Game18NConstString.NotEnoughGold ? "OutOfGold" : "OutOfMaterial";
         }
 
-        // Rare lock does not freeze shells and does not override page conditions.
+        // 稀鎖優先於頁一至頁五：盾效凍結後頁條件不再決定續衝，停機原因維持 RareLockReached。
+        if (auto.RareLockActive)
+        {
+            return rarityOpen && target > 0 ? null : "RareLockReached";
+        }
+
         if (auto.HasAnyCondition)
         {
             var options = shellOptionService.Load(wearable.Id) ?? [];
@@ -227,11 +234,6 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             }
 
             return rarityOpen || CanRerollShells(wearable, state) ? null : "RareReached";
-        }
-
-        if (auto.RareLockActive)
-        {
-            return rarityOpen && target > 0 ? null : "RareLockReached";
         }
 
         return rarityOpen && target > 0 ? null : "RareReached";
@@ -430,10 +432,11 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         }
 
         // 4261 與 4262 成功時一併重擲殼屬性並綁定裝備（4264 固定護符保留原有殼效不進入此分支）；4261 只對勇者裝重擲。
-        // Rare lock does not skip this reroll.
+        // 稀鎖開啟時完全跳過重洗，保留原本整組盾效、盾效等級與單條鎖定。
         var wearable = (WearableInstance)ctx.Source.ItemInstance;
-        var shouldRollShells = state.Amulet is { ItemInstance.Item.Effect: ItemEffectType.RandomHeroic }
-            || (state.Amulet is { } worn && IsLegendaryAmulet(worn) && wearable.Item.IsHeroic);
+        var shouldRollShells = !state.RareLockActive
+            && (state.Amulet is { ItemInstance.Item.Effect: ItemEffectType.RandomHeroic }
+                || (state.Amulet is { } worn && IsLegendaryAmulet(worn) && wearable.Item.IsHeroic));
         if (shouldRollShells)
         {
             wearable.BoundCharacterId ??= ctx.Source.CharacterId;
