@@ -335,8 +335,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             RECT pick = { WIN_W - 112, 6, WIN_W - 36, 28 };
             DrawUtf8(dc, "輔助強化視窗", &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             DrawCp(dc, 950, g_gear, &gr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-            if (g_gearCount > 0 || strcmp(g_blockReason, "-") != 0)
-                DrawButton(dc, pick, "裝備欄", RGB(48, 44, 36));
+            DrawButton(dc, pick, "裝備欄", g_gearMenu ? RGB(96, 64, 24) : RGB(48, 44, 36));
         }
         DrawButton(dc, CloseRect(), "X", RGB(72, 40, 40));
         for (i = 0; i < TAB_COUNT; i++) DrawTab(dc, i, tabs[i]);
@@ -536,6 +535,14 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             SendUi("cancel", 0);
             return 0;
         }
+        /* Header drag uses y < 32, which also covers the equipment-bag button. Handle that button first. */
+        if (Hit(GearPickRect(), x, y) && (g_gearCount > 0 || strcmp(g_blockReason, "-") != 0))
+        {
+            g_gearMenu = !g_gearMenu;
+            g_gearOffset = 0;
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
         if (g_editRow >= 0 && g_tab >= 0 && g_tab <= 4)
         {
             HandlePickerClick(hwnd, x, y);
@@ -559,7 +566,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 return 0;
             }
         }
-        if (y < 32 && !Hit(CloseRect(), x, y))
+        if (y < 32 && !Hit(CloseRect(), x, y) && !Hit(GearPickRect(), x, y))
         {
             POINT pt;
             RECT now;
@@ -695,13 +702,6 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             if (!Hit(GearMenuRect(), x, y) && !Hit(GearPickRect(), x, y)) g_gearMenu = 0;
             else if (Hit(GearPickRect(), x, y)) g_gearMenu = 0;
-            InvalidateRect(hwnd, NULL, FALSE);
-            return 0;
-        }
-        if (Hit(GearPickRect(), x, y) && (g_gearCount > 0 || strcmp(g_blockReason, "-") != 0))
-        {
-            g_gearMenu = 1;
-            g_gearOffset = 0;
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
