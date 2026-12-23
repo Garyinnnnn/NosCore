@@ -548,27 +548,8 @@ static int CopyNativeImages(void *btn, void *bottom)
 
 static int ApplyNativeImages(void *btn, void *bottom)
 {
-    short desc[4];
-    int state;
     if (g_imagesReady) return 1;
-    if (EnsureIconTexture() && InstallDrawHook())
-    {
-        /* 底部原生掣維持 mode 0：SetStates(3) 之後逐態寫入圖集矩形。 */
-        DelphiSelfEdx((void *)VA_SET_STATES, btn, 3);
-        if (!Readable(btn, 0x60)) return 0;
-        for (state = 0; state < 3; state++)
-        {
-            desc[0] = (short)(state * 32);
-            desc[1] = 0;
-            desc[2] = (short)(state * 32 + HUD_BTN);
-            desc[3] = HUD_BTN;
-            DelphiImage((void *)VA_SET_IMAGE, btn, state, desc);
-            g_desc[state] = *(void **)((char *)btn + 0x59);
-        }
-        g_imagesReady = 1;
-        return 1;
-    }
-    /* 搵唔到可用圖集紋理時，先沿用原生工具列圖，避免再呼叫 d3d9。 */
+    /* 唔好再探測或呼叫 d3d9。上次 GetType 讀到未完成物件的 +0x14，直接閃退。 */
     if (!bottom || !CopyNativeImages(btn, bottom)) return 0;
     g_imagesReady = 1;
     return 1;
