@@ -18,6 +18,8 @@ using NosCore.GameObject.Networking.ClientSession;
 using NosCore.GameObject.Services.InventoryService;
 using NosCore.GameObject.Services.ItemGenerationService;
 using NosCore.GameObject.Services.ItemGenerationService.Item;
+using NosCore.Data.Dto;
+using NosCore.GameObject.Services.ShellOptionService;
 using NosCore.GameObject.Services.UpgradeService;
 using NosCore.Packets.ClientPackets.Player;
 using NosCore.Packets.Enumerations;
@@ -43,6 +45,7 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         private ClientSession _session;
         private Mock<IRandomProvider> _random;
         private Mock<ILegendaryAwakeningService> _legendary;
+        private Mock<IShellOptionService> _shellOptions;
         private RarifyOperation _unprotected;
         private RarifyProtectedOperation _protected;
         private InventoryItemInstance _wearable;
@@ -55,6 +58,8 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
             _session = await World.CreateSessionAsync();
             _random = World.Freeze<Mock<IRandomProvider>>();
             _legendary = World.Freeze<Mock<ILegendaryAwakeningService>>();
+            _shellOptions = World.Freeze<Mock<IShellOptionService>>();
+            _shellOptions.Setup(s => s.Load(It.IsAny<Guid>())).Returns([]);
             World.Inject(UpgradeMaterials.Catalog());
             _unprotected = World.Create<RarifyOperation>();
             _protected = World.Create<RarifyProtectedOperation>();
@@ -886,6 +891,55 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
+        public async Task AnOverlayTargetRareKeepsChainingWhenTheWorldFloorIsOff()
+        {
+            await new Spec("An overlay target rare chains even when the world NPC floor is 0")
+                .Given(OverlayTargetRareIs_, (sbyte)7)
+                .And(WearableAtRarity_, (sbyte)0)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollsWillBe_, 0.30, 0.02)
+                .WhenAsync(ProtectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)7)
+                .And(GoldShouldBe_, 99_000L)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task AMatchedAutoBetPageStopsTheChainBeforeTheRarityFloor()
+        {
+            await new Spec("A filled auto-bet page stops the chain as soon as the current shells match")
+                .Given(MinRareOnNpcUpgradeIs_, (byte)7)
+                .And(TheFirstPageRequiresWeaponDamage)
+                .And(TheGearAlreadyHas_, (byte)3, (byte)1, 20)
+                .And(WearableAtRarity_, (sbyte)0)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollsWillBe_, 0.30, 0.02)
+                .WhenAsync(ProtectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)2)
+                .And(GoldShouldBe_, 99_500L)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task RareLockKeepsShellOptionsAndStopsAtTheTargetRare()
+        {
+            await new Spec("Rare lock skips the legendary shell reroll and stops once the target rare is reached")
+                .Given(MinRareOnNpcUpgradeIs_, (byte)8)
+                .And(RareLockIsOn)
+                .And(ChampionWearableAtRarity_, (sbyte)0)
+                .And(LegendaryAmuletWith_UsesIsWorn_, 5)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollWillBe_, 0.0)
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)8)
+                .And(TheLegendaryOptionsShouldNotHaveBeenRolled)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
         public async Task WithoutAMinimumRareOneClickIsOneRound()
         {
             await new Spec("Without a minimum rare a click is a single round")
@@ -1224,6 +1278,28 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         private const int FreshAmuletUses = 5;
 
         private void MinRareOnNpcUpgradeIs_(byte floor) => World.WorldConfiguration.Value.MinRareOnNpcUpgrade = floor;
+
+        private void OverlayTargetRareIs_(sbyte rare) => _session.AutoBet.TargetRare = rare;
+
+        private void RareLockIsOn()
+        {
+            _session.AutoBet.RareLockActive = true;
+            _session.AutoBet.TargetRare = 8;
+        }
+
+        private void TheFirstPageRequiresWeaponDamage()
+        {
+            _session.AutoBet.Pages[0].Rows[0].Level = 3;
+            _session.AutoBet.Pages[0].Rows[0].Type = 1;
+            _session.AutoBet.Pages[0].Rows[0].MinValue = 10;
+        }
+
+        private void TheGearAlreadyHas_(byte level, byte type, int value) =>
+            _shellOptions.Setup(s => s.Load(It.IsAny<Guid>())).Returns(
+            [
+                new EquipmentOptionDto { Level = level, Type = type, Value = value },
+            ]);
+
 
         private void AutoRefillIsEnabledFor_(short vnum)
         {

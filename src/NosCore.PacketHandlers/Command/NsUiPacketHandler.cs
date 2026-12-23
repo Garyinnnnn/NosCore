@@ -11,6 +11,6 @@ namespace NosCore.PacketHandlers.Command
         : PacketHandler<NsUiPacket>, IWorldPacketHandler
     {
         public override Task ExecuteAsync(NsUiPacket packet, ClientSession session) =>
-            overlay.HandleAsync(session, packet.Action ?? "", packet.Line);
+            overlay.HandleAsync(session, packet);
     }
 }

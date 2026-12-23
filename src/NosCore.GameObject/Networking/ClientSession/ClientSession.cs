@@ -86,6 +86,9 @@ namespace NosCore.GameObject.Networking.ClientSession
 
         public bool RarifyOverlayConfirmed { get; set; }
 
+        // Auto-stop pages and the rare-lock switch last until logout.
+        public NosCore.GameObject.Services.UpgradeService.AutoBetSessionState AutoBet { get; } = new();
+
         // Completes once every disconnect step has run and the entity is gone.
         public Task Disconnected => _disconnected.Task;
 

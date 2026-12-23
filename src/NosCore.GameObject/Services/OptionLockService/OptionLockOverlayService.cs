@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using NosCore.Data.Dto;
+using NosCore.Data.CommandPackets;
 using NosCore.Data.Enumerations;
 using NosCore.Data.Enumerations.Items;
 using NosCore.Data.Packets;
@@ -28,7 +28,7 @@ public interface IOptionLockOverlayService
 
     Task<bool> TryHoldRarifyAsync(ClientSession session, UpgradePacket packet);
 
-    Task HandleAsync(ClientSession session, string action, byte? line);
+    Task HandleAsync(ClientSession session, NsUiPacket packet);
 }
 
 public sealed class OptionLockOverlayService(
@@ -46,7 +46,6 @@ public sealed class OptionLockOverlayService(
 
     public async Task OpenLockAsync(ClientSession session, WearableInstance gear)
     {
-        // Opening the shield-lock tab must not drop a rarify that is waiting for 開始強化.
         session.OverlayGearId = gear.Id;
         session.OverlayMode = "shield";
         await SendWindow(session, gear, "shield");
@@ -84,6 +83,11 @@ public sealed class OptionLockOverlayService(
             return false;
         }
 
+        if (session.AutoBet.TargetRare <= 0)
+        {
+            session.AutoBet.TargetRare = gear.Item.IsHeroic ? (sbyte)8 : (sbyte)7;
+        }
+
         session.PendingRarify = packet;
         session.OverlayGearId = gear.Id;
         session.OverlayMode = "rarify";
@@ -91,14 +95,14 @@ public sealed class OptionLockOverlayService(
         return true;
     }
 
-    public async Task HandleAsync(ClientSession session, string action, byte? line)
+    public async Task HandleAsync(ClientSession session, NsUiPacket packet)
     {
-        switch (action)
+        switch (packet.Action)
         {
             case "hello":
                 await MarkReadyAsync(session);
                 return;
-            case "lock" when line is { } slot:
+            case "lock" when packet.Line is { } slot:
                 await LockAsync(session, slot);
                 return;
             case "unlock":
@@ -111,11 +115,81 @@ public sealed class OptionLockOverlayService(
                 session.PendingRarify = null;
                 session.OverlayGearId = null;
                 session.OverlayMode = null;
-                await session.SendPacketAsync(new NsUiWindowPacket { Mode = "close", GearName = "-", Rows = "-" });
+                session.AutoBet.RareLockActive = false;
+                await session.SendPacketAsync(ClosePacket());
+                return;
+            case "set":
+                await SetConditionAsync(session, packet);
+                return;
+            case "match" when packet.Page is { } page && packet.Line is { } count:
+                SetMatch(session, page, count);
+                await RefreshAsync(session);
+                return;
+            case "rarelock" when packet.Line is { } flag:
+                session.AutoBet.RareLockActive = flag > 0;
+                await RefreshAsync(session);
+                return;
+            case "target" when packet.Line is { } rare:
+                session.AutoBet.TargetRare = (sbyte)Math.Clamp((int)rare, 1, 8);
+                await RefreshAsync(session);
+                return;
+            case "clear" when packet.Page is { } clearPage:
+                ClearPage(session, clearPage);
+                await RefreshAsync(session);
                 return;
             default:
-                await Say(session, "覆蓋視窗指令無效。", SayColorType.Red);
+                await Say(session, "輔助視窗指令無效。", SayColorType.Red);
                 return;
+        }
+    }
+
+    private async Task SetConditionAsync(ClientSession session, NsUiPacket packet)
+    {
+        if (packet.Page is not { } page || packet.Line is not { } row
+            || page >= session.AutoBet.Pages.Length || row >= 10)
+        {
+            await Fail(session, "條件位置無效。");
+            return;
+        }
+
+        var condition = session.AutoBet.Pages[page].Rows[row];
+        condition.Level = packet.Level ?? 0;
+        condition.Type = packet.Type ?? 0;
+        condition.MinValue = packet.Value is { } min && min >= 0 ? min : null;
+        await RefreshAsync(session);
+    }
+
+    private static void SetMatch(ClientSession session, byte page, byte count)
+    {
+        if (page >= session.AutoBet.Pages.Length)
+        {
+            return;
+        }
+
+        session.AutoBet.Pages[page].MinMatchCount = count;
+    }
+
+    private static void ClearPage(ClientSession session, byte page)
+    {
+        if (page >= session.AutoBet.Pages.Length)
+        {
+            return;
+        }
+
+        session.AutoBet.Pages[page].MinMatchCount = 0;
+        foreach (var row in session.AutoBet.Pages[page].Rows)
+        {
+            row.Level = 0;
+            row.Type = 0;
+            row.MinValue = null;
+        }
+    }
+
+    private async Task RefreshAsync(ClientSession session)
+    {
+        if (FindGear(session) is { } gear)
+        {
+            await SendWindow(session, gear, session.OverlayMode ?? "rarify");
         }
     }
 
@@ -177,22 +251,29 @@ public sealed class OptionLockOverlayService(
         }
 
         session.RarifyOverlayConfirmed = true;
-        await session.SendPacketAsync(new NsUiWindowPacket { Mode = "close", GearName = "-", Rows = "-" });
-        var packets = await operation.ExecuteAsync(session, packet);
-        session.PendingRarify = null;
-        session.OverlayGearId = null;
-        if (packets.Count > 0)
+        await session.SendPacketAsync(ClosePacket());
+        try
         {
-            await session.SendPacketsAsync(packets);
+            var packets = await operation.ExecuteAsync(session, packet);
+            if (packets.Count > 0)
+            {
+                await session.SendPacketsAsync(packets);
+            }
+        }
+        finally
+        {
+            session.PendingRarify = null;
+            session.OverlayGearId = null;
+            // Rare lock is only for this upgrade attempt.
+            session.AutoBet.RareLockActive = false;
         }
     }
 
     private async Task SendWindow(ClientSession session, WearableInstance gear, string mode)
     {
-        // Keep Load order so the shield-lock line number matches RerollTargetSlot.
         var options = shellOptionService.Load(gear.Id).ToList();
         var rows = string.Join(';', options.Select(option =>
-            $"{option.Level},{option.Value},{OptionLockDialogService.OptionLabel(gear, option)}"));
+            $"{option.Level},{option.Value},{ShellOptionNames.Label(gear, option)}"));
         var name = gear.Item.Name != null && gear.Item.Name.TryGetValue(session.Character.AccountLanguage, out var text)
             && !string.IsNullOrWhiteSpace(text)
             ? text
@@ -202,6 +283,15 @@ public sealed class OptionLockOverlayService(
             name += $"+{gear.Upgrade}";
         }
 
+        var conditions = string.Join(';', session.AutoBet.Pages.SelectMany((page, pageIndex) =>
+            page.Rows.Select((row, rowIndex) => (page, pageIndex, row, rowIndex))
+                .Where(item => item.row.IsSet)
+                .Select(item =>
+                    $"{item.pageIndex},{item.rowIndex},{item.row.Level},{item.row.Type},{item.row.MinValue ?? -1}")));
+        var matches = string.Join(',', session.AutoBet.Pages.Select(page => page.MinMatchCount));
+        var pool = string.Join(';', ShellOptionNames.For(gear).OrderBy(pair => pair.Key)
+            .Select(pair => $"{pair.Key},{pair.Value}"));
+
         await session.SendPacketAsync(new NsUiWindowPacket
         {
             Mode = mode,
@@ -210,10 +300,25 @@ public sealed class OptionLockOverlayService(
             Rare = (sbyte)gear.Rare,
             LockScrolls = (short)Math.Clamp(session.Character.InventoryService.CountItem(OptionLockService.LockScrollVNum), 0, short.MaxValue),
             UnlockScrolls = (short)Math.Clamp(session.Character.InventoryService.CountItem(OptionLockService.UnlockScrollVNum), 0, short.MaxValue),
+            RareLock = (byte)(session.AutoBet.RareLockActive ? 1 : 0),
+            TargetRare = session.AutoBet.TargetRare,
             GearName = name,
             Rows = string.IsNullOrEmpty(rows) ? "-" : rows,
+            Conditions = string.IsNullOrEmpty(conditions) ? "-" : conditions,
+            PageMatches = matches,
+            Pool = string.IsNullOrEmpty(pool) ? "-" : pool,
         });
     }
+
+    private static NsUiWindowPacket ClosePacket() => new()
+    {
+        Mode = "close",
+        GearName = "-",
+        Rows = "-",
+        Conditions = "-",
+        PageMatches = "-",
+        Pool = "-",
+    };
 
     private WearableInstance? FindGear(ClientSession session) =>
         session.OverlayGearId is { } id

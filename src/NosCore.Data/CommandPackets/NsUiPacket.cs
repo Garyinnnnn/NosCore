@@ -12,6 +12,18 @@ namespace NosCore.Data.CommandPackets
         [PacketIndex(1, IsOptional = true)]
         public byte? Line { get; set; }
 
-        public override string Help() => "$NsUi hello|lock|unlock|start|cancel [line]";
+        [PacketIndex(2, IsOptional = true)]
+        public byte? Page { get; set; }
+
+        [PacketIndex(3, IsOptional = true)]
+        public byte? Level { get; set; }
+
+        [PacketIndex(4, IsOptional = true)]
+        public byte? Type { get; set; }
+
+        [PacketIndex(5, IsOptional = true)]
+        public int? Value { get; set; }
+
+        public override string Help() => "$NsUi hello|lock|unlock|start|cancel|set|match|rarelock|target|clear";
     }
 }

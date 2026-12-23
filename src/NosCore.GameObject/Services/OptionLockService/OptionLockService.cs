@@ -105,9 +105,26 @@ public sealed class OptionLockService(
             return new(false, $"屬性編號必須是 1 到 {options.Count}。");
         }
 
+        var before = character.InventoryService.CountItem(LockScrollVNum);
         gear.RerollTargetSlot = optionIndex;
-        await itemInstanceDao.TryInsertOrUpdateAsync(gear).OrThrowAsync();
+        try
+        {
+            await itemInstanceDao.TryInsertOrUpdateAsync(gear).OrThrowAsync();
+        }
+        catch
+        {
+            gear.RerollTargetSlot = null;
+            throw;
+        }
+
         await character.UseUpOneAsync(scroll);
+        if (character.InventoryService.CountItem(LockScrollVNum) >= before)
+        {
+            gear.RerollTargetSlot = null;
+            await itemInstanceDao.TryInsertOrUpdateAsync(gear).OrThrowAsync();
+            return new(false, "單條鎖定捲軸扣除失敗，鎖定已取消。");
+        }
+
         return new(true, $"已鎖定第 {optionIndex} 條屬性。下次傳奇覺醒只會重骰這一條。");
     }
 
@@ -128,9 +145,27 @@ public sealed class OptionLockService(
             return new(false, "這件裝備沒有鎖定的屬性。");
         }
 
+        var before = character.InventoryService.CountItem(UnlockScrollVNum);
+        var previous = gear.RerollTargetSlot;
         gear.RerollTargetSlot = null;
-        await itemInstanceDao.TryInsertOrUpdateAsync(gear).OrThrowAsync();
+        try
+        {
+            await itemInstanceDao.TryInsertOrUpdateAsync(gear).OrThrowAsync();
+        }
+        catch
+        {
+            gear.RerollTargetSlot = previous;
+            throw;
+        }
+
         await character.UseUpOneAsync(scroll);
+        if (character.InventoryService.CountItem(UnlockScrollVNum) >= before)
+        {
+            gear.RerollTargetSlot = previous;
+            await itemInstanceDao.TryInsertOrUpdateAsync(gear).OrThrowAsync();
+            return new(false, "解除鎖定捲軸扣除失敗，鎖定已還原。");
+        }
+
         return new(true, "已解除鎖定。下次傳奇覺醒會重骰全部殼屬性。");
     }
 }

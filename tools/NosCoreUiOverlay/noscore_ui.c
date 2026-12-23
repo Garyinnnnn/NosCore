@@ -26,7 +26,7 @@ static BYTE g_wsaRecvStolen[16];
 static void *g_recvTramp;
 static void *g_sendTramp;
 static void *g_wsaRecvTramp;
-static unsigned char g_rx[8192];
+static unsigned char g_rx[16384];
 static int g_rxLen;
 static int g_loggedPackets;
 static CRITICAL_SECTION g_lock;
@@ -51,8 +51,26 @@ static int g_tab;
 static int g_pick;
 static int g_levels[MAX_ROWS];
 static int g_values[MAX_ROWS];
-static char g_names[MAX_ROWS][64];
+static char g_names[MAX_ROWS][96];
 static char g_logPath[MAX_PATH];
+static char g_iniPath[MAX_PATH];
+static int g_rareLock;
+static int g_targetRare;
+static int g_match[5];
+static int g_condLevel[5][MAX_ROWS];
+static int g_condType[5][MAX_ROWS];
+static int g_condValue[5][MAX_ROWS];
+static int g_poolCount;
+static int g_poolType[64];
+static char g_poolName[64][96];
+static int g_editRow;
+static int g_poolOffset;
+static int g_dragging;
+static int g_dragDx;
+static int g_dragDy;
+static int g_hasOffset;
+static int g_offX;
+static int g_offY;
 
 static void Log(const char *msg)
 {
@@ -369,10 +387,10 @@ static void RememberKeepAlive(const unsigned char *src, int len)
         g_keepAlive = (unsigned short)keep;
 }
 
-static void SendUi(const char *action, int line)
+static void SendUiText(const char *command)
 {
-    char plain[96];
-    unsigned char enc[256];
+    char plain[160];
+    unsigned char enc[320];
     int n;
     SOCKET s;
     EnterCriticalSection(&g_lock);
@@ -382,14 +400,36 @@ static void SendUi(const char *action, int line)
         LeaveCriticalSection(&g_lock);
         return;
     }
-    /* 插入的封包會佔用下一個存活序號。之後客戶端封包要一併往後推，否則伺服器會斷線。 */
+    /* Injected packets consume the next keepalive serial, so later client packets must shift. */
     g_keepAlive = NextKeep(g_keepAlive);
     g_injected++;
-    if (line > 0) sprintf(plain, "%u $NsUi %s %d", (unsigned)g_keepAlive, action, line);
-    else sprintf(plain, "%u $NsUi %s", (unsigned)g_keepAlive, action);
+    sprintf(plain, "%u %s", (unsigned)g_keepAlive, command);
     n = EncryptClientPacket(plain, g_sessionId, enc, sizeof(enc));
     if (n > 0) g_send(s, (const char *)enc, n, 0);
     LeaveCriticalSection(&g_lock);
+}
+
+static void SendUi(const char *action, int line)
+{
+    char command[96];
+    if (line > 0) sprintf(command, "$NsUi %s %d", action, line);
+    else sprintf(command, "$NsUi %s", action);
+    SendUiText(command);
+}
+
+static void SendUiPage(const char *action, int line, int page)
+{
+    char command[96];
+    sprintf(command, "$NsUi %s %d %d", action, line, page);
+    SendUiText(command);
+}
+
+static void SendCondition(int page, int row)
+{
+    char command[128];
+    int value = g_condValue[page][row];
+    sprintf(command, "$NsUi set %d %d %d %d %d", row, page, g_condLevel[page][row], g_condType[page][row], value);
+    SendUiText(command);
 }
 
 static void CaretToText(char *s)
@@ -412,48 +452,146 @@ static int ParseRow(char *row, int *level, int *value, char *name, int nameLen)
     return 1;
 }
 
+static char *NextToken(char **cursor)
+{
+    char *start;
+    while (**cursor == ' ') (*cursor)++;
+    if (!**cursor) return NULL;
+    start = *cursor;
+    while (**cursor && **cursor != ' ') (*cursor)++;
+    if (**cursor)
+    {
+        **cursor = 0;
+        (*cursor)++;
+    }
+    return start;
+}
+
+static void ParseConditions(char *text)
+{
+    char *ctx = NULL;
+    char *item;
+    int p;
+    int r;
+    memset(g_condLevel, 0, sizeof(g_condLevel));
+    memset(g_condType, 0, sizeof(g_condType));
+    for (p = 0; p < 5; p++)
+        for (r = 0; r < MAX_ROWS; r++)
+            g_condValue[p][r] = -1;
+    if (!text || !text[0] || strcmp(text, "-") == 0) return;
+    item = strtok_s(text, ";", &ctx);
+    while (item)
+    {
+        int page = 0, row = 0, level = 0, type = 0, value = -1;
+        if (sscanf(item, "%d,%d,%d,%d,%d", &page, &row, &level, &type, &value) == 5
+            && page >= 0 && page < 5 && row >= 0 && row < MAX_ROWS)
+        {
+            g_condLevel[page][row] = level;
+            g_condType[page][row] = type;
+            g_condValue[page][row] = value;
+        }
+        item = strtok_s(NULL, ";", &ctx);
+    }
+}
+
+static void ParseMatches(char *text)
+{
+    int i;
+    for (i = 0; i < 5; i++) g_match[i] = 0;
+    if (!text || !text[0] || strcmp(text, "-") == 0) return;
+    sscanf(text, "%d,%d,%d,%d,%d", &g_match[0], &g_match[1], &g_match[2], &g_match[3], &g_match[4]);
+}
+
+static void ParsePool(char *text)
+{
+    char *ctx = NULL;
+    char *item;
+    g_poolCount = 0;
+    if (!text || !text[0] || strcmp(text, "-") == 0) return;
+    item = strtok_s(text, ";", &ctx);
+    while (item && g_poolCount < 64)
+    {
+        char *comma = strchr(item, ',');
+        if (comma)
+        {
+            *comma = 0;
+            g_poolType[g_poolCount] = atoi(item);
+            strncpy(g_poolName[g_poolCount], comma + 1, sizeof(g_poolName[0]) - 1);
+            g_poolName[g_poolCount][sizeof(g_poolName[0]) - 1] = 0;
+            CaretToText(g_poolName[g_poolCount]);
+            g_poolCount++;
+        }
+        item = strtok_s(NULL, ";", &ctx);
+    }
+}
+
+static const char *PoolName(int type)
+{
+    int i;
+    for (i = 0; i < g_poolCount; i++)
+        if (g_poolType[i] == type) return g_poolName[i];
+    return "選擇盾效";
+}
+
 static void ParseNsui(const char *text)
 {
-    char mode[16], gear[96], rows[1024];
-    int locked = 0, count = 0, rare = 0, lockScrolls = 0, unlockScrolls = 0;
-    /* New window packet: nsui mode locked count rare lockScrolls unlockScrolls gear rows */
-    if (sscanf(text, "nsui %15s", mode) < 1)
-        return;
-    if (strcmp(mode, "close") == 0)
+    char buf[8192];
+    char *cursor;
+    char *tok[14];
+    int n = 0;
+    int locked, count, rare, lockScrolls, unlockScrolls, rareLock, targetRare;
+    strncpy(buf, text, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = 0;
+    cursor = buf;
+    while (n < 14)
+    {
+        tok[n] = NextToken(&cursor);
+        if (!tok[n]) break;
+        n++;
+    }
+    if (n < 2 || strcmp(tok[0], "nsui") != 0) return;
+    if (strcmp(tok[1], "close") == 0)
     {
         PostMessage(g_overlay ? g_overlay : HWND_BROADCAST, WM_NSUI, 0, 0);
         return;
     }
-    gear[0] = 0;
-    rows[0] = 0;
-    if (sscanf(text, "nsui %15s %d %d %d %d %d %95s %1023s",
-            mode, &locked, &count, &rare, &lockScrolls, &unlockScrolls, gear, rows) < 7)
-        return;
+    /* nsui mode locked count rare lockScrolls unlockScrolls rareLock targetRare gear rows conditions matches pool */
+    if (n < 13) return;
+    locked = atoi(tok[2]);
+    count = atoi(tok[3]);
+    rare = atoi(tok[4]);
+    lockScrolls = atoi(tok[5]);
+    unlockScrolls = atoi(tok[6]);
+    rareLock = atoi(tok[7]);
+    targetRare = atoi(tok[8]);
     EnterCriticalSection(&g_lock);
-    strncpy(g_mode, mode, sizeof(g_mode) - 1);
+    strncpy(g_mode, tok[1], sizeof(g_mode) - 1);
     g_mode[sizeof(g_mode) - 1] = 0;
-    strncpy(g_gear, gear, sizeof(g_gear) - 1);
+    strncpy(g_gear, tok[9], sizeof(g_gear) - 1);
     g_gear[sizeof(g_gear) - 1] = 0;
     CaretToText(g_gear);
     g_locked = locked;
     g_rare = rare;
     g_lockScrolls = lockScrolls;
     g_unlockScrolls = unlockScrolls;
+    g_rareLock = rareLock;
+    g_targetRare = targetRare > 0 ? targetRare : 7;
     g_count = count > MAX_ROWS ? MAX_ROWS : count;
     g_pick = 0;
+    g_editRow = -1;
     /* Scroll use opens the shield tab. Rarify opens the auto-stop pages. */
-    g_tab = strcmp(mode, "shield") == 0 ? 5 : 0;
+    g_tab = strcmp(tok[1], "shield") == 0 ? 5 : 0;
     memset(g_names, 0, sizeof(g_names));
     memset(g_levels, 0, sizeof(g_levels));
     memset(g_values, 0, sizeof(g_values));
-    if (rows[0] && strcmp(rows, "-") != 0)
+    if (tok[10][0] && strcmp(tok[10], "-") != 0)
     {
         char *ctx = NULL;
-        char *row = strtok_s(rows, ";", &ctx);
+        char *row = strtok_s(tok[10], ";", &ctx);
         int i = 0;
         while (row && i < g_count)
         {
-            char name[64] = {0};
+            char name[96] = {0};
             int level = 0, value = 0;
             if (ParseRow(row, &level, &value, name, sizeof(name)))
             {
@@ -467,6 +605,9 @@ static void ParseNsui(const char *text)
         }
         g_count = i;
     }
+    ParseConditions(tok[11]);
+    ParseMatches(tok[12]);
+    ParsePool(n > 13 ? tok[13] : "-");
     LeaveCriticalSection(&g_lock);
     if (g_overlay) PostMessage(g_overlay, WM_NSUI, 1, 0);
 }
@@ -482,7 +623,7 @@ static void ObserveServerBytes(const char *buf, int len)
     while (i < g_rxLen)
     {
         int start = i;
-        char plain[2048];
+        char plain[8192];
         while (i < g_rxLen && g_rx[i] != 0xFF) i++;
         if (i >= g_rxLen) break;
         DecodeServerPacket(g_rx + start, i - start, plain, sizeof(plain));
@@ -653,8 +794,8 @@ static void DrawButton(HDC dc, RECT rc, const char *label, COLORREF fill)
     DrawUtf8(dc, label, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
-#define WIN_W 640
-#define WIN_H 456
+#define WIN_W 700
+#define WIN_H 530
 #define TAB_SHIELD 5
 
 static int Hit(RECT rc, int x, int y)
@@ -676,38 +817,112 @@ static RECT CloseRect(void)
 
 static RECT PageRowRect(int index)
 {
-    RECT rc = { 36, 118 + index * 26, 560, 140 + index * 26 };
+    RECT rc = { 36, 128 + index * 26, 620, 150 + index * 26 };
     return rc;
 }
 
 static RECT ShieldRowRect(int index)
 {
-    RECT rc = { 16, 128 + index * 26, 624, 152 + index * 26 };
+    RECT rc = { 16, 128 + index * 26, 684, 152 + index * 26 };
     return rc;
 }
 
 static RECT ConfirmRect(void)
 {
-    RECT rc = { 16, 392, 150, 420 };
+    RECT rc = { 16, 456, 150, 484 };
     return rc;
 }
 
 static RECT UnlockRect(void)
 {
-    RECT rc = { 160, 392, 294, 420 };
+    RECT rc = { 160, 456, 294, 484 };
     return rc;
 }
 
 static RECT StartRect(void)
 {
-    RECT rc = { 360, 424, 490, 450 };
+    RECT rc = { 420, 492, 550, 518 };
     return rc;
 }
 
 static RECT CancelRect(void)
 {
-    RECT rc = { 500, 424, 624, 450 };
+    RECT rc = { 560, 492, 684, 518 };
     return rc;
+}
+
+static RECT TargetRect(void)
+{
+    RECT rc = { 12, 66, 160, 90 };
+    return rc;
+}
+
+static RECT RareLockRect(void)
+{
+    RECT rc = { 170, 66, 330, 90 };
+    return rc;
+}
+
+static RECT MatchRect(void)
+{
+    RECT rc = { 12, 456, 200, 484 };
+    return rc;
+}
+
+static RECT ClearPageRect(void)
+{
+    RECT rc = { 210, 456, 330, 484 };
+    return rc;
+}
+
+static RECT PickerRect(int index)
+{
+    RECT rc = { 390, 128 + index * 22, 684, 148 + index * 22 };
+    return rc;
+}
+
+static const char *CondLevelText(int level)
+{
+    switch (level)
+    {
+    case 0: return "任意";
+    case 1: return "C";
+    case 2: return "B";
+    case 3: return "A";
+    case 4: return "S";
+    case 9: return "PvP-C";
+    case 10: return "PvP-B";
+    case 11: return "PvP-A";
+    case 12: return "PvP-S";
+    default: return "?";
+    }
+}
+
+static int NextLevel(int level)
+{
+    static const int order[] = { 0, 1, 2, 3, 4, 9, 10, 11, 12 };
+    int i;
+    for (i = 0; i < 8; i++)
+        if (order[i] == level) return order[i + 1];
+    return 0;
+}
+
+static void LoadOffset(void)
+{
+    g_offX = GetPrivateProfileIntA("overlay", "offx", 160, g_iniPath);
+    g_offY = GetPrivateProfileIntA("overlay", "offy", 90, g_iniPath);
+    g_hasOffset = GetPrivateProfileIntA("overlay", "saved", 0, g_iniPath);
+}
+
+static void SaveOffset(void)
+{
+    char buf[16];
+    sprintf(buf, "%d", g_offX);
+    WritePrivateProfileStringA("overlay", "offx", buf, g_iniPath);
+    sprintf(buf, "%d", g_offY);
+    WritePrivateProfileStringA("overlay", "offy", buf, g_iniPath);
+    WritePrivateProfileStringA("overlay", "saved", "1", g_iniPath);
+    g_hasOffset = 1;
 }
 
 static const char *LevelText(int level)
@@ -761,57 +976,76 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(232, 196, 96));
         {
-            RECT tr = { 12, 6, 360, 28 };
-            RECT gr = { 300, 6, WIN_W - 36, 28 };
-            DrawUtf8(dc, "自動強化條件", &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            RECT tr = { 12, 6, 280, 28 };
+            RECT gr = { 280, 6, WIN_W - 36, 28 };
+            DrawUtf8(dc, "輔助強化視窗", &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             DrawCp(dc, 950, g_gear, &gr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
         DrawButton(dc, CloseRect(), "X", RGB(72, 40, 40));
         for (i = 0; i < 6; i++) DrawTab(dc, i, tabs[i]);
         if (g_tab != TAB_SHIELD)
         {
-            RECT cap = { 12, 66, 220, 88 };
-            RECT hint = { 12, 90, 624, 114 };
-            RECT foot = { 12, 392, 220, 416 };
-            char page[48];
-            SetTextColor(dc, RGB(230, 210, 140));
-            DrawUtf8(dc, "符咒上限・不限", &cap, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            char cap[64];
+            char rareLock[48];
+            char hint[96];
+            char match[48];
+            RECT hintRc = { 12, 96, 684, 120 };
+            sprintf(cap, "目標稀有度 R%d", g_targetRare);
+            sprintf(rareLock, g_rareLock ? "稀鎖：開" : "稀鎖：關");
+            DrawButton(dc, TargetRect(), cap, RGB(48, 44, 36));
+            DrawButton(dc, RareLockRect(), rareLock, g_rareLock ? RGB(96, 64, 24) : RGB(48, 48, 48));
             SetTextColor(dc, RGB(190, 190, 190));
-            DrawUtf8(dc, "任何一頁達成即停止；左下角可改「要中幾條」。", &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            DrawUtf8(dc, "任何一頁達成即停止；數值空白＝任何數值。稀鎖只洗稀有度。", &hintRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             for (i = 0; i < MAX_ROWS; i++)
             {
                 char num[8];
+                char value[16];
                 RECT rr = PageRowRect(i);
-                RECT plus = { 12, rr.top, 32, rr.bottom };
-                RECT numRc = { 36, rr.top, 64, rr.bottom };
-                RECT drop = { 68, rr.top, 380, rr.bottom };
-                RECT plus2 = { 388, rr.top, 412, rr.bottom };
-                RECT val = { 420, rr.top, 560, rr.bottom };
+                RECT levelRc = { 12, rr.top, 64, rr.bottom };
+                RECT numRc = { 68, rr.top, 92, rr.bottom };
+                RECT drop = { 96, rr.top, 430, rr.bottom };
+                RECT val = { 438, rr.top, 560, rr.bottom };
                 RECT del = { 572, rr.top, 596, rr.bottom };
+                int type = g_condType[g_tab][i];
                 sprintf(num, "%d.", i + 1);
+                if (g_condValue[g_tab][i] < 0) strcpy(value, "任何");
+                else sprintf(value, ">=%d", g_condValue[g_tab][i]);
                 SetTextColor(dc, RGB(220, 200, 140));
-                DrawUtf8(dc, "+", &plus, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                DrawButton(dc, levelRc, CondLevelText(g_condLevel[g_tab][i]), RGB(40, 40, 44));
                 DrawUtf8(dc, num, &numRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                DrawButton(dc, drop, "選擇盾效", RGB(36, 36, 40));
-                DrawButton(dc, plus2, "+", RGB(48, 44, 36));
-                DrawButton(dc, val, "", RGB(36, 36, 40));
+                DrawButton(dc, drop, "", RGB(36, 36, 40));
+                SetTextColor(dc, RGB(230, 230, 230));
+                if (type > 0) DrawCp(dc, 950, PoolName(type), &drop, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                else DrawUtf8(dc, "選擇盾效", &drop, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                DrawButton(dc, val, value, RGB(36, 36, 40));
                 DrawButton(dc, del, "X", RGB(56, 36, 36));
             }
-            sprintf(page, "條件%s・未設定", tabs[g_tab]);
-            SetTextColor(dc, RGB(210, 180, 110));
-            DrawUtf8(dc, page, &foot, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            if (g_editRow >= 0)
             {
-                RECT once = { 220, 392, 350, 416 };
-                DrawUtf8(dc, "每次上線顯示一次", &once, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                int shown = g_poolCount - g_poolOffset;
+                if (shown > 11) shown = 11;
+                for (i = 0; i < shown; i++)
+                {
+                    RECT pick = PickerRect(i);
+                    DrawButton(dc, pick, "", RGB(28, 32, 40));
+                    SetTextColor(dc, RGB(230, 230, 230));
+                    DrawCp(dc, 950, g_poolName[g_poolOffset + i], &pick, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                }
+                if (g_poolCount > 11)
+                    DrawButton(dc, PickerRect(11), "下一頁", RGB(48, 44, 36));
             }
+            sprintf(match, "要中 %d 條", g_match[g_tab] > 0 ? g_match[g_tab] : 0);
+            DrawButton(dc, MatchRect(), match, RGB(48, 44, 36));
+            DrawButton(dc, ClearPageRect(), "清空本頁", RGB(56, 40, 36));
+            (void)hint;
         }
         else
         {
             char status[160];
             char scrolls[96];
-            RECT st = { 12, 66, 624, 88 };
-            RECT sc = { 12, 90, 624, 112 };
-            RECT hint = { 12, 112, 624, 128 };
+            RECT st = { 12, 66, 684, 88 };
+            RECT sc = { 12, 90, 684, 112 };
+            RECT hint = { 12, 112, 684, 128 };
             if (g_locked > 0) sprintf(status, "狀態：只洗第 %d 條，其餘已鎖定保護", g_locked);
             else sprintf(status, "狀態：未鎖定。選一條後按確認鎖定。");
             sprintf(scrolls, "鎖定捲軸 %d    解除鎖定捲軸 %d", g_lockScrolls, g_unlockScrolls);
@@ -824,27 +1058,30 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             {
                 char line[160];
                 RECT rr = ShieldRowRect(i);
+                RECT markRc = { rr.left + 8, rr.top, rr.left + 130, rr.bottom };
+                RECT textRc = { rr.left + 132, rr.top, rr.right - 8, rr.bottom };
                 const char *mark = "";
                 COLORREF fill = RGB(36, 34, 32);
                 if (g_locked == i + 1)
                 {
-                    mark = "[只洗此條] ";
+                    mark = "[只洗此條]";
                     fill = RGB(40, 72, 48);
                 }
                 else if (g_locked > 0)
                 {
-                    mark = "[已鎖定保護] ";
+                    mark = "[已鎖定保護]";
                     fill = RGB(40, 40, 44);
                 }
                 else if (g_pick == i + 1)
                 {
-                    mark = "[已選取] ";
+                    mark = "[已選取]";
                     fill = RGB(72, 56, 28);
                 }
-                sprintf(line, "%s%d.  %s  %s  %d", mark, i + 1, LevelText(g_levels[i]), g_names[i], g_values[i]);
+                sprintf(line, "%d.  %s  %s  %d", i + 1, LevelText(g_levels[i]), g_names[i], g_values[i]);
                 DrawButton(dc, rr, "", fill);
                 SetTextColor(dc, g_locked == i + 1 ? RGB(140, 230, 160) : RGB(230, 230, 230));
-                DrawCp(dc, 950, line, &rr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                if (mark[0]) DrawUtf8(dc, mark, &markRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                DrawCp(dc, 950, line, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
             if (g_locked == 0)
                 DrawButton(dc, ConfirmRect(), "確認鎖定", g_pick > 0 ? RGB(96, 64, 24) : RGB(48, 48, 48));
@@ -879,6 +1116,18 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 return 0;
             }
         }
+        if (y < 32 && !Hit(CloseRect(), x, y))
+        {
+            POINT pt;
+            RECT now;
+            GetCursorPos(&pt);
+            GetWindowRect(hwnd, &now);
+            g_dragging = 1;
+            g_dragDx = pt.x - now.left;
+            g_dragDy = pt.y - now.top;
+            SetCapture(hwnd);
+            return 0;
+        }
         if (g_tab == TAB_SHIELD)
         {
             if (g_locked == 0)
@@ -904,11 +1153,145 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 return 0;
             }
         }
+        else
+        {
+            if (Hit(TargetRect(), x, y))
+            {
+                int next = g_targetRare >= 8 ? 1 : g_targetRare + 1;
+                SendUi("target", next);
+                return 0;
+            }
+            if (Hit(RareLockRect(), x, y))
+            {
+                char command[48];
+                sprintf(command, "$NsUi rarelock %d", g_rareLock ? 0 : 1);
+                SendUiText(command);
+                return 0;
+            }
+            if (Hit(MatchRect(), x, y))
+            {
+                int filled = 0;
+                int next;
+                for (i = 0; i < MAX_ROWS; i++) if (g_condType[g_tab][i] > 0) filled++;
+                next = g_match[g_tab] + 1;
+                if (next > filled) next = 0;
+                SendUiPage("match", next, g_tab);
+                return 0;
+            }
+            if (Hit(ClearPageRect(), x, y))
+            {
+                SendUiPage("clear", 0, g_tab);
+                return 0;
+            }
+            if (g_editRow >= 0)
+            {
+                int shown = g_poolCount - g_poolOffset;
+                if (shown > 11) shown = 11;
+                if (g_poolCount > 11 && Hit(PickerRect(11), x, y))
+                {
+                    g_poolOffset += 11;
+                    if (g_poolOffset >= g_poolCount) g_poolOffset = 0;
+                    InvalidateRect(hwnd, NULL, TRUE);
+                    return 0;
+                }
+                for (i = 0; i < shown; i++)
+                {
+                    if (Hit(PickerRect(i), x, y))
+                    {
+                        g_condType[g_tab][g_editRow] = g_poolType[g_poolOffset + i];
+                        SendCondition(g_tab, g_editRow);
+                        g_editRow = -1;
+                        InvalidateRect(hwnd, NULL, TRUE);
+                        return 0;
+                    }
+                }
+                g_editRow = -1;
+            }
+            for (i = 0; i < MAX_ROWS; i++)
+            {
+                RECT rr = PageRowRect(i);
+                RECT levelRc = { 12, rr.top, 64, rr.bottom };
+                RECT drop = { 96, rr.top, 430, rr.bottom };
+                RECT val = { 438, rr.top, 560, rr.bottom };
+                RECT del = { 572, rr.top, 596, rr.bottom };
+                if (Hit(levelRc, x, y))
+                {
+                    g_condLevel[g_tab][i] = NextLevel(g_condLevel[g_tab][i]);
+                    if (g_condType[g_tab][i] > 0) SendCondition(g_tab, i);
+                    InvalidateRect(hwnd, NULL, TRUE);
+                    return 0;
+                }
+                if (Hit(drop, x, y))
+                {
+                    g_editRow = i;
+                    g_poolOffset = 0;
+                    InvalidateRect(hwnd, NULL, TRUE);
+                    return 0;
+                }
+                if (Hit(val, x, y) && g_condType[g_tab][i] > 0)
+                {
+                    g_condValue[g_tab][i] = g_condValue[g_tab][i] < 0 ? 1 : g_condValue[g_tab][i] + 1;
+                    SendCondition(g_tab, i);
+                    return 0;
+                }
+                if (Hit(del, x, y))
+                {
+                    g_condLevel[g_tab][i] = 0;
+                    g_condType[g_tab][i] = 0;
+                    g_condValue[g_tab][i] = -1;
+                    SendCondition(g_tab, i);
+                    return 0;
+                }
+            }
+        }
         if (Hit(StartRect(), x, y)) SendUi("start", 0);
         return 0;
     }
+    case WM_RBUTTONDOWN:
+    {
+        int x = (short)LOWORD(lp);
+        int y = (short)HIWORD(lp);
+        int i;
+        if (g_tab == TAB_SHIELD) return 0;
+        for (i = 0; i < MAX_ROWS; i++)
+        {
+            RECT rr = PageRowRect(i);
+            RECT val = { 438, rr.top, 560, rr.bottom };
+            if (Hit(val, x, y) && g_condType[g_tab][i] > 0)
+            {
+                if (g_condValue[g_tab][i] <= 1) g_condValue[g_tab][i] = -1;
+                else g_condValue[g_tab][i]--;
+                SendCondition(g_tab, i);
+                return 0;
+            }
+        }
+        return 0;
+    }
+    case WM_MOUSEMOVE:
+        if (g_dragging)
+        {
+            POINT pt;
+            GetCursorPos(&pt);
+            SetWindowPos(hwnd, HWND_TOPMOST, pt.x - g_dragDx, pt.y - g_dragDy, WIN_W, WIN_H, SWP_NOACTIVATE);
+        }
+        return 0;
+    case WM_LBUTTONUP:
+        if (g_dragging)
+        {
+            RECT game;
+            RECT now;
+            g_dragging = 0;
+            ReleaseCapture();
+            if (g_game && GetWindowRect(g_game, &game) && GetWindowRect(hwnd, &now))
+            {
+                g_offX = now.left - game.left;
+                g_offY = now.top - game.top;
+                SaveOffset();
+            }
+        }
+        return 0;
     case WM_TIMER:
-        if (g_game && g_game != hwnd)
+        if (!g_dragging && g_game && g_game != hwnd)
         {
             RECT rc;
             RECT now;
@@ -916,8 +1299,8 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             int y;
             GetWindowRect(g_game, &rc);
             GetWindowRect(hwnd, &now);
-            x = rc.left + 160;
-            y = rc.top + 90;
+            x = rc.left + (g_hasOffset ? g_offX : 160);
+            y = rc.top + (g_hasOffset ? g_offY : 90);
             if (now.left != x || now.top != y)
                 SetWindowPos(hwnd, HWND_TOP, x, y, WIN_W, WIN_H, SWP_NOACTIVATE);
         }
@@ -938,7 +1321,9 @@ static DWORD WINAPI UiThread(LPVOID unused)
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     RegisterClassA(&wc);
     g_font = CreateFontA(16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, "Microsoft JhengHei");
-    g_overlay = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "NosCoreUiOverlay", "自動強化條件",
+    LoadOffset();
+    g_editRow = -1;
+    g_overlay = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "NosCoreUiOverlay", "輔助強化視窗",
         WS_POPUP | WS_BORDER, 200, 160, WIN_W, WIN_H, NULL, NULL, wc.hInstance, NULL);
     SetTimer(g_overlay, 1, 250, NULL);
     while (GetMessage(&msg, NULL, 0, 0) > 0)
@@ -1004,6 +1389,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
             if (slash) *slash = 0;
         }
         sprintf(g_logPath, "%s\\noscore_ui.log", dir);
+        sprintf(g_iniPath, "%s\\noscore_ui.ini", dir);
         Log("dll attach");
         CreateThread(NULL, 0, UiThread, NULL, 0, NULL);
         CreateThread(NULL, 0, HookThread, NULL, 0, NULL);

@@ -336,7 +336,7 @@ public sealed class ItemInfoService(
     {
         var isArmor = piece.Item.EquipmentSlot == EquipmentType.Armor;
         return equipmentOptionDao.Where(o => o.WearableInstanceId == piece.Id)?
-            .OrderBy(o => o.Level)
+            .OrderBy(o => o.Level).ThenBy(o => o.Type).ThenBy(o => o.Id)
             .Select(o => new EInfoShellOptionSubPacket { Level = o.Level, Type = o.Type, Value = o.Value, IsArmor = isArmor })
             .ToList() ?? [];
     }

@@ -26,7 +26,8 @@ public sealed class ShellOptionService(
     private const byte WeaponShell = 0;
 
     public IReadOnlyList<EquipmentOptionDto> Load(Guid wearableInstanceId) =>
-        equipmentOptionDao.Where(o => o.WearableInstanceId == wearableInstanceId)?.OrderBy(o => o.Level).ToList()
+        equipmentOptionDao.Where(o => o.WearableInstanceId == wearableInstanceId)?
+            .OrderBy(o => o.Level).ThenBy(o => o.Type).ThenBy(o => o.Id).ToList()
         ?? [];
 
     public IReadOnlyList<EquipmentOptionDto> Roll(WearableInstance shell)

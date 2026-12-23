@@ -33,6 +33,7 @@ using NosCore.Packets.ServerPackets.Shop;
 using NosCore.Packets.ServerPackets.UI;
 using NosCore.Shared.I18N;
 using NosCore.GameObject.Services.BattleService;
+using NosCore.GameObject.Services.ShellOptionService;
 
 namespace NosCore.GameObject.Services.UpgradeService;
 
@@ -70,7 +71,7 @@ namespace NosCore.GameObject.Services.UpgradeService;
 public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageLocalizer localizer,
         IItemCatalog itemCatalog, IRarityPointService rarityPoints,
         IOptions<WorldConfiguration> worldConfiguration, IItemGenerationService itemGeneration, IClock clock,
-        ILegendaryAwakeningService legendaryAwakening)
+        ILegendaryAwakeningService legendaryAwakening, IShellOptionService shellOptionService)
     : UpgradeOperation(random, localizer)
 {
     public override NpcService? Service => NpcService.EquipmentRarify;
@@ -109,13 +110,20 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     // world.yml MinRareOnNpcUpgrade：衝裝下限（目標 rare）。0＝關閉（官服，一擊一輪）。
     // 只有勇者裝搭配可達 R8 的護符（傳奇覺醒 4261、勇者護符、或背包內勇者升稀護符）才可衝到 R8；
     // 其餘情況最高只能到 R7，因此將下限封頂在 7，避免空燒材料直到 200 輪上限。
-    private sbyte TargetRare(WearableInstance wearable, RarifyRollState state)
+    private sbyte CeilingRare(WearableInstance wearable, RarifyRollState state)
     {
         var canReachMax = wearable.Item.IsHeroic
             && (state.RisingAmulet is not null
                 || (state.Amulet is { } worn && ReachesRareEight(worn)));
-        return (sbyte)Math.Min((int)worldConfiguration.Value.MinRareOnNpcUpgrade,
-            canReachMax ? MaxRarity : MaxRarity - 1);
+        return canReachMax ? MaxRarity : (sbyte)(MaxRarity - 1);
+    }
+
+    private sbyte TargetRare(ClientSession session, WearableInstance wearable, RarifyRollState state)
+    {
+        var requested = session.AutoBet.TargetRare > 0
+            ? session.AutoBet.TargetRare
+            : (sbyte)worldConfiguration.Value.MinRareOnNpcUpgrade;
+        return (sbyte)Math.Min((int)requested, CeilingRare(wearable, state));
     }
 
     // 玩家按一次就連續衝，直至 rare 達到下限先停；毀裝、買唔起材料／金幣、護符用完且無自動補上、或被護符規則拒絕都會停。
@@ -146,7 +154,9 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
 
     private bool ShouldChain(ClientSession session, UpgradePacket packet, bool startedWithAmulet, RoundTracker tracker)
     {
-        if (worldConfiguration.Value.MinRareOnNpcUpgrade == 0 || TryReject(session, packet) is not null)
+        var auto = session.AutoBet;
+        var overlayFloor = auto.TargetRare > 0 || auto.HasAnyCondition || auto.RareLockActive;
+        if ((worldConfiguration.Value.MinRareOnNpcUpgrade == 0 && !overlayFloor) || TryReject(session, packet) is not null)
         {
             return false;
         }
@@ -164,15 +174,40 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         }
 
         var state = ctx.Data<RarifyRollState>();
-        var target = TargetRare(wearable, state);
+        var target = TargetRare(session, wearable, state);
 
         // R8 裝備再衝失敗（護符保底、rare 不變）時 rare 已達下限，但並未擲中 R8 帶，故要繼續衝直至下一次擲中。
         var failedAtCeiling = target >= MaxRarity
             && wearable.Rare >= MaxRarity
             && tracker.Outcome == UpgradeOutcome.ProtectedSave;
-        return (wearable.Rare < target || failedAtCeiling)
-            && CanAfford(session, ctx, out _);
+        var rarityOpen = wearable.Rare < target || failedAtCeiling;
+        if (!CanAfford(session, ctx, out _))
+        {
+            return false;
+        }
+
+        if (auto.RareLockActive)
+        {
+            return rarityOpen && target > 0;
+        }
+
+        if (auto.HasAnyCondition)
+        {
+            var options = shellOptionService.Load(wearable.Id) ?? [];
+            if (AutoBetConditionMatcher.AnyPageMet(auto, options))
+            {
+                return false;
+            }
+
+            return rarityOpen || CanRerollShells(wearable, state);
+        }
+
+        return rarityOpen && target > 0;
     }
+
+    private static bool CanRerollShells(WearableInstance wearable, RarifyRollState state) =>
+        state.Amulet is { ItemInstance.Item.Effect: ItemEffectType.RandomHeroic }
+        || (state.Amulet is { } worn && IsLegendaryAmulet(worn) && wearable.Item.IsHeroic);
 
     // Trace-driven message ids (NosCore.Packets.Game18NConstString):
     //   147 GambleSuccessful               → "Gamble successful! Rarity level: %d"
@@ -261,7 +296,8 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             Target: null,
             GoldCost: BaseGoldCost,
             MaterialCosts: materials,
-            ExtraData: new RarifyRollState((sbyte)wearable.Rare, worn, CarriedRisingAmulet(session, wearable)));
+            ExtraData: new RarifyRollState((sbyte)wearable.Rare, worn, CarriedRisingAmulet(session, wearable),
+                session.AutoBet.RareLockActive));
     }
 
     // Walk the bands descending from rare 7. First band the roll falls into whose
@@ -323,6 +359,12 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         if (shouldRollShells)
         {
             wearable.BoundCharacterId ??= ctx.Source.CharacterId;
+            // Session rare lock keeps every shell option and only the rarity reroll proceeds.
+            if (state.RareLockActive)
+            {
+                return;
+            }
+
             var honorLock = state.Amulet is { } amulet && IsLegendaryAmulet(amulet);
             await legendaryAwakening.ApplyAsync(wearable, state.NewRare, honorLock);
         }
@@ -572,12 +614,16 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
 
     private sealed class RarifyRollState
     {
-        public RarifyRollState(sbyte originalRare, InventoryItemInstance? amulet, InventoryItemInstance? risingAmulet)
+        public RarifyRollState(sbyte originalRare, InventoryItemInstance? amulet, InventoryItemInstance? risingAmulet,
+            bool rareLockActive)
         {
             OriginalRare = originalRare;
             Amulet = amulet;
             RisingAmulet = risingAmulet;
+            RareLockActive = rareLockActive;
         }
+
+        public bool RareLockActive { get; }
 
         public sbyte OriginalRare { get; }
 
