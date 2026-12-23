@@ -10,14 +10,30 @@ static char *g_nameBlob;
 static int g_itemIcon[MAX_VNUM];
 static int g_itemNameAt[MAX_VNUM];
 static int g_itemType[MAX_VNUM];
+static int g_itemHeroic[MAX_VNUM];
+static int g_itemLevel[MAX_VNUM];
+static int g_itemClass[MAX_VNUM];
+static int g_itemPrice[MAX_VNUM];
+static int g_itemData[MAX_VNUM][5];
+static int g_itemBuff[MAX_VNUM][5][5];
+static int g_itemBuffCount[MAX_VNUM];
 static int g_bagVnum[BAG_SLOTS];
 static int g_bagUpgrade[BAG_SLOTS];
 static int g_bagRare[BAG_SLOTS];
 static int g_shellCount[BAG_SLOTS];
+static int g_shellLevel[BAG_SLOTS][8];
 static int g_shellType[BAG_SLOTS][8];
 static int g_shellValue[BAG_SLOTS][8];
 static int g_inspectSlot = -1;
 static int g_loaded;
+static int g_infoSlot = -1;
+static int g_infoVnum;
+static int g_infoRare;
+static int g_infoUpgrade;
+static int g_infoLevel;
+static int g_infoArmor;
+static int g_infoShellRarity;
+static int g_infoStat[5];
 
 typedef struct IconCache
 {
@@ -119,7 +135,7 @@ static void LoadItems(void)
 {
     char path[MAX_PATH];
     FILE *f;
-    char line[512];
+    char line[1024];
     int vnum = -1;
     int key = -1;
     DataPath(path, sizeof(path), "gtd\\Item.dat");
@@ -132,6 +148,13 @@ static void LoadItems(void)
     memset(g_itemIcon, 0xFF, sizeof(g_itemIcon));
     memset(g_itemNameAt, 0, sizeof(g_itemNameAt));
     memset(g_itemType, 0xFF, sizeof(g_itemType));
+    memset(g_itemHeroic, 0, sizeof(g_itemHeroic));
+    memset(g_itemLevel, 0, sizeof(g_itemLevel));
+    memset(g_itemClass, 0, sizeof(g_itemClass));
+    memset(g_itemPrice, 0, sizeof(g_itemPrice));
+    memset(g_itemData, 0, sizeof(g_itemData));
+    memset(g_itemBuff, 0, sizeof(g_itemBuff));
+    memset(g_itemBuffCount, 0, sizeof(g_itemBuffCount));
     while (fgets(line, sizeof(line), f))
     {
         char *p = line;
@@ -139,8 +162,14 @@ static void LoadItems(void)
         if (strncmp(p, "VNUM", 4) == 0)
         {
             char *a = strchr(p, '\t');
+            char *b;
             vnum = a ? atoi(a + 1) : -1;
             key = -1;
+            if (vnum > 0 && vnum < MAX_VNUM && a)
+            {
+                b = strchr(a + 1, '\t');
+                if (b) g_itemPrice[vnum] = atoi(b + 1);
+            }
         }
         else if (vnum > 0 && vnum < MAX_VNUM && strncmp(p, "NAME", 4) == 0)
         {
@@ -150,23 +179,77 @@ static void LoadItems(void)
         }
         else if (vnum > 0 && vnum < MAX_VNUM && strncmp(p, "INDEX", 5) == 0)
         {
-            /* INDEX fields: type, subtype, pocket, class, icon, flags. */
-            int field = 0;
+            /* INDEX：口袋、類別、部位、裝備類型、圖示。類別 0 武器、1 防具。 */
+            char *fields[8];
+            int n = 0;
             char *cur = p;
-            while (*cur && field < 6)
+            while (n < 8)
+            {
+                char *tab = strchr(cur, '\t');
+                if (!tab) break;
+                cur = tab + 1;
+                fields[n++] = cur;
+            }
+            if (n >= 2) g_itemType[vnum] = atoi(fields[1]);
+            if (n >= 5) g_itemIcon[vnum] = atoi(fields[4]);
+            if (key > 0) g_itemNameAt[vnum] = key;
+        }
+        else if (vnum > 0 && vnum < MAX_VNUM && strncmp(p, "TYPE", 4) == 0)
+        {
+            char *a = strchr(p, '\t');
+            char *b = a ? strchr(a + 1, '\t') : NULL;
+            if (b) g_itemClass[vnum] = atoi(b + 1);
+        }
+        else if (vnum > 0 && vnum < MAX_VNUM && strncmp(p, "FLAG", 4) == 0)
+        {
+            /* FLAG 第 22 欄是英雄裝備，情報窗會改顯示必要 AwLevel。 */
+            char *cur = p;
+            int field = 0;
+            while (field < 21)
             {
                 char *tab = strchr(cur, '\t');
                 if (!tab) break;
                 cur = tab + 1;
                 field++;
             }
-            if (field >= 6) g_itemIcon[vnum] = atoi(cur);
-            /* INDEX 第一欄是物品類型：0 武器、1 防具。 */
+            if (field >= 21) g_itemHeroic[vnum] = atoi(cur) == 1;
+        }
+        else if (vnum > 0 && vnum < MAX_VNUM && strncmp(p, "DATA", 4) == 0)
+        {
+            char *cur = p;
+            int field = 0;
+            while (field < 6)
             {
-                char *typeAt = strchr(p, '\t');
-                if (typeAt) g_itemType[vnum] = atoi(typeAt + 1);
+                char *tab = strchr(cur, '\t');
+                if (!tab) break;
+                cur = tab + 1;
+                if (field == 0) g_itemLevel[vnum] = atoi(cur);
+                else g_itemData[vnum][field - 1] = atoi(cur);
+                field++;
             }
-            if (key > 0) g_itemNameAt[vnum] = key;
+        }
+        else if (vnum > 0 && vnum < MAX_VNUM && strncmp(p, "BUFF", 4) == 0)
+        {
+            char *cur = p;
+            int field = 0;
+            int values[25];
+            int i;
+            memset(values, 0, sizeof(values));
+            while (field < 25)
+            {
+                char *tab = strchr(cur, '\t');
+                if (!tab) break;
+                cur = tab + 1;
+                values[field++] = atoi(cur);
+            }
+            g_itemBuffCount[vnum] = 0;
+            for (i = 0; i < 5; i++)
+            {
+                int type = values[i * 5];
+                if (type == 0 || type == 255) continue;
+                memcpy(g_itemBuff[vnum][g_itemBuffCount[vnum]], values + i * 5, sizeof(int) * 5);
+                g_itemBuffCount[vnum]++;
+            }
         }
     }
     fclose(f);
@@ -215,10 +298,96 @@ int NsItemType(int vnum)
     return g_itemType[vnum];
 }
 
+int NsItemHeroic(int vnum)
+{
+    if (vnum <= 0 || vnum >= MAX_VNUM) return 0;
+    return g_itemHeroic[vnum];
+}
+
+int NsItemNeedLevel(int vnum)
+{
+    if (vnum <= 0 || vnum >= MAX_VNUM) return 0;
+    return g_itemLevel[vnum];
+}
+
+int NsItemClass(int vnum)
+{
+    if (vnum <= 0 || vnum >= MAX_VNUM) return 0;
+    return g_itemClass[vnum];
+}
+
+int NsItemPrice(int vnum)
+{
+    if (vnum <= 0 || vnum >= MAX_VNUM) return 0;
+    return g_itemPrice[vnum];
+}
+
+void NsItemWeaponBase(int vnum, int *dmgMin, int *dmgMax, int *hit, int *critChance, int *critDamage)
+{
+    if (dmgMin) *dmgMin = 0;
+    if (dmgMax) *dmgMax = 0;
+    if (hit) *hit = 0;
+    if (critChance) *critChance = 0;
+    if (critDamage) *critDamage = 0;
+    if (vnum <= 0 || vnum >= MAX_VNUM) return;
+    if (dmgMin) *dmgMin = g_itemData[vnum][0];
+    if (dmgMax) *dmgMax = g_itemData[vnum][1];
+    if (hit) *hit = g_itemData[vnum][2];
+    if (critChance) *critChance = g_itemData[vnum][3];
+    if (critDamage) *critDamage = g_itemData[vnum][4];
+}
+
+void NsItemArmorBase(int vnum, int *closeDef, int *distDef, int *magicDef, int *dodge)
+{
+    if (closeDef) *closeDef = 0;
+    if (distDef) *distDef = 0;
+    if (magicDef) *magicDef = 0;
+    if (dodge) *dodge = 0;
+    if (vnum <= 0 || vnum >= MAX_VNUM) return;
+    if (closeDef) *closeDef = g_itemData[vnum][0];
+    if (distDef) *distDef = g_itemData[vnum][1];
+    if (magicDef) *magicDef = g_itemData[vnum][2];
+    if (dodge) *dodge = g_itemData[vnum][3];
+}
+
+int NsItemBuffCount(int vnum)
+{
+    if (vnum <= 0 || vnum >= MAX_VNUM) return 0;
+    return g_itemBuffCount[vnum];
+}
+
+int NsItemBuffField(int vnum, int index, int field)
+{
+    if (vnum <= 0 || vnum >= MAX_VNUM || index < 0 || index >= g_itemBuffCount[vnum]) return 0;
+    if (field < 0 || field > 4) return 0;
+    return g_itemBuff[vnum][index][field];
+}
+
+int NsGearInfoReady(int slot)
+{
+    return slot >= 0 && slot == g_infoSlot && g_infoVnum > 0 && g_infoVnum == g_bagVnum[slot];
+}
+
+void NsGearInfoStats(int slot, int *rare, int *upgrade, int *level, int *shellRarity,
+    int *a, int *b, int *c, int *d, int *e)
+{
+    if (!NsGearInfoReady(slot)) return;
+    if (rare) *rare = g_infoRare;
+    if (upgrade) *upgrade = g_infoUpgrade;
+    if (level) *level = g_infoLevel;
+    if (shellRarity) *shellRarity = g_infoShellRarity;
+    if (a) *a = g_infoStat[0];
+    if (b) *b = g_infoStat[1];
+    if (c) *c = g_infoStat[2];
+    if (d) *d = g_infoStat[3];
+    if (e) *e = g_infoStat[4];
+}
+
 static void ClearShells(int slot)
 {
     if (slot < 0 || slot >= BAG_SLOTS) return;
     g_shellCount[slot] = 0;
+    memset(g_shellLevel[slot], 0, sizeof(g_shellLevel[slot]));
     memset(g_shellType[slot], 0, sizeof(g_shellType[slot]));
     memset(g_shellValue[slot], 0, sizeof(g_shellValue[slot]));
 }
@@ -479,10 +648,39 @@ void NsItemsObserveEInfo(const char *packet)
     {
         int level = 0, shellType = 0, value = 0;
         if (sscanf(tok[countAt + 1 + i], "%d.%d.%d", &level, &shellType, &value) < 3) continue;
-        (void)level;
+        g_shellLevel[slot][g_shellCount[slot]] = level;
         g_shellType[slot][g_shellCount[slot]] = shellType;
         g_shellValue[slot][g_shellCount[slot]] = value;
         g_shellCount[slot]++;
+    }
+    /* 情報窗要的是實例加成後的數值，Item.dat 基礎值對不上。 */
+    if (n > (armor ? 13 : 16))
+    {
+        g_infoSlot = slot;
+        g_infoVnum = atoi(tok[2]);
+        g_infoRare = atoi(tok[3]);
+        g_infoUpgrade = atoi(tok[4]);
+        g_infoLevel = atoi(tok[6]);
+        g_infoArmor = armor;
+        if (armor)
+        {
+            g_infoStat[0] = atoi(tok[7]);
+            g_infoStat[1] = atoi(tok[8]);
+            g_infoStat[2] = atoi(tok[9]);
+            g_infoStat[3] = atoi(tok[10]);
+            g_infoStat[4] = 0;
+            g_infoShellRarity = atoi(tok[13]);
+        }
+        else
+        {
+            g_infoStat[0] = atoi(tok[7]);
+            g_infoStat[1] = atoi(tok[8]);
+            g_infoStat[2] = atoi(tok[9]);
+            g_infoStat[3] = atoi(tok[10]);
+            g_infoStat[4] = atoi(tok[11]);
+            g_infoShellRarity = atoi(tok[16]);
+        }
+        NsGearInfoOnEInfo(g_infoVnum);
     }
     if (g_overlay) PostMessage(g_overlay, WM_NSGEAR, 0, 0);
 }

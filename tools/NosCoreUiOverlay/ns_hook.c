@@ -100,6 +100,7 @@ static int WINAPI HookRecv(SOCKET s, char *buf, int len, int flags)
         NoteWorldSocket(s);
         LeaveCriticalSection(&g_lock);
         ObserveServerBytes(buf, n);
+        n = NsStripSilentEInfo(buf, n);
     }
     return n;
 }
@@ -114,6 +115,7 @@ static int WINAPI HookWSARecv(SOCKET s, LPWSABUF bufs, DWORD count, LPDWORD recv
         NoteWorldSocket(s);
         LeaveCriticalSection(&g_lock);
         ObserveServerBytes(bufs[0].buf, (int)*recvd);
+        *recvd = (DWORD)NsStripSilentEInfo(bufs[0].buf, (int)*recvd);
     }
     else if (r != 0 && IsWorld(s) && overlapped)
     {

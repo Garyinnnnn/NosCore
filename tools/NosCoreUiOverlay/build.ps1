@@ -17,6 +17,7 @@ $sources = @(
     "ns_overlay.c",
     "ns_hud.c",
     "ns_items.c",
+    "ns_gearinfo.c",
     "ns_bagpick.c",
     "ns_text.c"
 ) | ForEach-Object { "`"$here\$_`"" }

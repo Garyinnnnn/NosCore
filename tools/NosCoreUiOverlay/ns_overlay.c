@@ -2,13 +2,13 @@
 
 static RECT GearPickRect(void)
 {
-    RECT rc = { WIN_W - 116, 6, WIN_W - 36, 28 };
+    RECT rc = { WIN_LEFT - 116, 6, WIN_LEFT - 36, 28 };
     return rc;
 }
 
 static RECT BagPickRect(void)
 {
-    RECT rc = { WIN_W - 214, 6, WIN_W - 122, 28 };
+    RECT rc = { WIN_LEFT - 214, 6, WIN_LEFT - 122, 28 };
     return rc;
 }
 
@@ -17,7 +17,7 @@ static RECT BagPickRect(void)
 static RECT GearMenuRect(void)
 {
     /* Seven rows plus a pager bar. The old 250px menu let the pager cover the last row. */
-    RECT rc = { 250, 32, WIN_W - 12, 292 };
+    RECT rc = { 250, 32, WIN_LEFT - 12, 292 };
     return rc;
 }
 
@@ -68,7 +68,7 @@ static void DrawGearDetail(HDC dc)
     char name[96];
     char shells[160];
     char line[240];
-    RECT rc = { 168, 6, WIN_W - 222, 28 };
+    RECT rc = { 168, 6, WIN_LEFT - 222, 28 };
     if (index < 0 || index >= g_gearCount)
     {
         index = -1;
@@ -77,7 +77,7 @@ static void DrawGearDetail(HDC dc)
     }
     if (index < 0) 
     {
-        RECT gr = { 200, 6, WIN_W - 222, 28 };
+        RECT gr = { 200, 6, WIN_LEFT - 222, 28 };
         DrawServerText(dc, g_gear, &gr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         return;
     }
@@ -334,6 +334,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         /* 底層不再先擦成背景色，避免浮動選單與頁面互相閃爍。 */
         return 1;
     case WM_NSGEAR:
+        NsGearInfoEnsure();
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     case WM_NSUI:
@@ -349,6 +350,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         else
         {
             ShowWindow(hwnd, SW_SHOW);
+            NsGearInfoEnsure();
             InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
@@ -539,7 +541,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             DrawUtf8(dc, "以下為這件裝備目前的盾效，編號對應鎖定目標。", &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             for (i = 0; i < g_count; i++)
             {
-                char line[160];
+                char line[200];
                 RECT rr = ShieldRowRect(i);
                 RECT markRc = { rr.left + 8, rr.top, rr.left + 130, rr.bottom };
                 RECT textRc = { rr.left + 132, rr.top, rr.right - 8, rr.bottom };
@@ -560,11 +562,21 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     mark = "[已選取]";
                     fill = RGB(72, 56, 28);
                 }
-                sprintf(line, "%d.  %s  %s  %d", i + 1, LevelText(g_levels[i]), g_names[i], g_values[i]);
-                DrawButton(dc, rr, "", fill);
-                SetTextColor(dc, g_locked == i + 1 ? RGB(140, 230, 160) : RGB(230, 230, 230));
-                if (mark[0]) DrawUtf8(dc, mark, &markRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                DrawCp(dc, 950, line, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                {
+                    char shellName[96];
+                    char formatted[160];
+                    int type;
+                    Big5ToUtf8(g_names[i], shellName, sizeof(shellName));
+                    type = NsShellTypeForName(shellName);
+                    NsFormatShellLine(NsItemType(NsBagVnum(g_selectedSlot)) == 1, g_levels[i], type,
+                        shellName, g_values[i], formatted, sizeof(formatted));
+                    sprintf(line, "%d.  %s", i + 1, formatted);
+                    DrawButton(dc, rr, "", fill);
+                    SetTextColor(dc, g_locked == i + 1 ? RGB(140, 230, 160) : NsShellLineColor(g_levels[i], shellName));
+                    if (mark[0]) DrawUtf8(dc, mark, &markRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    DrawUtf8(dc, line, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                }
+                continue;
             }
             if (g_locked == 0)
                 DrawButton(dc, ConfirmRect(), "確認鎖定", g_pick > 0 ? RGB(96, 64, 24) : RGB(48, 48, 48));
@@ -594,6 +606,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             DrawButton(dc, CancelRect(), "取消", RGB(64, 40, 40));
         }
         DrawStatus(dc);
+        NsDrawGearInfo(dc);
         DrawGearMenu(dc);
         DrawResult(dc);
         if (dc == memDc)
@@ -845,6 +858,17 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_MOUSEWHEEL:
+    {
+        POINT pt;
+        pt.x = (short)LOWORD(lp);
+        pt.y = (short)HIWORD(lp);
+        ScreenToClient(hwnd, &pt);
+        if (NsGearInfoWheel(pt.x, GET_WHEEL_DELTA_WPARAM(wp)))
+        {
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+    }
         if (g_editRow >= 0 && g_tab >= 0 && g_tab <= 4 && !IsResultMode())
         {
             int delta = GET_WHEEL_DELTA_WPARAM(wp);

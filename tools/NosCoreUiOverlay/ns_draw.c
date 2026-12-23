@@ -88,6 +88,7 @@ RECT TabRect(int index)
 RECT CloseRect(void)
 {
     RECT rc = { WIN_W - 28, 6, WIN_W - 8, 26 };
+    /* 關閉鈕留在加寬後的外框右上，左欄按鈕仍以 WIN_LEFT 定位。 */
     return rc;
 }
 
@@ -211,7 +212,7 @@ RECT ClearPageRect(void)
 RECT PickerMenuRect(void)
 {
     RECT anchor = PageDropRect(g_editRow < 0 ? 0 : g_editRow);
-    RECT client = { 0, 0, WIN_W, WIN_H };
+    RECT client = { 0, 0, WIN_LEFT, WIN_H };
     return NsCalcDropdownRect(anchor, client, PICKER_W, PICKER_H, PICKER_BOTTOM_BAR);
 }
 

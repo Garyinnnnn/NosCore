@@ -13,8 +13,10 @@
 #define MAX_ROWS 10
 #define MAX_GEAR 64
 #define WORLD_PORT 1337
-#define WIN_W 700
-#define WIN_H 530
+#define WIN_LEFT 700
+#define WIN_PANEL 292
+#define WIN_W (WIN_LEFT + WIN_PANEL)
+#define WIN_H 560
 #define TAB_SHIELD 5
 #define TAB_RARELOCK 6
 #define TAB_COUNT 7
@@ -204,7 +206,28 @@ int NsBagVnum(int slot);
 int NsBagUpgrade(int slot);
 int NsBagRare(int slot);
 int NsItemType(int vnum);
+int NsItemHeroic(int vnum);
+int NsItemNeedLevel(int vnum);
+int NsItemClass(int vnum);
+int NsItemPrice(int vnum);
+void NsItemWeaponBase(int vnum, int *dmgMin, int *dmgMax, int *hit, int *critChance, int *critDamage);
+void NsItemArmorBase(int vnum, int *closeDef, int *distDef, int *magicDef, int *dodge);
+int NsItemBuffCount(int vnum);
+int NsItemBuffField(int vnum, int index, int field);
+void NsItemBuffLine(int vnum, int index, char *out, int cap);
+int NsGearInfoReady(int slot);
+void NsGearInfoStats(int slot, int *rare, int *upgrade, int *level, int *shellRarity,
+    int *a, int *b, int *c, int *d, int *e);
 void NsItemsObserveEInfo(const char *packet);
+void NsGearInfoEnsure(void);
+void NsGearInfoOnEInfo(int vnum);
+int NsStripSilentEInfo(char *buf, int len);
+void NsDrawGearInfo(HDC dc);
+int NsGearInfoWheel(int x, int delta);
+void NsGearInfoNoteSelection(void);
+COLORREF NsShellLineColor(int level, const char *name);
+void NsFormatShellLine(int armor, int level, int type, const char *name, int value, char *out, int cap);
+int NsShellTypeForName(const char *name);
 void NsItemsNoteInspect(int pocketType, int slot);
 void NsGearShellSummary(int slot, int shells, char *out, int cap);
 void NsGearShellDetail(int slot, int shells, char *out, int cap);
