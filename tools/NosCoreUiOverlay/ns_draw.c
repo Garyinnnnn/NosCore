@@ -157,13 +157,14 @@ RECT ShieldRowRect(int index)
 
 RECT ConfirmRect(void)
 {
-    RECT rc = { 16, 456, 150, 484 };
+    /* 盾鎖按鈕上移，讓停機狀態列畫在按鈕下方，避免兩層字疊在一起。 */
+    RECT rc = { 16, 396, 150, 424 };
     return rc;
 }
 
 RECT UnlockRect(void)
 {
-    RECT rc = { 160, 456, 294, 484 };
+    RECT rc = { 160, 396, 294, 424 };
     return rc;
 }
 

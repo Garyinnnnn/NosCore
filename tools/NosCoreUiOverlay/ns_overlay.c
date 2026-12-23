@@ -224,7 +224,7 @@ static void DrawStatus(HDC dc)
 {
     char line[240];
     char items[180];
-    RECT rc = { 12, 462, 680, 486 };
+    RECT rc = { 12, 436, WIN_LEFT - 16, 460 };
     if (!IsStoppedMode() && strcmp(g_stopReason, "-") == 0) return;
     if (!g_stopReason[0] || strcmp(g_stopReason, "-") == 0) return;
     FormatConsumed(items, sizeof(items));
@@ -233,7 +233,7 @@ static void DrawStatus(HDC dc)
     else
         sprintf(line, "已沖 %d 次｜金幣 %d｜%s｜原因 %s", g_attempts, g_goldSpent, items, g_stopReason);
     SetTextColor(dc, g_skin.border_gold);
-    DrawUtf8(dc, line, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawUtf8(dc, line, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 }
 
 static void DrawResult(HDC dc)
@@ -593,13 +593,13 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 (g_canStart && !g_gearStale) ? RGB(120, 84, 28) : RGB(48, 48, 48));
             if (g_pickHint[0] || g_gearStale)
             {
-                RECT hint = { 12, 436, 400, 456 };
+                RECT hint = { 12, 464, WIN_LEFT - 16, 486 };
                 SetTextColor(dc, g_skin.danger_hover);
                 DrawUtf8(dc, g_gearStale ? "裝備已移動，請重新選裝" : g_pickHint, &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
             else if (!g_canStart && g_blockReason[0] && strcmp(g_blockReason, "-") != 0)
             {
-                RECT hint = { 12, 436, 400, 456 };
+                RECT hint = { 12, 464, WIN_LEFT - 16, 486 };
                 SetTextColor(dc, g_skin.danger_hover);
                 DrawServerText(dc, g_blockReason, &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
