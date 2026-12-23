@@ -558,8 +558,9 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         [TestMethod]
         public async Task ALegendaryAmuletChainStopsAtTheRoundCap()
         {
-            await new Spec("With MinRare=8 a Legendary Awakening Amulet chain stops after the 200-round cap when rare 8 is never rolled")
+            await new Spec("With MinRare=8 a Legendary Awakening Amulet chain stops after the configured round cap when rare 8 is never rolled")
                 .Given(MinRareOnNpcUpgradeIs_, (byte)8)
+                .And(MaxAutoRarifyRoundsIs_, 200)
                 .And(LegendaryRefillIsEnabled)
                 .And(ChampionWearableAtRarity_, (sbyte)0)
                 .And(LegendaryAmuletWith_UsesIsWorn_, 3)
@@ -570,6 +571,7 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
                 .Then(WearableRarityShouldBe_, (sbyte)1)
                 .And(GoldShouldBe_, 100_000L)
                 .And(CellonRemainingShouldBe_, (short)1_000)
+                .And(TheStopReasonShouldBe_, "MaxAttempts")
                 .And(ExactlyOneShopEndShouldBeReturned)
                 .ExecuteAsync();
         }
@@ -978,6 +980,34 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
+        public async Task AConfiguredRoundCapStopsTheChainWithMaxAttempts()
+        {
+            await new Spec("A configured round cap stops an unmet page and reports MaxAttempts")
+                .Given(MaxAutoRarifyRoundsIs_, 2)
+                .And(OverlayTargetRareIs_, (sbyte)8)
+                .And(TheFirstPageRequiresWeaponDamage)
+                .And(TheGearAlreadyHas_, (byte)3, (byte)1, 9)
+                .And(ChampionWearableAtRarity_, (sbyte)8)
+                .And(LegendaryAmuletWith_UsesIsWorn_, 5)
+                .And(CellonInInventoryNoScroll)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollsAre_, new[] { 0.95, 0.95 })
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(GoldShouldBe_, 99_000L)
+                .And(TheStopReasonShouldBe_, "MaxAttempts")
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public void AMissingOrOversizedRoundCapIsClamped()
+        {
+            Assert.AreEqual(2000, NosCore.Core.Configuration.WorldConfiguration.ClampAutoRarifyRounds(0));
+            Assert.AreEqual(2000, NosCore.Core.Configuration.WorldConfiguration.ClampAutoRarifyRounds(-4));
+            Assert.AreEqual(10000, NosCore.Core.Configuration.WorldConfiguration.ClampAutoRarifyRounds(25000));
+            Assert.AreEqual(3500, NosCore.Core.Configuration.WorldConfiguration.ClampAutoRarifyRounds(3500));
+        }
+
+        [TestMethod]
         public async Task RareLockDoesNotStopAnUnmetPageAtTheTargetRare()
         {
             await new Spec("Rare lock with an unmet page keeps rerolling shells after the target rare")
@@ -1335,6 +1365,8 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         private const int FreshAmuletUses = 5;
 
         private void MinRareOnNpcUpgradeIs_(byte floor) => World.WorldConfiguration.Value.MinRareOnNpcUpgrade = floor;
+
+        private void MaxAutoRarifyRoundsIs_(int rounds) => World.WorldConfiguration.Value.MaxAutoRarifyRounds = rounds;
 
         private void OverlayTargetRareIs_(sbyte rare)
         {

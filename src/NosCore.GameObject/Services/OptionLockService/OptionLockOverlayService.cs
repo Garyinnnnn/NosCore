@@ -368,7 +368,10 @@ public sealed class OptionLockOverlayService(
 
     private async Task ResumeAsync(ClientSession session)
     {
-        if (!session.PausedForConfirm)
+        var resumeAfterCap = session.OverlayMode == "stopped"
+            && session.AutoBet.Run.StopReason == "MaxAttempts"
+            && session.PendingRarify is not null;
+        if (!session.PausedForConfirm && !resumeAfterCap)
         {
             await Fail(session, "沒有等待確認的結果。");
             return;
@@ -594,6 +597,7 @@ public sealed class OptionLockOverlayService(
         packet.Attempts = show ? run.SegmentAttempts : 0;
         packet.GoldSpent = show ? (int)Math.Clamp(run.SegmentGold, 0, int.MaxValue) : 0;
         packet.Consumed = show ? run.ConsumedText() : "-";
+        packet.TotalAttempts = show ? run.Attempts : 0;
         return packet;
     }
 
@@ -613,6 +617,7 @@ public sealed class OptionLockOverlayService(
         Attempts = 0,
         GoldSpent = 0,
         Consumed = "-",
+        TotalAttempts = 0,
     };
 
     private static string HitKind(bool pageHit, bool rareHit) =>

@@ -263,6 +263,7 @@ void ParseNsui(const char *text)
     strncpy(g_consumed, n > 21 ? tok[21] : "-", sizeof(g_consumed) - 1);
     g_consumed[sizeof(g_consumed) - 1] = 0;
     CaretToText(g_consumed);
+    g_totalAttempts = n > 22 ? atoi(tok[22]) : g_attempts;
     LeaveCriticalSection(&g_lock);
     if (g_overlay) PostMessage(g_overlay, WM_NSUI, 1, 0);
 }

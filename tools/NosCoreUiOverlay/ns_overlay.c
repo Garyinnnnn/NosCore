@@ -88,7 +88,10 @@ static void DrawStatus(HDC dc)
     if (!IsStoppedMode() && strcmp(g_stopReason, "-") == 0) return;
     if (!g_stopReason[0] || strcmp(g_stopReason, "-") == 0) return;
     FormatConsumed(items, sizeof(items));
-    sprintf(line, "已沖 %d 次｜金幣 %d｜%s｜原因 %s", g_attempts, g_goldSpent, items, g_stopReason);
+    if (g_totalAttempts > g_attempts)
+        sprintf(line, "已沖 %d 次｜累計 %d 次｜金幣 %d｜%s｜原因 %s", g_attempts, g_totalAttempts, g_goldSpent, items, g_stopReason);
+    else
+        sprintf(line, "已沖 %d 次｜金幣 %d｜%s｜原因 %s", g_attempts, g_goldSpent, items, g_stopReason);
     SetTextColor(dc, g_skin.border_gold);
     DrawUtf8(dc, line, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 }
@@ -429,7 +432,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (!IsResultMode())
         {
-            DrawButton(dc, StartRect(), "開始強化", RGB(120, 84, 28));
+            DrawButton(dc, StartRect(), IsStoppedMode() && strcmp(g_stopReason, "MaxAttempts") == 0 ? "繼續沖" : "開始強化", RGB(120, 84, 28));
             DrawButton(dc, CancelRect(), "取消", RGB(64, 40, 40));
         }
         DrawStatus(dc);
@@ -598,7 +601,11 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
             }
         }
-        if (Hit(StartRect(), x, y)) SendUi("start", 0);
+        if (Hit(StartRect(), x, y))
+        {
+            if (IsStoppedMode() && strcmp(g_stopReason, "MaxAttempts") == 0) SendUi("resume", 0);
+            else SendUi("start", 0);
+        }
         return 0;
     }
     case WM_RBUTTONDOWN:

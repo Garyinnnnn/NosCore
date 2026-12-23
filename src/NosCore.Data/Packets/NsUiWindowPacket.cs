@@ -81,5 +81,9 @@ namespace NosCore.Data.Packets
         // vnum:amount,vnum:amount for this segment. "-" when nothing was spent.
         [PacketIndex(20, IsOptional = true, EscapeSpaces = true)]
         public string? Consumed { get; set; }
+
+        // Cumulative attempts across resume segments. Index 18 stays the current segment.
+        [PacketIndex(21, IsOptional = true)]
+        public int TotalAttempts { get; set; }
     }
 }

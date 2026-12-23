@@ -148,6 +148,21 @@ namespace NosCore.Core.Configuration
         [Range(0, 8)]
         public byte MinRareOnNpcUpgrade { get; set; }
 
+        // One auto-rarify click stops after this many rounds. 0 or negative falls back to 2000; values above 10000 are clamped.
+        public int MaxAutoRarifyRounds { get; set; } = 2000;
+
+        public int ClampedMaxAutoRarifyRounds() => ClampAutoRarifyRounds(MaxAutoRarifyRounds);
+
+        public static int ClampAutoRarifyRounds(int rounds)
+        {
+            if (rounds <= 0)
+            {
+                return 2000;
+            }
+
+            return rounds > 10000 ? 10000 : rounds;
+        }
+
         // SP 石完美度目標值：嵌一次石會連續嵌，直至完美度達到此值（或材料／金幣不足、到上限）先停。
         // 0＝關閉（官服，一擊一次）；實際目標會封頂於 SpPerfectionMax。
         [Range(0, 100)]

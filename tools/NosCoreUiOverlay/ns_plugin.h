@@ -54,6 +54,7 @@ typedef struct OverlayModel
     int attempts;
     int goldSpent;
     char consumed[160];
+    int totalAttempts;
 } OverlayModel;
 
 extern OverlayModel g_model;
@@ -129,6 +130,7 @@ extern int g_offY;
 #define g_attempts g_model.attempts
 #define g_goldSpent g_model.goldSpent
 #define g_consumed g_model.consumed
+#define g_totalAttempts g_model.totalAttempts
 
 void NsLogInit(HINSTANCE inst);
 void Log(const char *msg);

@@ -104,8 +104,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
 
     protected abstract bool IsProtected { get; }
 
-    // 單次請求最多連衝幾輪，避免下限無法達到（例如全靠護符保底）時無限迴圈。
-    private const int MaxChainRounds = 200;
+    // world.yml MaxAutoRarifyRounds, clamped to 1..10000. Missing or non-positive values use 2000.
 
     // world.yml MinRareOnNpcUpgrade：衝裝下限（目標 rare）。0＝關閉（官服，一擊一輪）。
     // 只有勇者裝搭配可達 R8 的護符（傳奇覺醒 4261、勇者護符、或背包內勇者升稀護符）才可衝到 R8；
@@ -137,8 +136,9 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         var packets = new List<IPacket>(await base.ExecuteAsync(session, packet));
         RecordSpend(session, before);
         var rounds = session.AutoBet.Run.Recording && SpendHappened(session, before) ? 1 : CompletedRound(tracker) ? 1 : 0;
+        var maxRounds = worldConfiguration.Value.ClampedMaxAutoRarifyRounds();
         string? stop = null;
-        for (var round = 1; round < MaxChainRounds; round++)
+        for (var round = 1; round < maxRounds; round++)
         {
             stop = ChainStop(session, packet, startedWithAmulet, tracker);
             if (stop is not null)
@@ -154,7 +154,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             rounds++;
         }
 
-        if (stop is null && rounds >= MaxChainRounds
+        if (stop is null && rounds >= maxRounds
             && ChainStop(session, packet, startedWithAmulet, tracker) is null)
         {
             stop = "MaxAttempts";
