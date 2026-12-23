@@ -114,7 +114,7 @@ int NsSelectGearSlot(int slot)
     g_gearStale = 0;
     SetHint("");
     g_bagPick = 0;
-    g_swallowUp = 0;
+    /* 放開滑鼠仍要吞掉。這裡清掉的話，遊戲會再送一次 eqinfo 或 wear。 */
     SendUiPick(slot);
     NsGearFocusSlot(slot);
     NotifyOverlay();

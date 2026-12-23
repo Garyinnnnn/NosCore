@@ -122,6 +122,19 @@ static int WINAPI HookWSARecv(SOCKET s, LPWSABUF bufs, DWORD count, LPDWORD recv
     return r;
 }
 
+/* 遊戲以 send 回傳值判斷是否送完。改寫後長度若變短，客戶端會把原密文尾巴再送一次，伺服器就會判定 keepalive 錯亂。 */
+static int SendWorldBytes(SOCKET s, const char *buf, int len, int flags)
+{
+    int sent = 0;
+    while (sent < len)
+    {
+        int n = g_send(s, buf + sent, len - sent, flags);
+        if (n <= 0) return n == 0 ? sent : n;
+        sent += n;
+    }
+    return sent;
+}
+
 static int WINAPI HookSend(SOCKET s, const char *buf, int len, int flags)
 {
     unsigned char rewritten[4096];
@@ -144,11 +157,12 @@ static int WINAPI HookSend(SOCKET s, const char *buf, int len, int flags)
 
     {
         char packets[8][512];
-        char line[180];
+        char line[220];
         int count = DecodeClientPackets((const unsigned char *)buf, len, g_sessionId, packets, 8);
-        if (count > 0 && g_loggedPackets < 40)
+        if (count > 0 && g_loggedPackets < 400)
         {
-            sprintf(line, "client packet %s", packets[0]);
+            _snprintf(line, sizeof(line), "client packet %s", packets[0]);
+            line[sizeof(line) - 1] = 0;
             Log(line);
             g_loggedPackets++;
         }
@@ -157,9 +171,10 @@ static int WINAPI HookSend(SOCKET s, const char *buf, int len, int flags)
             int pi;
             for (pi = 0; pi < count; pi++) NsBagPickObserveClient(packets[pi]);
         }
-        else if (count <= 0 && g_loggedPackets < 40)
+        else if (count <= 0 && g_loggedPackets < 400)
         {
-            sprintf(line, "client decode failed len=%d", len);
+            _snprintf(line, sizeof(line), "client decode failed len=%d", len);
+            line[sizeof(line) - 1] = 0;
             Log(line);
             g_loggedPackets++;
         }
@@ -176,11 +191,17 @@ static int WINAPI HookSend(SOCKET s, const char *buf, int len, int flags)
         }
         if (rewrittenLen > 0)
         {
-            result = g_send(s, (const char *)rewritten, rewrittenLen, flags);
+            char line[120];
+            result = SendWorldBytes(s, (const char *)rewritten, rewrittenLen, flags);
+            _snprintf(line, sizeof(line), "bag pick replace orig=%d out=%d sent=%d slot=%d keep=%u inj=%d",
+                len, rewrittenLen, result, pickedSlot, (unsigned)g_keepAlive, g_injected);
+            line[sizeof(line) - 1] = 0;
+            Log(line);
             /* 先讓被替換的原序號到達伺服器，再注入選裝。 */
-            if (pickedSlot >= 0) NsSelectGearSlot(pickedSlot);
+            if (result == rewrittenLen && pickedSlot >= 0) NsSelectGearSlot(pickedSlot);
             LeaveCriticalSection(&g_lock);
-            return result;
+            /* 回報遊戲原本的長度，避免它重送被吞掉的密文尾巴。 */
+            return result == rewrittenLen ? len : result;
         }
     }
 
@@ -194,9 +215,10 @@ static int WINAPI HookSend(SOCKET s, const char *buf, int len, int flags)
             LeaveCriticalSection(&g_lock);
             return result;
         }
-        result = g_send(s, (const char *)rewritten, rewrittenLen, flags);
+        result = SendWorldBytes(s, (const char *)rewritten, rewrittenLen, flags);
         LeaveCriticalSection(&g_lock);
-        return result;
+        /* 序號位數變長時改寫包會比原包長；仍回報原長度，避免客戶端重送。 */
+        return result == rewrittenLen ? len : result;
     }
 
     RememberKeepAlive((const unsigned char *)buf, len);

@@ -133,6 +133,13 @@ void SendUiText(const char *command)
     g_injected++;
     sprintf(plain, "%u %s", (unsigned)g_keepAlive, command);
     n = EncryptClientPacket(plain, g_sessionId, enc, sizeof(enc));
-    if (n > 0) g_send(s, (const char *)enc, n, 0);
+    if (n > 0)
+    {
+        char line[180];
+        g_send(s, (const char *)enc, n, 0);
+        _snprintf(line, sizeof(line), "inject keep=%u inj=%d %s", (unsigned)g_keepAlive, g_injected, command);
+        line[sizeof(line) - 1] = 0;
+        Log(line);
+    }
     LeaveCriticalSection(&g_lock);
 }
