@@ -6,17 +6,49 @@ static RECT GearPickRect(void)
     return rc;
 }
 
+#define GEAR_PAGE 7
+
 static RECT GearMenuRect(void)
 {
-    RECT rc = { 280, 32, WIN_W - 16, 250 };
+    /* Seven rows plus a pager bar. The old 250px menu let the pager cover the last row. */
+    RECT rc = { 250, 32, WIN_W - 12, 292 };
     return rc;
 }
 
 static RECT GearMenuRowRect(int visible)
 {
     RECT menu = GearMenuRect();
-    RECT rc = { menu.left + 8, menu.top + 28 + visible * 28, menu.right - 8, menu.top + 54 + visible * 28 };
+    RECT rc = { menu.left + 6, menu.top + 26 + visible * 28, menu.right - 6, menu.top + 52 + visible * 28 };
     return rc;
+}
+
+static void Big5ToUtf8(const char *src, char *out, int cap)
+{
+    wchar_t wide[128];
+    out[0] = 0;
+    if (!src) return;
+    wide[0] = 0;
+    MultiByteToWideChar(950, 0, src, -1, wide, 128);
+    WideCharToMultiByte(CP_UTF8, 0, wide, -1, out, cap, NULL, NULL);
+    out[cap - 1] = 0;
+}
+
+static void GearLine(int index, char *line, int cap)
+{
+    int slot = g_gearSlot[index];
+    int vnum = NsBagVnum(slot);
+    int upgrade = NsBagUpgrade(slot);
+    const char *raw = vnum > 0 ? NsItemName(vnum) : NULL;
+    char name[128];
+    if (raw && raw[0]) Big5ToUtf8(raw, name, sizeof(name));
+    else if (vnum > 0) sprintf(name, "#%d", vnum);
+    else Big5ToUtf8(g_gearNames[index], name, sizeof(name));
+    if (!name[0] && vnum > 0) sprintf(name, "#%d", vnum);
+    if (upgrade > 0)
+        _snprintf(line, cap, "%s R%d +%d | 盾效 %d", name, g_gearRare[index], upgrade, g_gearShells[index]);
+    else
+        _snprintf(line, cap, "%s R%d | 盾效 %d", name, g_gearRare[index], g_gearShells[index]);
+    line[cap - 1] = 0;
 }
 
 static void DrawGearMenu(HDC dc)
@@ -33,17 +65,21 @@ static void DrawGearMenu(HDC dc)
     SetTextColor(dc, g_skin.text_main);
     DrawUtf8(dc, "裝備欄", &title, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     shown = g_gearCount - g_gearOffset;
-    if (shown > 7) shown = 7;
+    if (shown > GEAR_PAGE) shown = GEAR_PAGE;
     for (i = 0; i < shown; i++)
     {
         int index = g_gearOffset + i;
         RECT row = GearMenuRowRect(i);
-        char line[140];
+        RECT text = row;
+        char line[180];
+        int vnum = NsBagVnum(g_gearSlot[index]);
         DrawPanel(dc, row, g_gearSlot[index] == g_selectedSlot ? RGB(0x29, 0x22, 0x19) : g_skin.bg_row_set,
             g_gearSlot[index] == g_selectedSlot ? g_skin.border_gold : g_skin.border_dim);
-        sprintf(line, "%s  R%d  盾效 %d", g_gearNames[index], g_gearRare[index], g_gearShells[index]);
+        NsDrawItemIcon(dc, vnum, row.left + 2, row.top + 2, 22);
+        text.left += 28;
+        GearLine(index, line, sizeof(line));
         SetTextColor(dc, g_skin.text_main);
-        DrawCp(dc, 950, line, &row, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawUtf8(dc, line, &text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
     if (g_gearCount == 0)
     {
@@ -51,7 +87,7 @@ static void DrawGearMenu(HDC dc)
         SetTextColor(dc, g_skin.text_hint);
         DrawUtf8(dc, "裝備欄沒有可強化的武器或防具", &empty, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
-    if (g_gearCount > 7)
+    if (g_gearCount > GEAR_PAGE)
     {
         RECT prev = { menu.left + 8, menu.bottom - 24, menu.left + 70, menu.bottom - 4 };
         RECT next = { menu.right - 70, menu.bottom - 24, menu.right - 8, menu.bottom - 4 };
@@ -334,7 +370,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             RECT gr = { 280, 6, WIN_W - 120, 28 };
             RECT pick = { WIN_W - 112, 6, WIN_W - 36, 28 };
             DrawUtf8(dc, "輔助強化視窗", &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            DrawCp(dc, 950, g_gear, &gr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            DrawServerText(dc, g_gear, &gr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             DrawButton(dc, pick, "裝備欄", g_gearMenu ? RGB(96, 64, 24) : RGB(48, 44, 36));
         }
         DrawButton(dc, CloseRect(), "X", RGB(72, 40, 40));
@@ -500,7 +536,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             {
                 RECT hint = { 12, 436, 400, 456 };
                 SetTextColor(dc, g_skin.danger_hover);
-                DrawUtf8(dc, g_blockReason, &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                DrawServerText(dc, g_blockReason, &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
             DrawButton(dc, CancelRect(), "取消", RGB(64, 40, 40));
         }
@@ -682,7 +718,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (g_gearMenu)
         {
             int shown = g_gearCount - g_gearOffset;
-            if (shown > 7) shown = 7;
+            if (shown > GEAR_PAGE) shown = GEAR_PAGE;
             for (i = 0; i < shown; i++)
             {
                 if (Hit(GearMenuRowRect(i), x, y))
@@ -692,13 +728,13 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     return 0;
                 }
             }
-            if (g_gearCount > 7)
+            if (g_gearCount > GEAR_PAGE)
             {
                 RECT menu = GearMenuRect();
                 RECT prev = { menu.left + 8, menu.bottom - 24, menu.left + 70, menu.bottom - 4 };
                 RECT next = { menu.right - 70, menu.bottom - 24, menu.right - 8, menu.bottom - 4 };
-                if (Hit(prev, x, y) && g_gearOffset >= 7) g_gearOffset -= 7;
-                else if (Hit(next, x, y) && g_gearOffset + 7 < g_gearCount) g_gearOffset += 7;
+                if (Hit(prev, x, y) && g_gearOffset >= GEAR_PAGE) g_gearOffset -= GEAR_PAGE;
+                else if (Hit(next, x, y) && g_gearOffset + GEAR_PAGE < g_gearCount) g_gearOffset += GEAR_PAGE;
             }
             if (!Hit(GearMenuRect(), x, y) && !Hit(GearPickRect(), x, y)) g_gearMenu = 0;
             else if (Hit(GearPickRect(), x, y)) g_gearMenu = 0;
@@ -831,6 +867,7 @@ DWORD WINAPI UiThread(LPVOID unused)
     wc.hbrBackground = (HBRUSH)GetStockObject(NULL_BRUSH);
     RegisterClassA(&wc);
     g_font = CreateFontA(16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, "Microsoft JhengHei");
+    NsItemsLoad();
     LoadOffset();
     g_editRow = -1;
     g_editValueRow = -1;

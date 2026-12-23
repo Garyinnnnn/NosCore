@@ -5,11 +5,35 @@
 #define PICKER_H 200
 #define PICKER_BOTTOM_BAR 42
 
+static void CopyDisplayable(const char *text, char *out, int cap)
+{
+    int o = 0;
+    if (!text) text = "";
+    while (*text && o + 1 < cap)
+    {
+        unsigned char ch = (unsigned char)*text++;
+        /* Drop controls. Big5 trail bytes and UTF-8 bytes stay above 0x20. */
+        if (ch < 0x20 || ch == 0x7F) continue;
+        out[o++] = (char)ch;
+    }
+    out[o] = 0;
+}
+
 void DrawCp(HDC dc, UINT cp, const char *text, RECT *rc, UINT format)
 {
     wchar_t wide[256];
-    MultiByteToWideChar(cp, 0, text, -1, wide, 256);
+    char clean[512];
+    CopyDisplayable(text, clean, sizeof(clean));
+    wide[0] = 0;
+    if (!MultiByteToWideChar(cp, 0, clean, -1, wide, 256))
+        wide[0] = 0;
     DrawTextW(dc, wide, -1, rc, format);
+}
+
+void DrawServerText(HDC dc, const char *text, RECT *rc, UINT format)
+{
+    /* World packets are encoded as Big5. */
+    DrawCp(dc, 950, text, rc, format);
 }
 
 void DrawUtf8(HDC dc, const char *text, RECT *rc, UINT format)

@@ -72,6 +72,7 @@ void ObserveServerBytes(const char *buf, int len)
             g_loggedPackets++;
         }
         if (strncmp(plain, "nsui ", 5) == 0) ParseNsui(plain);
+        if (strncmp(plain, "inv ", 4) == 0 || strncmp(plain, "ivn ", 4) == 0) NsItemsObserve(plain);
         /* Hello is an in-game command. Sending it on the character list is refused. */
         if (strncmp(plain, "stat ", 5) == 0 || strncmp(plain, "c_info ", 7) == 0) g_inGame = 1;
         if (!g_helloSent && g_sessionKnown && g_inGame)
@@ -208,6 +209,7 @@ DWORD WINAPI HookThread(LPVOID unused)
     /* Client reads through wsock32.recv, which calls WSARecv rather than recv. */
     if (!Hook((void *)g_wsaRecv, (void *)HookWSARecv, g_wsaRecvStolen, &g_wsaRecvTramp)) { Log("WSARecv hook failed"); return 0; }
     g_wsaRecv = (WsaRecvFn)g_wsaRecvTramp;
+    NsTextHookInstall();
     Log("hooks ready");
     for (;;)
     {

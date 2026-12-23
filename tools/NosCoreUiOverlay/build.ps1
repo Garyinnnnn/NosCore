@@ -15,10 +15,12 @@ $sources = @(
     "ns_draw.c",
     "ns_input.c",
     "ns_overlay.c",
-    "ns_hud.c"
+    "ns_hud.c",
+    "ns_items.c",
+    "ns_text.c"
 ) | ForEach-Object { "`"$here\$_`"" }
 $src = $sources -join " "
-$cmd = "`"$vcvars`" && cl /nologo /LD /O2 /W3 /utf-8 /D_CRT_SECURE_NO_WARNINGS /I `"$here`" $src /Fe:`"$out`" /link /DLL ws2_32.lib user32.lib gdi32.lib"
+$cmd = "`"$vcvars`" && cl /nologo /LD /O2 /W3 /utf-8 /D_CRT_SECURE_NO_WARNINGS /I `"$here`" $src /Fe:`"$out`" /link /DLL ws2_32.lib user32.lib gdi32.lib msimg32.lib"
 cmd /c $cmd
 if ($LASTEXITCODE -ne 0) { throw "cl failed" }
 $game = "D:\Local_nos\Nostale\noscore_ui.dll"

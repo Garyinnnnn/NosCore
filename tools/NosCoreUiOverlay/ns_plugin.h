@@ -190,6 +190,14 @@ int NsHudIsChrome(HWND hwnd);
 
 void DrawCp(HDC dc, UINT cp, const char *text, RECT *rc, UINT format);
 void DrawUtf8(HDC dc, const char *text, RECT *rc, UINT format);
+void DrawServerText(HDC dc, const char *text, RECT *rc, UINT format);
+void NsItemsLoad(void);
+void NsItemsObserve(const char *packet);
+const char *NsItemName(int vnum);
+int NsBagVnum(int slot);
+int NsBagUpgrade(int slot);
+void NsDrawItemIcon(HDC dc, int vnum, int x, int y, int size);
+void NsTextHookInstall(void);
 void DrawButton(HDC dc, RECT rc, const char *label, COLORREF fill);
 void DrawPanel(HDC dc, RECT rc, COLORREF fill, COLORREF border);
 void DrawTab(HDC dc, int index, const char *label);
