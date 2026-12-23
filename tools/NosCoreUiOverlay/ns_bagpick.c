@@ -329,6 +329,8 @@ static LRESULT CALLBACK GameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return TRUE;
         }
     }
+    if (msg == WM_MOUSEWHEEL)
+        NsNativeWinWheel(hwnd, (short)LOWORD(lp), (short)HIWORD(lp), GET_WHEEL_DELTA_WPARAM(wp));
     return CallWindowProc(g_prevProc, hwnd, msg, wp, lp);
 }
 

@@ -19,7 +19,8 @@ $sources = @(
     "ns_items.c",
     "ns_gearinfo.c",
     "ns_bagpick.c",
-    "ns_text.c"
+    "ns_text.c",
+    "ns_nativewin.c"
 ) | ForEach-Object { "`"$here\$_`"" }
 $src = $sources -join " "
 $cmd = "`"$vcvars`" && cl /nologo /LD /O2 /W3 /utf-8 /D_CRT_SECURE_NO_WARNINGS /I `"$here`" $src /Fe:`"$out`" /link /DLL ws2_32.lib user32.lib gdi32.lib msimg32.lib"

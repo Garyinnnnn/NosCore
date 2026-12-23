@@ -10,6 +10,7 @@
 
 #define WM_NSUI (WM_APP + 41)
 #define WM_NSGEAR (WM_APP + 42)
+#define WM_NSWHEEL (WM_APP + 43)
 #define MAX_ROWS 10
 #define MAX_GEAR 64
 #define WORLD_PORT 1337
@@ -247,6 +248,15 @@ void NsGearFocusSlot(int slot);
 int NsBagPickFilterSend(const unsigned char *src, int len, unsigned char *out, int outCap, int *pickedSlot);
 void NsBagPickObserveClient(const char *plain);
 void NsTextHookInstall(void);
+void NsAssistRender(HDC dc);
+void NsServerTipHook(void);
+void NsServerTipHide(void);
+void NsNativeWinTick(void);
+void NsNativeWinRequestShow(int show);
+void NsNativeWinFocus(void);
+int NsNativeWinActive(void);
+int NsNativeWinVisible(void);
+void NsNativeWinWheel(HWND game, int screenX, int screenY, int delta);
 void DrawButton(HDC dc, RECT rc, const char *label, COLORREF fill);
 void DrawPanel(HDC dc, RECT rc, COLORREF fill, COLORREF border);
 void DrawTab(HDC dc, int index, const char *label);

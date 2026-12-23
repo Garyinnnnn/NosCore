@@ -174,4 +174,6 @@ void NsTextHookInstall(void)
         sprintf(line, "server tip hook ready %d", ok);
         Log(ok ? line : "server tip hook failed");
     }
+    /* 原生 Server Visible 不是 GDI 文字，另外攔提示控件的顯示。 */
+    NsServerTipHook();
 }

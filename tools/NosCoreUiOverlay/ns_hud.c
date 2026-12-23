@@ -37,6 +37,7 @@ static void *g_atlasHost;
 static int g_d3dOff = -1;
 static int g_iconReady;
 static int g_imagesReady;
+static int g_loggedPlace;
 
 static void DrawDetour(void);
 
@@ -206,11 +207,10 @@ static void *BlueIcon(void)
 static void HudOpenOrFocus(void)
 {
     if (!g_inGame) return;
-    if (g_overlay && IsWindowVisible(g_overlay))
+    if (NsNativeWinVisible())
     {
-        ShowWindow(g_overlay, SW_SHOW);
-        SetWindowPos(g_overlay, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-        SetForegroundWindow(g_overlay);
+        /* 已開啟就要求原生表單置頂，下一幀由遊戲執行緒處理。 */
+        NsNativeWinFocus();
         return;
     }
     SendUi("open", 0);
@@ -583,6 +583,11 @@ static void *CreateNativeButton(void *bottom)
     return btn;
 }
 
+static int RectsOverlap(RECT a, RECT b)
+{
+    return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
 static int CollectCluster(void *bottom, RECT *out, int cap)
 {
     static const int fields[] = { 0xB8, 0xC0, 0xC4, 0xC8 };
@@ -598,10 +603,19 @@ static int CollectCluster(void *bottom, RECT *out, int cap)
         WidgetAbsRect(btn, &rc);
         w = rc.right - rc.left;
         h = rc.bottom - rc.top;
-        if (w < 26 || w > 36 || h < 26 || h > 36) continue;
+        if (w < 26 || w > 42 || h < 26 || h > 42) continue;
         out[n++] = rc;
     }
     return n;
+}
+
+static int PlaceOccupied(RECT cand, RECT *cluster, int n, RECT *blueRc, int hasBlue)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        if (RectsOverlap(cand, cluster[i])) return 1;
+    if (hasBlue && RectsOverlap(cand, *blueRc)) return 1;
+    return 0;
 }
 
 static void PlaceNativeButton(void)
@@ -610,53 +624,67 @@ static void PlaceNativeButton(void)
     void *blue;
     RECT cluster[4];
     RECT blueRc;
+    RECT cand;
+    RECT nRc;
+    RECT gearRc;
     int n;
-    int i;
-    int left = 32767;
-    int bottomY = -32768;
-    int topY = 32767;
     int pitch = 32;
     int x;
     int y;
-    int occupied = 0;
+    int guard;
     RECT parentRc;
     void *parent;
+    void *nBtn;
+    void *gearBtn;
     if (!g_btn || !bottom) return;
     n = CollectCluster(bottom, cluster, 4);
-    if (n <= 0)
+    nBtn = *(void **)((char *)bottom + 0xC0);
+    gearBtn = *(void **)((char *)bottom + 0xB8);
+    if (n <= 0 && !WidgetVisible(nBtn) && !WidgetVisible(gearBtn))
     {
         DelphiSelfEdx((void *)VA_SET_VISIBLE, g_btn, 0);
         PlaceTip(0);
         return;
     }
-    for (i = 0; i < n; i++)
+    if (WidgetVisible(nBtn) && WidgetVisible(gearBtn))
     {
-        if (cluster[i].left < left) left = cluster[i].left;
-        if (cluster[i].top > bottomY) bottomY = cluster[i].top;
-        if (cluster[i].top < topY) topY = cluster[i].top;
+        WidgetAbsRect(nBtn, &nRc);
+        WidgetAbsRect(gearBtn, &gearRc);
+        if (gearRc.left > nRc.left) pitch = gearRc.left - nRc.left;
+        if (pitch < 28 || pitch > 42) pitch = 32;
     }
-    if (n >= 2)
-    {
-        int gap = bottomY - topY;
-        if (gap >= 28 && gap <= 40) pitch = gap;
-        else if (gap > 40) pitch = gap / 2;
-    }
-    x = left;
     blue = BlueIcon();
     if (blue)
     {
         WidgetAbsRect(blue, &blueRc);
+        /* 優先放在藍色圖示左側空格。 */
+        x = blueRc.left - pitch;
         y = blueRc.top + ((blueRc.bottom - blueRc.top) - HUD_BTN) / 2;
     }
-    else
-        y = topY - pitch;
-    for (i = 0; i < n; i++)
+    else if (WidgetVisible(nBtn))
     {
-        if (cluster[i].left <= x + 8 && cluster[i].left + 8 >= x
-            && cluster[i].top <= y + 8 && cluster[i].top + 8 >= y)
-            occupied = 1;
+        WidgetAbsRect(nBtn, &nRc);
+        x = nRc.left;
+        y = nRc.top - pitch;
+        memset(&blueRc, 0, sizeof(blueRc));
     }
-    if (occupied) y -= pitch;
+    else
+    {
+        DelphiSelfEdx((void *)VA_SET_VISIBLE, g_btn, 0);
+        PlaceTip(0);
+        return;
+    }
+    cand.left = x;
+    cand.top = y;
+    cand.right = x + HUD_BTN;
+    cand.bottom = y + HUD_BTN;
+    for (guard = 0; guard < 6 && PlaceOccupied(cand, cluster, n, &blueRc, blue != NULL); guard++)
+    {
+        cand.top -= pitch;
+        cand.bottom -= pitch;
+    }
+    x = cand.left;
+    y = cand.top;
     parent = WidgetParent(g_btn);
     if (parent)
     {
@@ -666,6 +694,13 @@ static void PlaceNativeButton(void)
     }
     SetNativeBounds(g_btn, x, y, x + HUD_BTN, y + HUD_BTN);
     DelphiSelfEdx((void *)VA_SET_VISIBLE, g_btn, g_inGame ? 1 : 0);
+    if (!g_loggedPlace)
+    {
+        char line[96];
+        sprintf(line, "native assist place %d,%d %dx%d", cand.left, cand.top, HUD_BTN, HUD_BTN);
+        Log(line);
+        g_loggedPlace = 1;
+    }
 }
 
 static void NativeTick(void)
@@ -693,8 +728,11 @@ static LRESULT CALLBACK GameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == WM_TIMER && wp == HUD_TIMER)
     {
         NativeTick();
+        NsNativeWinTick();
         return 0;
     }
+    if (msg == WM_MOUSEWHEEL)
+        NsNativeWinWheel(hwnd, (short)LOWORD(lp), (short)HIWORD(lp), GET_WHEEL_DELTA_WPARAM(wp));
     if (msg == WM_NCDESTROY)
     {
         WNDPROC old = g_oldProc;

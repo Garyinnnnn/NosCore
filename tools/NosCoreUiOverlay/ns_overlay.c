@@ -345,13 +345,25 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_targetMenu = 0;
             g_editRow = -1;
             NsGearClearSelection();
+            NsNativeWinRequestShow(0);
             ShowWindow(hwnd, SW_HIDE);
         }
         else
         {
-            ShowWindow(hwnd, SW_SHOW);
+            /* 輔助視窗改由遊戲原生表單顯示，這個 HWND 只收訊息。 */
+            NsNativeWinRequestShow(1);
             NsGearInfoEnsure();
-            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return 0;
+    case WM_NSWHEEL:
+        if (NsGearInfoWheel((int)wp, (int)lp))
+            return 0;
+        if (g_editRow >= 0 && g_tab >= 0 && g_tab <= 4 && !IsResultMode())
+        {
+            int delta = (int)lp;
+            if (delta > 0 && g_poolOffset >= 6) g_poolOffset -= 6;
+            else if (delta < 0 && g_poolOffset + 6 < FilteredPoolCount()) g_poolOffset += 6;
+            g_pickerHover = -1;
         }
         return 0;
     case WM_MOUSEACTIVATE:
@@ -386,7 +398,379 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PAINT:
     {
         PAINTSTRUCT ps;
-        HDC windowDc = BeginPaint(hwnd, &ps);
+        BeginPaint(hwnd, &ps);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_LBUTTONDOWN:
+    {
+        int x = (short)LOWORD(lp);
+        int y = (short)HIWORD(lp);
+        int i;
+        if (IsResultMode())
+        {
+            if (Hit(ResultStopRect(), x, y) || Hit(CloseRect(), x, y)) SendUi("stop", 0);
+            else if (Hit(ResultResumeRect(), x, y)) SendUi("resume", 0);
+            return 0;
+        }
+        if (Hit(CloseRect(), x, y) || Hit(CancelRect(), x, y))
+        {
+            g_editMatch = 0;
+            g_editValueRow = -1;
+            NsGearClearSelection();
+            SendUi("cancel", 0);
+            return 0;
+        }
+        /* Header drag uses y < 32, which also covers the equipment buttons. Handle those first. */
+        if (Hit(BagPickRect(), x, y))
+        {
+            NsBagPickToggle();
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+        if (Hit(GearPickRect(), x, y) && (g_gearCount > 0 || strcmp(g_blockReason, "-") != 0))
+        {
+            g_gearMenu = !g_gearMenu;
+            g_gearOffset = 0;
+            g_gearHover = -1;
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+        if (g_editRow >= 0 && g_tab >= 0 && g_tab <= 4)
+        {
+            HandlePickerClick(hwnd, x, y);
+            return 0;
+        }
+        {
+            int keepMatch = (g_tab >= 0 && g_tab <= 4) && Hit(MatchRect(), x, y);
+            int keepValue = 0;
+            if (g_editValueRow >= 0 && g_tab >= 0 && g_tab <= 4)
+                keepValue = Hit(PageValueRect(g_editValueRow), x, y);
+            if (!keepMatch && !keepValue) CommitActiveEdits();
+        }
+        for (i = 0; i < TAB_COUNT; i++)
+        {
+            if (Hit(TabRect(i), x, y))
+            {
+                g_tab = i;
+                g_editRow = -1;
+                g_targetMenu = 0;
+                InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
+            }
+        }
+        if (y < 32 && !Hit(CloseRect(), x, y) && !Hit(GearPickRect(), x, y) && !Hit(BagPickRect(), x, y))
+        {
+            /* 原生表單自己拖曳，不再移動外部 popup。 */
+            if (NsNativeWinActive()) return 0;
+            POINT pt;
+            RECT now;
+            GetCursorPos(&pt);
+            GetWindowRect(hwnd, &now);
+            g_dragging = 1;
+            g_dragDx = pt.x - now.left;
+            g_dragDy = pt.y - now.top;
+            SetCapture(hwnd);
+            return 0;
+        }
+        if (g_tab == TAB_SHIELD)
+        {
+            if (g_locked == 0)
+            {
+                for (i = 0; i < g_count; i++)
+                {
+                    if (Hit(ShieldRowRect(i), x, y))
+                    {
+                        g_pick = i + 1;
+                        InvalidateRect(hwnd, NULL, FALSE);
+                        return 0;
+                    }
+                }
+            }
+            if (Hit(ConfirmRect(), x, y) && g_locked == 0 && g_pick > 0)
+            {
+                SendUi("lock", g_pick);
+                return 0;
+            }
+            if (Hit(UnlockRect(), x, y) && g_locked > 0)
+            {
+                SendUi("unlock", 0);
+                return 0;
+            }
+        }
+        else if (g_tab == TAB_RARELOCK)
+        {
+            if (g_targetMenu)
+            {
+                for (i = 0; i <= 8; i++)
+                {
+                    if (Hit(TargetOptionRect(i), x, y))
+                    {
+                        char command[48];
+                        sprintf(command, "$NsUi target %d", i);
+                        SendUiText(command);
+                        g_targetMenu = 0;
+                        return 0;
+                    }
+                }
+            }
+            if (Hit(TargetRect(), x, y))
+            {
+                g_targetMenu = !g_targetMenu;
+                InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
+            }
+            if (Hit(RareLockRect(), x, y))
+            {
+                char command[48];
+                sprintf(command, "$NsUi rarelock %d", g_rareLock ? 0 : 1);
+                SendUiText(command);
+                return 0;
+            }
+        }
+        else
+        {
+            if (Hit(MatchRect(), x, y))
+            {
+                BeginMatchEdit(hwnd);
+                InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
+            }
+            if (Hit(ClearPageRect(), x, y))
+            {
+                SendUiPage("clear", 0, g_tab);
+                return 0;
+            }
+            for (i = 0; i < MAX_ROWS; i++)
+            {
+                if (Hit(PageLevelRect(i), x, y))
+                {
+                    g_condLevel[g_tab][i] = NextLevel(g_condLevel[g_tab][i]);
+                    if (g_condType[g_tab][i] > 0) SendCondition(g_tab, i);
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+                if (Hit(PageDropRect(i), x, y))
+                {
+                    g_editRow = i;
+                    g_poolOffset = 0;
+                    g_pickerHover = -1;
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+                if (Hit(PageValueRect(i), x, y) && g_condType[g_tab][i] > 0)
+                {
+                    BeginValueEdit(hwnd, i);
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+                if (Hit(PageClearRect(i), x, y))
+                {
+                    g_condLevel[g_tab][i] = 0;
+                    g_condType[g_tab][i] = 0;
+                    g_condValue[g_tab][i] = -1;
+                    SendCondition(g_tab, i);
+                    return 0;
+                }
+            }
+        }
+        if (g_gearMenu)
+        {
+            int shown = g_gearCount - g_gearOffset;
+            if (shown > GEAR_PAGE) shown = GEAR_PAGE;
+            for (i = 0; i < shown; i++)
+            {
+                if (Hit(GearMenuRowRect(i), x, y))
+                {
+                    NsSelectGearSlot(g_gearSlot[g_gearOffset + i]);
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+            }
+            if (g_gearCount > GEAR_PAGE)
+            {
+                RECT menu = GearMenuRect();
+                RECT prev = { menu.left + 8, menu.bottom - 24, menu.left + 70, menu.bottom - 4 };
+                RECT next = { menu.right - 70, menu.bottom - 24, menu.right - 8, menu.bottom - 4 };
+                if (Hit(prev, x, y) && g_gearOffset >= GEAR_PAGE) g_gearOffset -= GEAR_PAGE;
+                else if (Hit(next, x, y) && g_gearOffset + GEAR_PAGE < g_gearCount) g_gearOffset += GEAR_PAGE;
+            }
+            if (!Hit(GearMenuRect(), x, y) && !Hit(GearPickRect(), x, y))
+            {
+                g_gearMenu = 0;
+                g_gearHover = -1;
+            }
+            else if (Hit(GearPickRect(), x, y))
+            {
+                g_gearMenu = 0;
+                g_gearHover = -1;
+            }
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+        if (Hit(StartRect(), x, y))
+        {
+            if (NsGearSelectionStale())
+            {
+                InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
+            }
+            if (!g_canStart) return 0;
+            if (IsStoppedMode() && strcmp(g_stopReason, "MaxAttempts") == 0) SendUi("resume", 0);
+            else SendUi("start", 0);
+        }
+        return 0;
+    }
+    case WM_RBUTTONDOWN:
+    {
+        int x = (short)LOWORD(lp);
+        int y = (short)HIWORD(lp);
+        int i;
+        if (IsResultMode() || g_tab == TAB_SHIELD || g_tab == TAB_RARELOCK) return 0;
+        if (g_editRow >= 0) return 0;
+        if (g_editMatch) CommitMatchDraft();
+        for (i = 0; i < MAX_ROWS; i++)
+        {
+            if (Hit(PageValueRect(i), x, y) && g_condType[g_tab][i] > 0)
+            {
+                g_condValue[g_tab][i] = -1;
+                g_editValueRow = -1;
+                g_valueDraft[0] = 0;
+                SendCondition(g_tab, i);
+                return 0;
+            }
+        }
+        return 0;
+    }
+    case WM_MOUSEWHEEL:
+    {
+        POINT pt;
+        pt.x = (short)LOWORD(lp);
+        pt.y = (short)HIWORD(lp);
+        ScreenToClient(hwnd, &pt);
+        if (NsGearInfoWheel(pt.x, GET_WHEEL_DELTA_WPARAM(wp)))
+        {
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+    }
+        if (g_editRow >= 0 && g_tab >= 0 && g_tab <= 4 && !IsResultMode())
+        {
+            int delta = GET_WHEEL_DELTA_WPARAM(wp);
+            if (delta > 0 && g_poolOffset >= 6) g_poolOffset -= 6;
+            else if (delta < 0 && g_poolOffset + 6 < FilteredPoolCount()) g_poolOffset += 6;
+            g_pickerHover = -1;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return 0;
+    case WM_MOUSEMOVE:
+    {
+        int x = (short)LOWORD(lp);
+        int y = (short)HIWORD(lp);
+        int i;
+        int hover = -1;
+        int clear = -1;
+        int valueHover = -1;
+        if (g_dragging && !NsNativeWinActive())
+        {
+            POINT pt;
+            GetCursorPos(&pt);
+            SetWindowPos(hwnd, HWND_TOPMOST, pt.x - g_dragDx, pt.y - g_dragDy, WIN_W, WIN_H, SWP_NOACTIVATE);
+            return 0;
+        }
+        if (g_editRow >= 0 && g_tab >= 0 && g_tab <= 4 && !IsResultMode())
+        {
+            int shown = FilteredPoolCount() - g_poolOffset;
+            if (shown > 6) shown = 6;
+            for (i = 0; i < shown; i++)
+                if (Hit(PickerItemRect(i), x, y)) hover = i;
+        }
+        else if (g_tab >= 0 && g_tab <= 4 && !IsResultMode())
+        {
+            for (i = 0; i < MAX_ROWS; i++)
+            {
+                if (Hit(PageClearRect(i), x, y)) clear = i;
+                if (Hit(PageValueRect(i), x, y) && g_condType[g_tab][i] > 0) valueHover = i;
+            }
+        }
+        if (g_gearMenu)
+        {
+            int shown = g_gearCount - g_gearOffset;
+            int gearHover = -1;
+            if (shown > GEAR_PAGE) shown = GEAR_PAGE;
+            for (i = 0; i < shown; i++)
+                if (Hit(GearMenuRowRect(i), x, y)) gearHover = g_gearOffset + i;
+            if (gearHover != g_gearHover)
+            {
+                g_gearHover = gearHover;
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+        }
+        if (hover != g_pickerHover || clear != g_hoverClear || valueHover != g_hoverValue)
+        {
+            g_pickerHover = hover;
+            g_hoverClear = clear;
+            g_hoverValue = valueHover;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return 0;
+    }
+    case WM_LBUTTONUP:
+        if (g_dragging)
+        {
+            RECT game;
+            RECT now;
+            g_dragging = 0;
+            ReleaseCapture();
+            if (g_game && GetWindowRect(g_game, &game) && GetWindowRect(hwnd, &now))
+            {
+                g_offX = now.left - game.left;
+                g_offY = now.top - game.top;
+                SaveOffset();
+            }
+        }
+        return 0;
+    case WM_TIMER:
+        PollEditKeys(hwnd);
+        NsBagPickAttach();
+        return 0;
+    }
+    return DefWindowProc(hwnd, msg, wp, lp);
+}
+
+DWORD WINAPI UiThread(LPVOID unused)
+{
+    WNDCLASSA wc;
+    MSG msg;
+    (void)unused;
+    memset(&wc, 0, sizeof(wc));
+    wc.lpfnWndProc = OverlayProc;
+    wc.hInstance = GetModuleHandle(NULL);
+    wc.lpszClassName = "NosCoreUiOverlay";
+    wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)GetStockObject(NULL_BRUSH);
+    RegisterClassA(&wc);
+    g_font = CreateFontA(16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, "Microsoft JhengHei");
+    g_selectedSlot = -1;
+    NsItemsLoad();
+    LoadOffset();
+    g_editRow = -1;
+    g_editValueRow = -1;
+    /* 隱藏訊息視窗：保留 WM_NSUI／WM_NSGEAR，不再顯示外部輔助視窗。 */
+    g_overlay = CreateWindowExA(WS_EX_TOOLWINDOW, "NosCoreUiOverlay", "輔助強化視窗",
+        WS_POPUP, 200, 160, WIN_W, WIN_H, NULL, NULL, wc.hInstance, NULL);
+    SetTimer(g_overlay, 1, 40, NULL);
+    NsHudCreate(wc.hInstance);
+    while (GetMessage(&msg, NULL, 0, 0) > 0)
+    {
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
+    }
+    return 0;
+}
+
+void NsAssistRender(HDC windowDc)
+{
         HDC dc;
         HDC memDc;
         HBITMAP memBmp;
@@ -395,7 +779,10 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         HBRUSH bg;
         int i;
         static const char *tabs[] = { "頁一", "頁二", "頁三", "頁四", "頁五", "盾鎖", "稀鎖" };
-        GetClientRect(hwnd, &client);
+        client.left = 0;
+        client.top = 0;
+        client.right = WIN_W;
+        client.bottom = WIN_H;
         /* 記憶體雙緩衝：整窗先畫到相容 DC，再一次 BitBlt，避免 hover 時反覆擦除。 */
         memDc = CreateCompatibleDC(windowDc);
         memBmp = memDc ? CreateCompatibleBitmap(windowDc, client.right, client.bottom) : NULL;
@@ -616,382 +1003,4 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (memBmp) DeleteObject(memBmp);
         if (memDc) DeleteDC(memDc);
-        EndPaint(hwnd, &ps);
-        return 0;
-    }
-    case WM_LBUTTONDOWN:
-    {
-        int x = (short)LOWORD(lp);
-        int y = (short)HIWORD(lp);
-        int i;
-        if (IsResultMode())
-        {
-            if (Hit(ResultStopRect(), x, y) || Hit(CloseRect(), x, y)) SendUi("stop", 0);
-            else if (Hit(ResultResumeRect(), x, y)) SendUi("resume", 0);
-            return 0;
-        }
-        if (Hit(CloseRect(), x, y) || Hit(CancelRect(), x, y))
-        {
-            g_editMatch = 0;
-            g_editValueRow = -1;
-            NsGearClearSelection();
-            SendUi("cancel", 0);
-            return 0;
-        }
-        /* Header drag uses y < 32, which also covers the equipment buttons. Handle those first. */
-        if (Hit(BagPickRect(), x, y))
-        {
-            NsBagPickToggle();
-            InvalidateRect(hwnd, NULL, FALSE);
-            return 0;
-        }
-        if (Hit(GearPickRect(), x, y) && (g_gearCount > 0 || strcmp(g_blockReason, "-") != 0))
-        {
-            g_gearMenu = !g_gearMenu;
-            g_gearOffset = 0;
-            g_gearHover = -1;
-            InvalidateRect(hwnd, NULL, FALSE);
-            return 0;
-        }
-        if (g_editRow >= 0 && g_tab >= 0 && g_tab <= 4)
-        {
-            HandlePickerClick(hwnd, x, y);
-            return 0;
-        }
-        {
-            int keepMatch = (g_tab >= 0 && g_tab <= 4) && Hit(MatchRect(), x, y);
-            int keepValue = 0;
-            if (g_editValueRow >= 0 && g_tab >= 0 && g_tab <= 4)
-                keepValue = Hit(PageValueRect(g_editValueRow), x, y);
-            if (!keepMatch && !keepValue) CommitActiveEdits();
-        }
-        for (i = 0; i < TAB_COUNT; i++)
-        {
-            if (Hit(TabRect(i), x, y))
-            {
-                g_tab = i;
-                g_editRow = -1;
-                g_targetMenu = 0;
-                InvalidateRect(hwnd, NULL, FALSE);
-                return 0;
-            }
-        }
-        if (y < 32 && !Hit(CloseRect(), x, y) && !Hit(GearPickRect(), x, y) && !Hit(BagPickRect(), x, y))
-        {
-            POINT pt;
-            RECT now;
-            GetCursorPos(&pt);
-            GetWindowRect(hwnd, &now);
-            g_dragging = 1;
-            g_dragDx = pt.x - now.left;
-            g_dragDy = pt.y - now.top;
-            SetCapture(hwnd);
-            return 0;
-        }
-        if (g_tab == TAB_SHIELD)
-        {
-            if (g_locked == 0)
-            {
-                for (i = 0; i < g_count; i++)
-                {
-                    if (Hit(ShieldRowRect(i), x, y))
-                    {
-                        g_pick = i + 1;
-                        InvalidateRect(hwnd, NULL, FALSE);
-                        return 0;
-                    }
-                }
-            }
-            if (Hit(ConfirmRect(), x, y) && g_locked == 0 && g_pick > 0)
-            {
-                SendUi("lock", g_pick);
-                return 0;
-            }
-            if (Hit(UnlockRect(), x, y) && g_locked > 0)
-            {
-                SendUi("unlock", 0);
-                return 0;
-            }
-        }
-        else if (g_tab == TAB_RARELOCK)
-        {
-            if (g_targetMenu)
-            {
-                for (i = 0; i <= 8; i++)
-                {
-                    if (Hit(TargetOptionRect(i), x, y))
-                    {
-                        char command[48];
-                        sprintf(command, "$NsUi target %d", i);
-                        SendUiText(command);
-                        g_targetMenu = 0;
-                        return 0;
-                    }
-                }
-            }
-            if (Hit(TargetRect(), x, y))
-            {
-                g_targetMenu = !g_targetMenu;
-                InvalidateRect(hwnd, NULL, FALSE);
-                return 0;
-            }
-            if (Hit(RareLockRect(), x, y))
-            {
-                char command[48];
-                sprintf(command, "$NsUi rarelock %d", g_rareLock ? 0 : 1);
-                SendUiText(command);
-                return 0;
-            }
-        }
-        else
-        {
-            if (Hit(MatchRect(), x, y))
-            {
-                BeginMatchEdit(hwnd);
-                InvalidateRect(hwnd, NULL, FALSE);
-                return 0;
-            }
-            if (Hit(ClearPageRect(), x, y))
-            {
-                SendUiPage("clear", 0, g_tab);
-                return 0;
-            }
-            for (i = 0; i < MAX_ROWS; i++)
-            {
-                if (Hit(PageLevelRect(i), x, y))
-                {
-                    g_condLevel[g_tab][i] = NextLevel(g_condLevel[g_tab][i]);
-                    if (g_condType[g_tab][i] > 0) SendCondition(g_tab, i);
-                    InvalidateRect(hwnd, NULL, FALSE);
-                    return 0;
-                }
-                if (Hit(PageDropRect(i), x, y))
-                {
-                    g_editRow = i;
-                    g_poolOffset = 0;
-                    g_pickerHover = -1;
-                    InvalidateRect(hwnd, NULL, FALSE);
-                    return 0;
-                }
-                if (Hit(PageValueRect(i), x, y) && g_condType[g_tab][i] > 0)
-                {
-                    BeginValueEdit(hwnd, i);
-                    InvalidateRect(hwnd, NULL, FALSE);
-                    return 0;
-                }
-                if (Hit(PageClearRect(i), x, y))
-                {
-                    g_condLevel[g_tab][i] = 0;
-                    g_condType[g_tab][i] = 0;
-                    g_condValue[g_tab][i] = -1;
-                    SendCondition(g_tab, i);
-                    return 0;
-                }
-            }
-        }
-        if (g_gearMenu)
-        {
-            int shown = g_gearCount - g_gearOffset;
-            if (shown > GEAR_PAGE) shown = GEAR_PAGE;
-            for (i = 0; i < shown; i++)
-            {
-                if (Hit(GearMenuRowRect(i), x, y))
-                {
-                    NsSelectGearSlot(g_gearSlot[g_gearOffset + i]);
-                    InvalidateRect(hwnd, NULL, FALSE);
-                    return 0;
-                }
-            }
-            if (g_gearCount > GEAR_PAGE)
-            {
-                RECT menu = GearMenuRect();
-                RECT prev = { menu.left + 8, menu.bottom - 24, menu.left + 70, menu.bottom - 4 };
-                RECT next = { menu.right - 70, menu.bottom - 24, menu.right - 8, menu.bottom - 4 };
-                if (Hit(prev, x, y) && g_gearOffset >= GEAR_PAGE) g_gearOffset -= GEAR_PAGE;
-                else if (Hit(next, x, y) && g_gearOffset + GEAR_PAGE < g_gearCount) g_gearOffset += GEAR_PAGE;
-            }
-            if (!Hit(GearMenuRect(), x, y) && !Hit(GearPickRect(), x, y))
-            {
-                g_gearMenu = 0;
-                g_gearHover = -1;
-            }
-            else if (Hit(GearPickRect(), x, y))
-            {
-                g_gearMenu = 0;
-                g_gearHover = -1;
-            }
-            InvalidateRect(hwnd, NULL, FALSE);
-            return 0;
-        }
-        if (Hit(StartRect(), x, y))
-        {
-            if (NsGearSelectionStale())
-            {
-                InvalidateRect(hwnd, NULL, FALSE);
-                return 0;
-            }
-            if (!g_canStart) return 0;
-            if (IsStoppedMode() && strcmp(g_stopReason, "MaxAttempts") == 0) SendUi("resume", 0);
-            else SendUi("start", 0);
-        }
-        return 0;
-    }
-    case WM_RBUTTONDOWN:
-    {
-        int x = (short)LOWORD(lp);
-        int y = (short)HIWORD(lp);
-        int i;
-        if (IsResultMode() || g_tab == TAB_SHIELD || g_tab == TAB_RARELOCK) return 0;
-        if (g_editRow >= 0) return 0;
-        if (g_editMatch) CommitMatchDraft();
-        for (i = 0; i < MAX_ROWS; i++)
-        {
-            if (Hit(PageValueRect(i), x, y) && g_condType[g_tab][i] > 0)
-            {
-                g_condValue[g_tab][i] = -1;
-                g_editValueRow = -1;
-                g_valueDraft[0] = 0;
-                SendCondition(g_tab, i);
-                return 0;
-            }
-        }
-        return 0;
-    }
-    case WM_MOUSEWHEEL:
-    {
-        POINT pt;
-        pt.x = (short)LOWORD(lp);
-        pt.y = (short)HIWORD(lp);
-        ScreenToClient(hwnd, &pt);
-        if (NsGearInfoWheel(pt.x, GET_WHEEL_DELTA_WPARAM(wp)))
-        {
-            InvalidateRect(hwnd, NULL, FALSE);
-            return 0;
-        }
-    }
-        if (g_editRow >= 0 && g_tab >= 0 && g_tab <= 4 && !IsResultMode())
-        {
-            int delta = GET_WHEEL_DELTA_WPARAM(wp);
-            if (delta > 0 && g_poolOffset >= 6) g_poolOffset -= 6;
-            else if (delta < 0 && g_poolOffset + 6 < FilteredPoolCount()) g_poolOffset += 6;
-            g_pickerHover = -1;
-            InvalidateRect(hwnd, NULL, FALSE);
-        }
-        return 0;
-    case WM_MOUSEMOVE:
-    {
-        int x = (short)LOWORD(lp);
-        int y = (short)HIWORD(lp);
-        int i;
-        int hover = -1;
-        int clear = -1;
-        int valueHover = -1;
-        if (g_dragging)
-        {
-            POINT pt;
-            GetCursorPos(&pt);
-            SetWindowPos(hwnd, HWND_TOPMOST, pt.x - g_dragDx, pt.y - g_dragDy, WIN_W, WIN_H, SWP_NOACTIVATE);
-            return 0;
-        }
-        if (g_editRow >= 0 && g_tab >= 0 && g_tab <= 4 && !IsResultMode())
-        {
-            int shown = FilteredPoolCount() - g_poolOffset;
-            if (shown > 6) shown = 6;
-            for (i = 0; i < shown; i++)
-                if (Hit(PickerItemRect(i), x, y)) hover = i;
-        }
-        else if (g_tab >= 0 && g_tab <= 4 && !IsResultMode())
-        {
-            for (i = 0; i < MAX_ROWS; i++)
-            {
-                if (Hit(PageClearRect(i), x, y)) clear = i;
-                if (Hit(PageValueRect(i), x, y) && g_condType[g_tab][i] > 0) valueHover = i;
-            }
-        }
-        if (g_gearMenu)
-        {
-            int shown = g_gearCount - g_gearOffset;
-            int gearHover = -1;
-            if (shown > GEAR_PAGE) shown = GEAR_PAGE;
-            for (i = 0; i < shown; i++)
-                if (Hit(GearMenuRowRect(i), x, y)) gearHover = g_gearOffset + i;
-            if (gearHover != g_gearHover)
-            {
-                g_gearHover = gearHover;
-                InvalidateRect(hwnd, NULL, FALSE);
-            }
-        }
-        if (hover != g_pickerHover || clear != g_hoverClear || valueHover != g_hoverValue)
-        {
-            g_pickerHover = hover;
-            g_hoverClear = clear;
-            g_hoverValue = valueHover;
-            InvalidateRect(hwnd, NULL, FALSE);
-        }
-        return 0;
-    }
-    case WM_LBUTTONUP:
-        if (g_dragging)
-        {
-            RECT game;
-            RECT now;
-            g_dragging = 0;
-            ReleaseCapture();
-            if (g_game && GetWindowRect(g_game, &game) && GetWindowRect(hwnd, &now))
-            {
-                g_offX = now.left - game.left;
-                g_offY = now.top - game.top;
-                SaveOffset();
-            }
-        }
-        return 0;
-    case WM_TIMER:
-        PollEditKeys(hwnd);
-        NsBagPickAttach();
-        if (!g_dragging && g_game && g_game != hwnd)
-        {
-            RECT rc;
-            RECT now;
-            int x;
-            int y;
-            GetWindowRect(g_game, &rc);
-            GetWindowRect(hwnd, &now);
-            x = rc.left + (g_hasOffset ? g_offX : 160);
-            y = rc.top + (g_hasOffset ? g_offY : 90);
-            if (now.left != x || now.top != y)
-                SetWindowPos(hwnd, HWND_TOP, x, y, WIN_W, WIN_H, SWP_NOACTIVATE);
-        }
-        return 0;
-    }
-    return DefWindowProc(hwnd, msg, wp, lp);
-}
-
-DWORD WINAPI UiThread(LPVOID unused)
-{
-    WNDCLASSA wc;
-    MSG msg;
-    (void)unused;
-    memset(&wc, 0, sizeof(wc));
-    wc.lpfnWndProc = OverlayProc;
-    wc.hInstance = GetModuleHandle(NULL);
-    wc.lpszClassName = "NosCoreUiOverlay";
-    wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)GetStockObject(NULL_BRUSH);
-    RegisterClassA(&wc);
-    g_font = CreateFontA(16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, "Microsoft JhengHei");
-    g_selectedSlot = -1;
-    NsItemsLoad();
-    LoadOffset();
-    g_editRow = -1;
-    g_editValueRow = -1;
-    g_overlay = CreateWindowExA(WS_EX_TOPMOST, "NosCoreUiOverlay", "輔助強化視窗",
-        WS_POPUP | WS_BORDER, 200, 160, WIN_W, WIN_H, NULL, NULL, wc.hInstance, NULL);
-    SetTimer(g_overlay, 1, 40, NULL);
-    NsHudCreate(wc.hInstance);
-    while (GetMessage(&msg, NULL, 0, 0) > 0)
-    {
-        TranslateMessage(&msg);
-        DispatchMessage(&msg);
-    }
-    return 0;
 }
