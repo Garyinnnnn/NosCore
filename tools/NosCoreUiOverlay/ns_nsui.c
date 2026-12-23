@@ -1,0 +1,208 @@
+#include "ns_plugin.h"
+
+void SendUi(const char *action, int line)
+{
+    char command[96];
+    if (line > 0) sprintf(command, "$NsUi %s %d", action, line);
+    else sprintf(command, "$NsUi %s", action);
+    SendUiText(command);
+}
+
+void SendUiPage(const char *action, int line, int page)
+{
+    char command[96];
+    sprintf(command, "$NsUi %s %d %d", action, line, page);
+    SendUiText(command);
+}
+
+void SendCondition(int page, int row)
+{
+    char command[128];
+    int value = g_condValue[page][row];
+    sprintf(command, "$NsUi set %d %d %d %d %d", row, page, g_condLevel[page][row], g_condType[page][row], value);
+    SendUiText(command);
+}
+
+static void CaretToText(char *s)
+{
+    for (; *s; s++) if (*s == '^') *s = ' ';
+}
+
+static int ParseRow(char *row, int *level, int *value, char *name, int nameLen)
+{
+    char *first;
+    char *second;
+    first = strchr(row, ',');
+    if (!first) return 0;
+    second = strchr(first + 1, ',');
+    if (!second) return 0;
+    *level = atoi(row);
+    *value = atoi(first + 1);
+    strncpy(name, second + 1, nameLen - 1);
+    name[nameLen - 1] = 0;
+    return 1;
+}
+
+static char *NextToken(char **cursor)
+{
+    char *start;
+    while (**cursor == ' ') (*cursor)++;
+    if (!**cursor) return NULL;
+    start = *cursor;
+    while (**cursor && **cursor != ' ') (*cursor)++;
+    if (**cursor)
+    {
+        **cursor = 0;
+        (*cursor)++;
+    }
+    return start;
+}
+
+static void ParseConditions(char *text)
+{
+    char *ctx = NULL;
+    char *item;
+    int p;
+    int r;
+    memset(g_condLevel, 0, sizeof(g_condLevel));
+    memset(g_condType, 0, sizeof(g_condType));
+    for (p = 0; p < 5; p++)
+        for (r = 0; r < MAX_ROWS; r++)
+            g_condValue[p][r] = -1;
+    if (!text || !text[0] || strcmp(text, "-") == 0) return;
+    item = strtok_s(text, ";", &ctx);
+    while (item)
+    {
+        int page = 0, row = 0, level = 0, type = 0, value = -1;
+        if (sscanf(item, "%d,%d,%d,%d,%d", &page, &row, &level, &type, &value) == 5
+            && page >= 0 && page < 5 && row >= 0 && row < MAX_ROWS)
+        {
+            g_condLevel[page][row] = level;
+            g_condType[page][row] = type;
+            g_condValue[page][row] = value;
+        }
+        item = strtok_s(NULL, ";", &ctx);
+    }
+}
+
+static void ParseMatches(char *text)
+{
+    int i;
+    for (i = 0; i < 5; i++) g_match[i] = 0;
+    if (!text || !text[0] || strcmp(text, "-") == 0) return;
+    sscanf(text, "%d,%d,%d,%d,%d", &g_match[0], &g_match[1], &g_match[2], &g_match[3], &g_match[4]);
+}
+
+static void ParsePool(char *text)
+{
+    char *ctx = NULL;
+    char *item;
+    g_poolCount = 0;
+    if (!text || !text[0] || strcmp(text, "-") == 0) return;
+    item = strtok_s(text, ";", &ctx);
+    while (item && g_poolCount < 64)
+    {
+        char *comma = strchr(item, ',');
+        if (comma)
+        {
+            *comma = 0;
+            g_poolType[g_poolCount] = atoi(item);
+            strncpy(g_poolName[g_poolCount], comma + 1, sizeof(g_poolName[0]) - 1);
+            g_poolName[g_poolCount][sizeof(g_poolName[0]) - 1] = 0;
+            CaretToText(g_poolName[g_poolCount]);
+            g_poolCount++;
+        }
+        item = strtok_s(NULL, ";", &ctx);
+    }
+}
+
+const char *PoolName(int type)
+{
+    int i;
+    for (i = 0; i < g_poolCount; i++)
+        if (g_poolType[i] == type) return g_poolName[i];
+    return "選擇盾效";
+}
+
+void ParseNsui(const char *text)
+{
+    char buf[8192];
+    char *cursor;
+    char *tok[14];
+    int n = 0;
+    int locked, count, rare, lockScrolls, unlockScrolls, rareLock, targetRare;
+    strncpy(buf, text, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = 0;
+    cursor = buf;
+    while (n < 14)
+    {
+        tok[n] = NextToken(&cursor);
+        if (!tok[n]) break;
+        n++;
+    }
+    if (n < 2 || strcmp(tok[0], "nsui") != 0) return;
+    if (strcmp(tok[1], "close") == 0)
+    {
+        PostMessage(g_overlay ? g_overlay : HWND_BROADCAST, WM_NSUI, 0, 0);
+        return;
+    }
+    /* nsui mode locked count rare lockScrolls unlockScrolls rareLock targetRare gear rows conditions matches pool */
+    if (n < 13) return;
+    locked = atoi(tok[2]);
+    count = atoi(tok[3]);
+    rare = atoi(tok[4]);
+    lockScrolls = atoi(tok[5]);
+    unlockScrolls = atoi(tok[6]);
+    rareLock = atoi(tok[7]);
+    targetRare = atoi(tok[8]);
+    EnterCriticalSection(&g_lock);
+    strncpy(g_mode, tok[1], sizeof(g_mode) - 1);
+    g_mode[sizeof(g_mode) - 1] = 0;
+    strncpy(g_gear, tok[9], sizeof(g_gear) - 1);
+    g_gear[sizeof(g_gear) - 1] = 0;
+    CaretToText(g_gear);
+    g_locked = locked;
+    g_rare = rare;
+    g_lockScrolls = lockScrolls;
+    g_unlockScrolls = unlockScrolls;
+    g_rareLock = rareLock;
+    g_targetRare = targetRare;
+    if (g_targetRare < 0) g_targetRare = 0;
+    if (g_targetRare > 8) g_targetRare = 8;
+    g_count = count > MAX_ROWS ? MAX_ROWS : count;
+    g_pick = 0;
+    g_editRow = -1;
+    g_targetMenu = 0;
+    /* Refresh keeps the tab the player is editing. First open still follows the packet mode. */
+    if (strcmp(tok[1], "refresh") != 0)
+        g_tab = strcmp(tok[1], "shield") == 0 ? 5 : 0;
+    memset(g_names, 0, sizeof(g_names));
+    memset(g_levels, 0, sizeof(g_levels));
+    memset(g_values, 0, sizeof(g_values));
+    if (tok[10][0] && strcmp(tok[10], "-") != 0)
+    {
+        char *ctx = NULL;
+        char *row = strtok_s(tok[10], ";", &ctx);
+        int i = 0;
+        while (row && i < g_count)
+        {
+            char name[96] = {0};
+            int level = 0, value = 0;
+            if (ParseRow(row, &level, &value, name, sizeof(name)))
+            {
+                g_levels[i] = level;
+                g_values[i] = value;
+                strncpy(g_names[i], name, sizeof(g_names[i]) - 1);
+                CaretToText(g_names[i]);
+            }
+            i++;
+            row = strtok_s(NULL, ";", &ctx);
+        }
+        g_count = i;
+    }
+    ParseConditions(tok[11]);
+    ParseMatches(tok[12]);
+    ParsePool(n > 13 ? tok[13] : "-");
+    LeaveCriticalSection(&g_lock);
+    if (g_overlay) PostMessage(g_overlay, WM_NSUI, 1, 0);
+}

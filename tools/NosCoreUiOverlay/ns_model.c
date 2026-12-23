@@ -1,0 +1,19 @@
+#include "ns_plugin.h"
+
+OverlayModel g_model;
+HWND g_overlay;
+HFONT g_font;
+int g_tab;
+int g_pick;
+int g_editRow;
+int g_poolOffset;
+int g_targetMenu;
+int g_editMatch;
+char g_matchDraft[8];
+int g_editValueRow;
+char g_valueDraft[8];
+BYTE g_keyWas[256];
+int g_editFresh;
+int g_dragging;
+int g_dragDx;
+int g_dragDy;

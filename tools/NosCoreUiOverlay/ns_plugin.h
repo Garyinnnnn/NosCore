@@ -1,0 +1,169 @@
+#pragma once
+
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+#define WM_NSUI (WM_APP + 41)
+#define MAX_ROWS 10
+#define WORLD_PORT 1337
+#define WIN_W 700
+#define WIN_H 530
+#define TAB_SHIELD 5
+#define TAB_RARELOCK 6
+#define TAB_COUNT 7
+
+typedef int (WINAPI *RecvFn)(SOCKET, char *, int, int);
+typedef int (WINAPI *SendFn)(SOCKET, const char *, int, int);
+typedef int (WINAPI *WsaRecvFn)(SOCKET, LPWSABUF, DWORD, LPDWORD, LPDWORD, LPWSAOVERLAPPED, LPWSAOVERLAPPED_COMPLETION_ROUTINE);
+
+typedef struct OverlayModel
+{
+    char mode[16];
+    char gear[96];
+    int locked;
+    int rare;
+    int count;
+    int lockScrolls;
+    int unlockScrolls;
+    int levels[MAX_ROWS];
+    int values[MAX_ROWS];
+    char names[MAX_ROWS][96];
+    int rareLock;
+    int targetRare;
+    int match[5];
+    int condLevel[5][MAX_ROWS];
+    int condType[5][MAX_ROWS];
+    int condValue[5][MAX_ROWS];
+    int poolCount;
+    int poolType[64];
+    char poolName[64][96];
+} OverlayModel;
+
+extern OverlayModel g_model;
+extern CRITICAL_SECTION g_lock;
+extern SOCKET g_world;
+extern int g_sessionId;
+extern int g_sessionKnown;
+extern unsigned short g_keepAlive;
+extern int g_injected;
+extern int g_helloSent;
+extern int g_inGame;
+extern unsigned char g_rx[16384];
+extern int g_rxLen;
+extern int g_loggedPackets;
+extern RecvFn g_recv;
+extern SendFn g_send;
+extern WsaRecvFn g_wsaRecv;
+extern HWND g_game;
+extern HWND g_overlay;
+extern HFONT g_font;
+extern char g_logPath[MAX_PATH];
+extern char g_iniPath[MAX_PATH];
+extern int g_tab;
+extern int g_pick;
+extern int g_editRow;
+extern int g_poolOffset;
+extern int g_targetMenu;
+extern int g_editMatch;
+extern char g_matchDraft[8];
+extern int g_editValueRow;
+extern char g_valueDraft[8];
+extern BYTE g_keyWas[256];
+extern int g_editFresh;
+extern int g_dragging;
+extern int g_dragDx;
+extern int g_dragDy;
+extern int g_hasOffset;
+extern int g_offX;
+extern int g_offY;
+
+#define g_mode g_model.mode
+#define g_gear g_model.gear
+#define g_locked g_model.locked
+#define g_rare g_model.rare
+#define g_count g_model.count
+#define g_lockScrolls g_model.lockScrolls
+#define g_unlockScrolls g_model.unlockScrolls
+#define g_levels g_model.levels
+#define g_values g_model.values
+#define g_names g_model.names
+#define g_rareLock g_model.rareLock
+#define g_targetRare g_model.targetRare
+#define g_match g_model.match
+#define g_condLevel g_model.condLevel
+#define g_condType g_model.condType
+#define g_condValue g_model.condValue
+#define g_poolCount g_model.poolCount
+#define g_poolType g_model.poolType
+#define g_poolName g_model.poolName
+
+void NsLogInit(HINSTANCE inst);
+void Log(const char *msg);
+void LoadOffset(void);
+void SaveOffset(void);
+
+void DecodeServerPacket(const unsigned char *src, int len, char *out, int outCap);
+unsigned short NextKeep(unsigned short last);
+unsigned short AdvanceKeep(unsigned short last, int steps);
+int DecodeClientPackets(const unsigned char *src, int len, int sessionId, char packets[][512], int maxPackets);
+int EncryptClientPacket(const char *plain, int sessionId, unsigned char *out, int outCap);
+void DecryptPrivateOnly(const unsigned char *src, int len, char *out, int outCap);
+
+void NsSessionInit(void);
+int IsWorld(SOCKET s);
+void NoteWorldSocket(SOCKET s);
+void RememberSessionFromFirstPacket(const unsigned char *src, int len);
+int RewriteClientSend(const unsigned char *src, int len, unsigned char *out, int outCap);
+void RememberKeepAlive(const unsigned char *src, int len);
+void SendUiText(const char *command);
+
+void SendUi(const char *action, int line);
+void SendUiPage(const char *action, int line, int page);
+void SendCondition(int page, int row);
+void ParseNsui(const char *text);
+const char *PoolName(int type);
+
+void ObserveServerBytes(const char *buf, int len);
+DWORD WINAPI HookThread(LPVOID unused);
+
+void NsGameWndRefresh(void);
+HWND NsGameWnd(void);
+
+void DrawCp(HDC dc, UINT cp, const char *text, RECT *rc, UINT format);
+void DrawUtf8(HDC dc, const char *text, RECT *rc, UINT format);
+void DrawButton(HDC dc, RECT rc, const char *label, COLORREF fill);
+void DrawTab(HDC dc, int index, const char *label);
+int Hit(RECT rc, int x, int y);
+RECT TabRect(int index);
+RECT CloseRect(void);
+RECT PageRowRect(int index);
+RECT ShieldRowRect(int index);
+RECT ConfirmRect(void);
+RECT UnlockRect(void);
+RECT StartRect(void);
+RECT CancelRect(void);
+RECT TargetRect(void);
+RECT RareLockRect(void);
+RECT TargetOptionRect(int rare);
+RECT MatchRect(void);
+RECT ClearPageRect(void);
+RECT PickerRect(int index);
+int FilledOnTab(int tab);
+const char *CondLevelText(int level);
+const char *LevelText(int level);
+int NextLevel(int level);
+
+void CommitMatchDraft(void);
+void CommitValueDraft(void);
+void CommitActiveEdits(void);
+void BeginMatchEdit(HWND hwnd);
+void BeginValueEdit(HWND hwnd, int row);
+void PollEditKeys(HWND hwnd);
+void AppendDigit(char *draft, int cap, char digit);
+void BackspaceDraft(char *draft);
+
+DWORD WINAPI UiThread(LPVOID unused);
