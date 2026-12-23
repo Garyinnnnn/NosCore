@@ -10,6 +10,7 @@ int g_poolOffset;
 int g_pickerFilter;
 int g_pickerHover = -1;
 int g_hoverClear = -1;
+int g_hoverValue = -1;
 int g_targetMenu;
 int g_editMatch;
 char g_matchDraft[8];

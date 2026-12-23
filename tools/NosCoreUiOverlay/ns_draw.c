@@ -62,38 +62,61 @@ RECT CloseRect(void)
     return rc;
 }
 
+RECT PageHeaderRect(void)
+{
+    RECT rc = { 16, 78, 656, 94 };
+    return rc;
+}
+
 RECT PageRowRect(int index)
 {
-    RECT rc = { 16, 84 + index * 32, 656, 112 + index * 32 };
+    RECT rc = { 16, 98 + index * 30, 656, 124 + index * 30 };
     return rc;
 }
 
 RECT PageLevelRect(int index)
 {
     RECT row = PageRowRect(index);
-    RECT rc = { 44, row.top, 108, row.bottom };
+    RECT rc = { 42, row.top + 3, 110, row.bottom - 3 };
     return rc;
 }
 
 RECT PageDropRect(int index)
 {
     RECT row = PageRowRect(index);
-    RECT rc = { 112, row.top, 392, row.bottom };
+    RECT rc = { 114, row.top + 2, 400, row.bottom - 2 };
     return rc;
 }
 
 RECT PageValueRect(int index)
 {
     RECT row = PageRowRect(index);
-    RECT rc = { 396, row.top, 620, row.bottom };
+    RECT rc = { 408, row.top + 3, 500, row.bottom - 3 };
+    return rc;
+}
+
+RECT PageRangeRect(int index)
+{
+    RECT row = PageRowRect(index);
+    RECT rc = { 508, row.top, 608, row.bottom };
     return rc;
 }
 
 RECT PageClearRect(int index)
 {
     RECT row = PageRowRect(index);
-    RECT rc = { 624, row.top, 652, row.bottom };
+    RECT rc = { 616, row.top + 3, 648, row.bottom - 3 };
     return rc;
+}
+
+void DrawValueField(HDC dc, RECT rc, const char *text, int focused, int hovered, int placeholder)
+{
+    COLORREF border = focused ? RGB(0xE8, 0xC9, 0x5A) : hovered ? RGB(0x9E, 0x7E, 0x3E) : RGB(0x5A, 0x4A, 0x32);
+    RECT textRc = { rc.left + 6, rc.top, rc.right - 4, rc.bottom };
+    DrawPanel(dc, rc, RGB(0x11, 0x0E, 0x0B), border);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, placeholder ? g_skin.text_hint : g_skin.text_main);
+    DrawUtf8(dc, text, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 }
 
 RECT ShieldRowRect(int index)
@@ -146,13 +169,13 @@ RECT TargetOptionRect(int rare)
 
 RECT MatchRect(void)
 {
-    RECT rc = { 16, 414, 250, 442 };
+    RECT rc = { 16, 406, 250, 434 };
     return rc;
 }
 
 RECT ClearPageRect(void)
 {
-    RECT rc = { 258, 414, 370, 442 };
+    RECT rc = { 258, 406, 370, 434 };
     return rc;
 }
 

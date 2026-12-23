@@ -224,51 +224,71 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             char match[48];
             int filled = FilledOnTab(g_tab);
             int shownK = g_match[g_tab] > 0 ? g_match[g_tab] : filled;
-            RECT hintRc = { 16, 62, 684, 78 };
+            RECT hintRc = { 16, 60, 684, 74 };
+            RECT header = PageHeaderRect();
+            RECT headNum = { 16, header.top, 40, header.bottom };
+            RECT headLevel = { 42, header.top, 110, header.bottom };
+            RECT headName = { 114, header.top, 400, header.bottom };
+            RECT headValue = { 408, header.top, 608, header.bottom };
+            RECT headClear = { 616, header.top, 648, header.bottom };
             SetTextColor(dc, g_skin.text_hint);
             DrawUtf8(dc, "任何一頁達成即停止；數值空白＝任何數值。", &hintRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            DrawPanel(dc, header, g_skin.bg_row_empty, g_skin.border_dim);
+            SetTextColor(dc, g_skin.text_hint);
+            DrawUtf8(dc, "#", &headNum, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            DrawUtf8(dc, "等級", &headLevel, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            DrawUtf8(dc, "盾效名稱", &headName, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            DrawUtf8(dc, "最低數值 / 合法範圍", &headValue, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            DrawUtf8(dc, "清除", &headClear, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             for (i = 0; i < MAX_ROWS; i++)
             {
                 char num[8];
-                char value[48];
+                char value[24];
+                char range[24];
                 RECT rr = PageRowRect(i);
                 RECT numRc = { 16, rr.top, 40, rr.bottom };
                 RECT levelRc = PageLevelRect(i);
                 RECT drop = PageDropRect(i);
                 RECT val = PageValueRect(i);
+                RECT rangeRc = PageRangeRect(i);
                 RECT del = PageClearRect(i);
                 int type = g_condType[g_tab][i];
                 int minValue = 0;
                 int maxValue = 0;
                 int hasRange = type > 0 && RangeFor(type, g_condLevel[g_tab][i], &minValue, &maxValue);
+                int focused = g_editValueRow == i;
+                int placeholder = 0;
+                int over = 0;
                 COLORREF rowFill = type > 0 ? g_skin.bg_row_set : g_skin.bg_row_empty;
                 COLORREF rowBorder = type > 0 ? g_skin.border_gold : g_skin.border_dim;
                 sprintf(num, "%d", i + 1);
+                range[0] = 0;
                 DrawPanel(dc, rr, rowFill, rowBorder);
-                if (g_editValueRow == i)
+                if (focused)
                 {
-                    if (hasRange) sprintf(value, "%s  %d~%d", g_valueDraft[0] ? g_valueDraft : "_", minValue, maxValue);
-                    else sprintf(value, "%s", g_valueDraft[0] ? g_valueDraft : "_");
+                    sprintf(value, "%s|", g_valueDraft);
+                    if (!g_valueDraft[0]) placeholder = 0;
+                    if (g_valueDraft[0] && hasRange)
+                    {
+                        int typed = atoi(g_valueDraft);
+                        over = typed < minValue || typed > maxValue;
+                    }
                 }
-                else if (g_condValue[g_tab][i] < 0)
+                else if (type <= 0 || g_condValue[g_tab][i] < 0)
                 {
-                    if (hasRange) sprintf(value, "留空=任意  %d~%d", minValue, maxValue);
-                    else strcpy(value, "留空=任意");
+                    strcpy(value, "任意");
+                    placeholder = 1;
                 }
-                else if (hasRange) sprintf(value, ">=%d  %d~%d", g_condValue[g_tab][i], minValue, maxValue);
                 else sprintf(value, ">=%d", g_condValue[g_tab][i]);
-                if (g_editValueRow == i && g_valueDraft[0] && hasRange)
-                {
-                    int typed = atoi(g_valueDraft);
-                    if (typed < minValue || typed > maxValue)
-                        sprintf(value, "%s  超出 %d~%d", g_valueDraft, minValue, maxValue);
-                }
+                if (hasRange) sprintf(range, over ? "超出 %d–%d" : "%d–%d", minValue, maxValue);
                 SetTextColor(dc, type > 0 ? g_skin.text_main : g_skin.text_hint);
                 DrawUtf8(dc, num, &numRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 DrawButton(dc, levelRc, CondLevelText(g_condLevel[g_tab][i]), RGB(40, 36, 30));
                 if (type > 0) DrawCp(dc, 950, PoolName(type), &drop, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 else DrawUtf8(dc, "選擇盾效", &drop, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                DrawUtf8(dc, value, &val, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                DrawValueField(dc, val, value, focused, g_hoverValue == i, placeholder);
+                SetTextColor(dc, over ? g_skin.danger_hover : g_skin.text_hint);
+                if (range[0]) DrawUtf8(dc, range, &rangeRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 DrawButton(dc, del, "X", g_hoverClear == i ? g_skin.danger_hover : RGB(56, 36, 36));
             }
             if (filled <= 0) sprintf(match, "要中 0 / 0");
@@ -535,6 +555,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         int i;
         int hover = -1;
         int clear = -1;
+        int valueHover = -1;
         if (g_dragging)
         {
             POINT pt;
@@ -552,12 +573,16 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         else if (g_tab >= 0 && g_tab <= 4 && !IsResultMode())
         {
             for (i = 0; i < MAX_ROWS; i++)
+            {
                 if (Hit(PageClearRect(i), x, y)) clear = i;
+                if (Hit(PageValueRect(i), x, y) && g_condType[g_tab][i] > 0) valueHover = i;
+            }
         }
-        if (hover != g_pickerHover || clear != g_hoverClear)
+        if (hover != g_pickerHover || clear != g_hoverClear || valueHover != g_hoverValue)
         {
             g_pickerHover = hover;
             g_hoverClear = clear;
+            g_hoverValue = valueHover;
             InvalidateRect(hwnd, NULL, TRUE);
         }
         return 0;
