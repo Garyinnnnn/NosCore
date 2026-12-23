@@ -979,6 +979,7 @@ DWORD WINAPI UiThread(LPVOID unused)
     wc.hbrBackground = (HBRUSH)GetStockObject(NULL_BRUSH);
     RegisterClassA(&wc);
     g_font = CreateFontA(16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, "Microsoft JhengHei");
+    g_selectedSlot = -1;
     NsItemsLoad();
     LoadOffset();
     g_editRow = -1;

@@ -7,16 +7,17 @@
 static char *g_nameByKey;
 static int g_nameKeys;
 static char *g_nameBlob;
-static int g_itemIcon[MAX_VNUM];
-static int g_itemNameAt[MAX_VNUM];
-static int g_itemType[MAX_VNUM];
-static int g_itemHeroic[MAX_VNUM];
-static int g_itemLevel[MAX_VNUM];
-static int g_itemClass[MAX_VNUM];
-static int g_itemPrice[MAX_VNUM];
-static int g_itemData[MAX_VNUM][5];
-static int g_itemBuff[MAX_VNUM][5][5];
-static int g_itemBuffCount[MAX_VNUM];
+/* 物品表改放到堆積。靜態 .data 會把 DLL 映像撐到數 MB，掛鉤裝好前客戶端可能已送出世界服握手包。 */
+static int *g_itemIcon;
+static int *g_itemNameAt;
+static int *g_itemType;
+static int *g_itemHeroic;
+static int *g_itemLevel;
+static int *g_itemClass;
+static int *g_itemPrice;
+static int *g_itemData;
+static int *g_itemBuff;
+static int *g_itemBuffCount;
 static int g_bagVnum[BAG_SLOTS];
 static int g_bagUpgrade[BAG_SLOTS];
 static int g_bagRare[BAG_SLOTS];
@@ -145,16 +146,23 @@ static void LoadItems(void)
         Log("Item.dat missing");
         return;
     }
-    memset(g_itemIcon, 0xFF, sizeof(g_itemIcon));
-    memset(g_itemNameAt, 0, sizeof(g_itemNameAt));
-    memset(g_itemType, 0xFF, sizeof(g_itemType));
-    memset(g_itemHeroic, 0, sizeof(g_itemHeroic));
-    memset(g_itemLevel, 0, sizeof(g_itemLevel));
-    memset(g_itemClass, 0, sizeof(g_itemClass));
-    memset(g_itemPrice, 0, sizeof(g_itemPrice));
-    memset(g_itemData, 0, sizeof(g_itemData));
-    memset(g_itemBuff, 0, sizeof(g_itemBuff));
-    memset(g_itemBuffCount, 0, sizeof(g_itemBuffCount));
+    if (!g_itemIcon || !g_itemNameAt || !g_itemType || !g_itemHeroic || !g_itemLevel
+        || !g_itemClass || !g_itemPrice || !g_itemData || !g_itemBuff || !g_itemBuffCount)
+    {
+        Log("item table alloc missing");
+        fclose(f);
+        return;
+    }
+    memset(g_itemIcon, 0xFF, sizeof(int) * MAX_VNUM);
+    memset(g_itemNameAt, 0, sizeof(int) * MAX_VNUM);
+    memset(g_itemType, 0xFF, sizeof(int) * MAX_VNUM);
+    memset(g_itemHeroic, 0, sizeof(int) * MAX_VNUM);
+    memset(g_itemLevel, 0, sizeof(int) * MAX_VNUM);
+    memset(g_itemClass, 0, sizeof(int) * MAX_VNUM);
+    memset(g_itemPrice, 0, sizeof(int) * MAX_VNUM);
+    memset(g_itemData, 0, sizeof(int) * MAX_VNUM * 5);
+    memset(g_itemBuff, 0, sizeof(int) * MAX_VNUM * 25);
+    memset(g_itemBuffCount, 0, sizeof(int) * MAX_VNUM);
     while (fgets(line, sizeof(line), f))
     {
         char *p = line;
@@ -224,7 +232,7 @@ static void LoadItems(void)
                 if (!tab) break;
                 cur = tab + 1;
                 if (field == 0) g_itemLevel[vnum] = atoi(cur);
-                else g_itemData[vnum][field - 1] = atoi(cur);
+                else g_itemData[vnum * 5 + field - 1] = atoi(cur);
                 field++;
             }
         }
@@ -247,7 +255,7 @@ static void LoadItems(void)
             {
                 int type = values[i * 5];
                 if (type == 0 || type == 255) continue;
-                memcpy(g_itemBuff[vnum][g_itemBuffCount[vnum]], values + i * 5, sizeof(int) * 5);
+                memcpy(g_itemBuff + (vnum * 25 + g_itemBuffCount[vnum] * 5), values + i * 5, sizeof(int) * 5);
                 g_itemBuffCount[vnum]++;
             }
         }
@@ -261,6 +269,16 @@ void NsItemsLoad(void)
     if (g_loaded) return;
     g_loaded = 1;
     for (i = 0; i < BAG_SLOTS; i++) g_bagVnum[i] = 0;
+    g_itemIcon = (int *)calloc((size_t)MAX_VNUM, sizeof(int));
+    g_itemNameAt = (int *)calloc((size_t)MAX_VNUM, sizeof(int));
+    g_itemType = (int *)calloc((size_t)MAX_VNUM, sizeof(int));
+    g_itemHeroic = (int *)calloc((size_t)MAX_VNUM, sizeof(int));
+    g_itemLevel = (int *)calloc((size_t)MAX_VNUM, sizeof(int));
+    g_itemClass = (int *)calloc((size_t)MAX_VNUM, sizeof(int));
+    g_itemPrice = (int *)calloc((size_t)MAX_VNUM, sizeof(int));
+    g_itemData = (int *)calloc((size_t)MAX_VNUM * 5, sizeof(int));
+    g_itemBuff = (int *)calloc((size_t)MAX_VNUM * 25, sizeof(int));
+    g_itemBuffCount = (int *)calloc((size_t)MAX_VNUM, sizeof(int));
     LoadNames();
     LoadItems();
     Log(g_nameBlob ? "item table loaded" : "item table missing");
@@ -269,7 +287,7 @@ void NsItemsLoad(void)
 const char *NsItemName(int vnum)
 {
     int key;
-    if (vnum <= 0 || vnum >= MAX_VNUM) return NULL;
+    if (!g_itemNameAt || vnum <= 0 || vnum >= MAX_VNUM) return NULL;
     key = g_itemNameAt[vnum];
     return NameForKey(key);
 }
@@ -294,31 +312,31 @@ int NsBagRare(int slot)
 
 int NsItemType(int vnum)
 {
-    if (vnum <= 0 || vnum >= MAX_VNUM) return -1;
+    if (!g_itemType || vnum <= 0 || vnum >= MAX_VNUM) return -1;
     return g_itemType[vnum];
 }
 
 int NsItemHeroic(int vnum)
 {
-    if (vnum <= 0 || vnum >= MAX_VNUM) return 0;
+    if (!g_itemHeroic || vnum <= 0 || vnum >= MAX_VNUM) return 0;
     return g_itemHeroic[vnum];
 }
 
 int NsItemNeedLevel(int vnum)
 {
-    if (vnum <= 0 || vnum >= MAX_VNUM) return 0;
+    if (!g_itemLevel || vnum <= 0 || vnum >= MAX_VNUM) return 0;
     return g_itemLevel[vnum];
 }
 
 int NsItemClass(int vnum)
 {
-    if (vnum <= 0 || vnum >= MAX_VNUM) return 0;
+    if (!g_itemClass || vnum <= 0 || vnum >= MAX_VNUM) return 0;
     return g_itemClass[vnum];
 }
 
 int NsItemPrice(int vnum)
 {
-    if (vnum <= 0 || vnum >= MAX_VNUM) return 0;
+    if (!g_itemPrice || vnum <= 0 || vnum >= MAX_VNUM) return 0;
     return g_itemPrice[vnum];
 }
 
@@ -329,12 +347,12 @@ void NsItemWeaponBase(int vnum, int *dmgMin, int *dmgMax, int *hit, int *critCha
     if (hit) *hit = 0;
     if (critChance) *critChance = 0;
     if (critDamage) *critDamage = 0;
-    if (vnum <= 0 || vnum >= MAX_VNUM) return;
-    if (dmgMin) *dmgMin = g_itemData[vnum][0];
-    if (dmgMax) *dmgMax = g_itemData[vnum][1];
-    if (hit) *hit = g_itemData[vnum][2];
-    if (critChance) *critChance = g_itemData[vnum][3];
-    if (critDamage) *critDamage = g_itemData[vnum][4];
+    if (!g_itemData || vnum <= 0 || vnum >= MAX_VNUM) return;
+    if (dmgMin) *dmgMin = g_itemData[vnum * 5 + 0];
+    if (dmgMax) *dmgMax = g_itemData[vnum * 5 + 1];
+    if (hit) *hit = g_itemData[vnum * 5 + 2];
+    if (critChance) *critChance = g_itemData[vnum * 5 + 3];
+    if (critDamage) *critDamage = g_itemData[vnum * 5 + 4];
 }
 
 void NsItemArmorBase(int vnum, int *closeDef, int *distDef, int *magicDef, int *dodge)
@@ -343,24 +361,24 @@ void NsItemArmorBase(int vnum, int *closeDef, int *distDef, int *magicDef, int *
     if (distDef) *distDef = 0;
     if (magicDef) *magicDef = 0;
     if (dodge) *dodge = 0;
-    if (vnum <= 0 || vnum >= MAX_VNUM) return;
-    if (closeDef) *closeDef = g_itemData[vnum][0];
-    if (distDef) *distDef = g_itemData[vnum][1];
-    if (magicDef) *magicDef = g_itemData[vnum][2];
-    if (dodge) *dodge = g_itemData[vnum][3];
+    if (!g_itemData || vnum <= 0 || vnum >= MAX_VNUM) return;
+    if (closeDef) *closeDef = g_itemData[vnum * 5 + 0];
+    if (distDef) *distDef = g_itemData[vnum * 5 + 1];
+    if (magicDef) *magicDef = g_itemData[vnum * 5 + 2];
+    if (dodge) *dodge = g_itemData[vnum * 5 + 3];
 }
 
 int NsItemBuffCount(int vnum)
 {
-    if (vnum <= 0 || vnum >= MAX_VNUM) return 0;
+    if (!g_itemBuffCount || vnum <= 0 || vnum >= MAX_VNUM) return 0;
     return g_itemBuffCount[vnum];
 }
 
 int NsItemBuffField(int vnum, int index, int field)
 {
-    if (vnum <= 0 || vnum >= MAX_VNUM || index < 0 || index >= g_itemBuffCount[vnum]) return 0;
+    if (!g_itemBuff || !g_itemBuffCount || vnum <= 0 || vnum >= MAX_VNUM || index < 0 || index >= g_itemBuffCount[vnum]) return 0;
     if (field < 0 || field > 4) return 0;
-    return g_itemBuff[vnum][index][field];
+    return g_itemBuff[vnum * 25 + index * 5 + field];
 }
 
 int NsGearInfoReady(int slot)
@@ -778,7 +796,7 @@ void NsDrawItemIcon(HDC dc, int vnum, int x, int y, int size)
     HDC mem;
     HGDIOBJ old;
     BLENDFUNCTION blend;
-    if (vnum <= 0 || vnum >= MAX_VNUM) return;
+    if (!g_itemIcon || vnum <= 0 || vnum >= MAX_VNUM) return;
     icon = g_itemIcon[vnum];
     bmp = IconBitmap(icon);
     if (!bmp) return;

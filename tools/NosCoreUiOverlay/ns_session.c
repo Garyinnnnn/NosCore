@@ -62,13 +62,23 @@ void RememberSessionFromFirstPacket(const unsigned char *src, int len)
     for (i = 0; i < end; i++) raw[i] = (unsigned char)(src[i] - 0x0F);
     /* First world packet is only private-encrypted. Its first byte is often above 0x7A. */
     DecryptPrivateOnly(raw, end, plain, sizeof(plain));
-    if (sscanf(plain, "%u %d", &keep, &sessionId) == 2)
+    /* 握手正文只有「序號 金鑰」，序號必須是 16 位元。誤把後面的遊戲包當成握手，會用錯金鑰加密注入包，伺服器就會判定沒有存活序號並斷線。 */
+    if (sscanf(plain, "%u %d", &keep, &sessionId) == 2 && keep <= 65534 && sessionId != 0)
     {
-        g_keepAlive = (unsigned short)keep;
-        g_sessionId = sessionId;
-        g_sessionKnown = 1;
-        sprintf(line, "session key captured id=%d keep=%u", sessionId, keep);
-        Log(line);
+        char extra[8];
+        if (sscanf(plain, "%u %d %7s", &keep, &sessionId, extra) == 2)
+        {
+            g_keepAlive = (unsigned short)keep;
+            g_sessionId = sessionId;
+            g_sessionKnown = 1;
+            sprintf(line, "session key captured id=%d keep=%u", sessionId, keep);
+            Log(line);
+        }
+        else
+        {
+            sprintf(line, "session handshake rejected plain=%s", plain);
+            Log(line);
+        }
     }
     else
     {
