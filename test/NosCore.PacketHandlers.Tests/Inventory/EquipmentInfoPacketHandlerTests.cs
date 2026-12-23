@@ -61,6 +61,8 @@ namespace NosCore.PacketHandlers.Tests.Inventory
             var optionLockOverlay = new Mock<NosCore.GameObject.Services.OptionLockService.IOptionLockOverlayService>();
             optionLockOverlay.Setup(o => o.OpenLockAsync(It.IsAny<ClientSession>(), It.IsAny<NosCore.GameObject.Services.ItemGenerationService.Item.WearableInstance>()))
                 .Returns(Task.CompletedTask);
+            optionLockOverlay.Setup(o => o.FollowGearAsync(It.IsAny<ClientSession>(), It.IsAny<NosCore.GameObject.Services.ItemGenerationService.Item.WearableInstance>()))
+                .Returns(Task.CompletedTask);
             optionLockDialog.Setup(d => d.OpenAsync(It.IsAny<ClientSession>(), It.IsAny<NosCore.GameObject.Services.ItemGenerationService.Item.WearableInstance>(), It.IsAny<bool>()))
                 .Returns(Task.CompletedTask);
             _handler = new EquipmentInfoPacketHandler(_itemInfoService.Object, itemCatalog.Object, ItemProvider, World.SessionRegistry,

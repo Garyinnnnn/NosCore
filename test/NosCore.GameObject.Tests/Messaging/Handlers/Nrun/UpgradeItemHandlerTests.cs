@@ -14,6 +14,7 @@ using NosCore.GameObject.Ecs.Interfaces;
 using NosCore.GameObject.Messaging.Handlers.Nrun;
 using NosCore.GameObject.Networking;
 using NosCore.GameObject.Networking.ClientSession;
+using NosCore.GameObject.Services.OptionLockService;
 using NosCore.Packets.ClientPackets.Npcs;
 using NosCore.Packets.Enumerations;
 using NosCore.Packets.ServerPackets.UI;
@@ -34,6 +35,8 @@ namespace NosCore.GameObject.Tests.Messaging.Handlers.Nrun
         {
             World = await TestWorld.CreateAsync();
             _session = await World.CreateSessionAsync();
+            var overlay = World.Freeze<Mock<IOptionLockOverlayService>>();
+            overlay.Setup(o => o.OpenFromNpcAsync(It.IsAny<ClientSession>())).Returns(Task.CompletedTask);
             _handler = World.Create<UpgradeItemHandler>();
         }
 

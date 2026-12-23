@@ -120,7 +120,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
 
     private sbyte TargetRare(ClientSession session, WearableInstance wearable, RarifyRollState state)
     {
-        var requested = session.AutoBet.TargetRare > 0
+        var requested = session.AutoBet.TargetRareSpecified || session.AutoBet.TargetRare > 0
             ? session.AutoBet.TargetRare
             : (sbyte)worldConfiguration.Value.MinRareOnNpcUpgrade;
         return (sbyte)Math.Min((int)requested, CeilingRare(wearable, state));
@@ -155,7 +155,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     private bool ShouldChain(ClientSession session, UpgradePacket packet, bool startedWithAmulet, RoundTracker tracker)
     {
         var auto = session.AutoBet;
-        var overlayFloor = auto.TargetRare > 0 || auto.HasAnyCondition || auto.RareLockActive;
+        var overlayFloor = auto.TargetRareSpecified || auto.TargetRare > 0 || auto.HasAnyCondition || auto.RareLockActive;
         if ((worldConfiguration.Value.MinRareOnNpcUpgrade == 0 && !overlayFloor) || TryReject(session, packet) is not null)
         {
             return false;

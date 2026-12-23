@@ -1279,12 +1279,17 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
 
         private void MinRareOnNpcUpgradeIs_(byte floor) => World.WorldConfiguration.Value.MinRareOnNpcUpgrade = floor;
 
-        private void OverlayTargetRareIs_(sbyte rare) => _session.AutoBet.TargetRare = rare;
+        private void OverlayTargetRareIs_(sbyte rare)
+        {
+            _session.AutoBet.TargetRare = rare;
+            _session.AutoBet.TargetRareSpecified = true;
+        }
 
         private void RareLockIsOn()
         {
             _session.AutoBet.RareLockActive = true;
             _session.AutoBet.TargetRare = 8;
+            _session.AutoBet.TargetRareSpecified = true;
         }
 
         private void TheFirstPageRequiresWeaponDamage()

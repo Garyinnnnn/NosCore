@@ -65,6 +65,9 @@ static int g_poolType[64];
 static char g_poolName[64][96];
 static int g_editRow;
 static int g_poolOffset;
+static int g_targetMenu;
+static int g_editMatch;
+static char g_matchDraft[8];
 static int g_dragging;
 static int g_dragDx;
 static int g_dragDy;
@@ -575,12 +578,16 @@ static void ParseNsui(const char *text)
     g_lockScrolls = lockScrolls;
     g_unlockScrolls = unlockScrolls;
     g_rareLock = rareLock;
-    g_targetRare = targetRare > 0 ? targetRare : 7;
+    g_targetRare = targetRare;
+    if (g_targetRare < 0) g_targetRare = 0;
+    if (g_targetRare > 8) g_targetRare = 8;
     g_count = count > MAX_ROWS ? MAX_ROWS : count;
     g_pick = 0;
     g_editRow = -1;
-    /* Scroll use opens the shield tab. Rarify opens the auto-stop pages. */
-    g_tab = strcmp(tok[1], "shield") == 0 ? 5 : 0;
+    g_targetMenu = 0;
+    /* Refresh keeps the tab the player is editing. First open still follows the packet mode. */
+    if (strcmp(tok[1], "refresh") != 0)
+        g_tab = strcmp(tok[1], "shield") == 0 ? 5 : 0;
     memset(g_names, 0, sizeof(g_names));
     memset(g_levels, 0, sizeof(g_levels));
     memset(g_values, 0, sizeof(g_values));
@@ -797,6 +804,8 @@ static void DrawButton(HDC dc, RECT rc, const char *label, COLORREF fill)
 #define WIN_W 700
 #define WIN_H 530
 #define TAB_SHIELD 5
+#define TAB_RARELOCK 6
+#define TAB_COUNT 7
 
 static int Hit(RECT rc, int x, int y)
 {
@@ -805,7 +814,7 @@ static int Hit(RECT rc, int x, int y)
 
 static RECT TabRect(int index)
 {
-    RECT rc = { 10 + index * 72, 34, 78 + index * 72, 58 };
+    RECT rc = { 8 + index * 96, 34, 100 + index * 96, 58 };
     return rc;
 }
 
@@ -853,14 +862,45 @@ static RECT CancelRect(void)
 
 static RECT TargetRect(void)
 {
-    RECT rc = { 12, 66, 160, 90 };
+    RECT rc = { 12, 78, 180, 106 };
     return rc;
 }
 
 static RECT RareLockRect(void)
 {
-    RECT rc = { 170, 66, 330, 90 };
+    RECT rc = { 12, 118, 180, 146 };
     return rc;
+}
+
+static RECT TargetOptionRect(int rare)
+{
+    RECT rc = { 190, 78 + rare * 24, 250, 100 + rare * 24 };
+    return rc;
+}
+
+static int FilledOnTab(int tab)
+{
+    int i, n = 0;
+    if (tab < 0 || tab > 4) return 0;
+    for (i = 0; i < MAX_ROWS; i++) if (g_condType[tab][i] > 0) n++;
+    return n;
+}
+
+static void CommitMatchDraft(void)
+{
+    int filled = FilledOnTab(g_tab);
+    int value;
+    if (!g_editMatch) return;
+    g_editMatch = 0;
+    if (filled <= 0)
+    {
+        SendUiPage("match", 0, g_tab);
+        return;
+    }
+    value = atoi(g_matchDraft);
+    if (value < 1) value = 1;
+    if (value > filled) value = filled;
+    SendUiPage("match", value, g_tab);
 }
 
 static RECT MatchRect(void)
@@ -953,11 +993,42 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg)
     {
     case WM_NSUI:
-        if (wp == 0) ShowWindow(hwnd, SW_HIDE);
+        if (wp == 0)
+        {
+            g_editMatch = 0;
+            g_targetMenu = 0;
+            ShowWindow(hwnd, SW_HIDE);
+        }
         else
         {
             ShowWindow(hwnd, SW_SHOW);
             InvalidateRect(hwnd, NULL, TRUE);
+        }
+        return 0;
+    case WM_CHAR:
+        if (g_editMatch && g_tab >= 0 && g_tab <= 4)
+        {
+            if (wp == '\r')
+            {
+                CommitMatchDraft();
+                InvalidateRect(hwnd, NULL, TRUE);
+                return 0;
+            }
+            if (wp == '\b')
+            {
+                size_t n = strlen(g_matchDraft);
+                if (n > 0) g_matchDraft[n - 1] = 0;
+                InvalidateRect(hwnd, NULL, TRUE);
+                return 0;
+            }
+            if (wp >= '0' && wp <= '9' && strlen(g_matchDraft) < 2)
+            {
+                size_t n = strlen(g_matchDraft);
+                g_matchDraft[n] = (char)wp;
+                g_matchDraft[n + 1] = 0;
+                InvalidateRect(hwnd, NULL, TRUE);
+                return 0;
+            }
         }
         return 0;
     case WM_PAINT:
@@ -967,7 +1038,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         RECT client;
         HBRUSH bg;
         int i;
-        static const char *tabs[] = { "頁一", "頁二", "頁三", "頁四", "頁五", "盾鎖" };
+        static const char *tabs[] = { "頁一", "頁二", "頁三", "頁四", "頁五", "盾鎖", "稀鎖" };
         GetClientRect(hwnd, &client);
         bg = CreateSolidBrush(RGB(28, 24, 22));
         FillRect(dc, &client, bg);
@@ -982,20 +1053,37 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             DrawCp(dc, 950, g_gear, &gr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
         DrawButton(dc, CloseRect(), "X", RGB(72, 40, 40));
-        for (i = 0; i < 6; i++) DrawTab(dc, i, tabs[i]);
-        if (g_tab != TAB_SHIELD)
+        for (i = 0; i < TAB_COUNT; i++) DrawTab(dc, i, tabs[i]);
+        if (g_tab == TAB_RARELOCK)
         {
             char cap[64];
             char rareLock[48];
-            char hint[96];
-            char match[48];
-            RECT hintRc = { 12, 96, 684, 120 };
+            RECT hintRc = { 12, 156, 684, 200 };
             sprintf(cap, "目標稀有度 R%d", g_targetRare);
             sprintf(rareLock, g_rareLock ? "稀鎖：開" : "稀鎖：關");
             DrawButton(dc, TargetRect(), cap, RGB(48, 44, 36));
             DrawButton(dc, RareLockRect(), rareLock, g_rareLock ? RGB(96, 64, 24) : RGB(48, 48, 48));
+            if (g_targetMenu)
+            {
+                for (i = 0; i <= 8; i++)
+                {
+                    char opt[8];
+                    sprintf(opt, "R%d", i);
+                    DrawButton(dc, TargetOptionRect(i), opt, i == g_targetRare ? RGB(96, 64, 24) : RGB(36, 36, 40));
+                }
+            }
             SetTextColor(dc, RGB(190, 190, 190));
-            DrawUtf8(dc, "任何一頁達成即停止；數值空白＝任何數值。稀鎖只洗稀有度。", &hintRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            DrawUtf8(dc, "稀鎖會鎖住全部盾效，只重骰稀有度 0–8。達到目標稀有度即停止。", &hintRc, DT_LEFT | DT_WORDBREAK);
+        }
+        else if (g_tab != TAB_SHIELD)
+        {
+            char hint[96];
+            char match[48];
+            int filled = FilledOnTab(g_tab);
+            int shownK = g_match[g_tab] > 0 ? g_match[g_tab] : filled;
+            RECT hintRc = { 12, 66, 684, 90 };
+            SetTextColor(dc, RGB(190, 190, 190));
+            DrawUtf8(dc, "任何一頁達成即停止；數值空白＝任何數值。", &hintRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             for (i = 0; i < MAX_ROWS; i++)
             {
                 char num[8];
@@ -1034,12 +1122,14 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (g_poolCount > 11)
                     DrawButton(dc, PickerRect(11), "下一頁", RGB(48, 44, 36));
             }
-            sprintf(match, "要中 %d 條", g_match[g_tab] > 0 ? g_match[g_tab] : 0);
-            DrawButton(dc, MatchRect(), match, RGB(48, 44, 36));
+            if (filled <= 0) sprintf(match, "要中 0 / 0");
+            else if (g_editMatch) sprintf(match, "要中 %s / %d", g_matchDraft[0] ? g_matchDraft : "_", filled);
+            else sprintf(match, "要中 %d / %d", shownK, filled);
+            DrawButton(dc, MatchRect(), match, filled > 0 ? RGB(48, 44, 36) : RGB(36, 36, 36));
             DrawButton(dc, ClearPageRect(), "清空本頁", RGB(56, 40, 36));
             (void)hint;
         }
-        else
+        else if (g_tab == TAB_SHIELD)
         {
             char status[160];
             char scrolls[96];
@@ -1107,11 +1197,14 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             SendUi("cancel", 0);
             return 0;
         }
-        for (i = 0; i < 6; i++)
+        for (i = 0; i < TAB_COUNT; i++)
         {
             if (Hit(TabRect(i), x, y))
             {
+                if (g_editMatch) CommitMatchDraft();
                 g_tab = i;
+                g_editRow = -1;
+                g_targetMenu = 0;
                 InvalidateRect(hwnd, NULL, TRUE);
                 return 0;
             }
@@ -1153,12 +1246,26 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 return 0;
             }
         }
-        else
+        else if (g_tab == TAB_RARELOCK)
         {
+            if (g_targetMenu)
+            {
+                for (i = 0; i <= 8; i++)
+                {
+                    if (Hit(TargetOptionRect(i), x, y))
+                    {
+                        char command[48];
+                        sprintf(command, "$NsUi target %d", i);
+                        SendUiText(command);
+                        g_targetMenu = 0;
+                        return 0;
+                    }
+                }
+            }
             if (Hit(TargetRect(), x, y))
             {
-                int next = g_targetRare >= 8 ? 1 : g_targetRare + 1;
-                SendUi("target", next);
+                g_targetMenu = !g_targetMenu;
+                InvalidateRect(hwnd, NULL, TRUE);
                 return 0;
             }
             if (Hit(RareLockRect(), x, y))
@@ -1168,14 +1275,17 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 SendUiText(command);
                 return 0;
             }
+        }
+        else
+        {
             if (Hit(MatchRect(), x, y))
             {
-                int filled = 0;
-                int next;
-                for (i = 0; i < MAX_ROWS; i++) if (g_condType[g_tab][i] > 0) filled++;
-                next = g_match[g_tab] + 1;
-                if (next > filled) next = 0;
-                SendUiPage("match", next, g_tab);
+                int filled = FilledOnTab(g_tab);
+                if (filled <= 0) return 0;
+                g_editMatch = 1;
+                g_matchDraft[0] = 0;
+                SetFocus(hwnd);
+                InvalidateRect(hwnd, NULL, TRUE);
                 return 0;
             }
             if (Hit(ClearPageRect(), x, y))
@@ -1252,7 +1362,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         int x = (short)LOWORD(lp);
         int y = (short)HIWORD(lp);
         int i;
-        if (g_tab == TAB_SHIELD) return 0;
+        if (g_tab == TAB_SHIELD || g_tab == TAB_RARELOCK) return 0;
         for (i = 0; i < MAX_ROWS; i++)
         {
             RECT rr = PageRowRect(i);

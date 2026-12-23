@@ -20,6 +20,8 @@ public static class ShellOptionNames
     public static IReadOnlyDictionary<byte, string> For(WearableInstance gear) =>
         gear.Item.ItemType == ItemType.Armor ? Armor : Weapon;
 
+    public static IReadOnlyDictionary<byte, string> ForWeapon() => Weapon;
+
     private static readonly Dictionary<byte, string> Weapon = new()
     {
         [1] = "攻擊力增加",

@@ -31,8 +31,10 @@ public sealed class AutoBetSessionState
 
     public bool RareLockActive { get; set; }
 
-    // 0 means fall back to the world rarity floor.
+    // 0 means fall back to the world rarity floor unless TargetRareSpecified is set.
     public sbyte TargetRare { get; set; }
+
+    public bool TargetRareSpecified { get; set; }
 
     public bool HasAnyCondition => Pages.Any(page => page.FilledCount > 0);
 }

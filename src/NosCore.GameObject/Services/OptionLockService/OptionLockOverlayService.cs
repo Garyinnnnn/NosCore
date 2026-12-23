@@ -26,6 +26,10 @@ public interface IOptionLockOverlayService
 
     Task OpenLockAsync(ClientSession session, WearableInstance gear);
 
+    Task OpenFromNpcAsync(ClientSession session);
+
+    Task FollowGearAsync(ClientSession session, WearableInstance gear);
+
     Task<bool> TryHoldRarifyAsync(ClientSession session, UpgradePacket packet);
 
     Task HandleAsync(ClientSession session, NsUiPacket packet);
@@ -48,7 +52,45 @@ public sealed class OptionLockOverlayService(
     {
         session.OverlayGearId = gear.Id;
         session.OverlayMode = "shield";
+        session.OverlayVisible = true;
+        session.OverlayOpenedTick = Environment.TickCount64;
         await SendWindow(session, gear, "shield");
+    }
+
+    public async Task OpenFromNpcAsync(ClientSession session)
+    {
+        if (!session.UiOverlayReady)
+        {
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        if (session.OverlayVisible && now - session.OverlayOpenedTick < 800)
+        {
+            return;
+        }
+
+        session.OverlayOpenedTick = now;
+        session.OverlayMode = "rarify";
+        session.OverlayVisible = true;
+        if (FindGear(session) is { } gear)
+        {
+            await SendWindow(session, gear, "rarify");
+            return;
+        }
+
+        await SendEmptyWindow(session, "rarify");
+    }
+
+    public async Task FollowGearAsync(ClientSession session, WearableInstance gear)
+    {
+        if (!session.UiOverlayReady || !session.OverlayVisible)
+        {
+            return;
+        }
+
+        session.OverlayGearId = gear.Id;
+        await SendWindow(session, gear, "refresh");
     }
 
     public async Task<bool> TryHoldRarifyAsync(ClientSession session, UpgradePacket packet)
@@ -83,7 +125,7 @@ public sealed class OptionLockOverlayService(
             return false;
         }
 
-        if (session.AutoBet.TargetRare <= 0)
+        if (!session.AutoBet.TargetRareSpecified && session.AutoBet.TargetRare <= 0)
         {
             session.AutoBet.TargetRare = gear.Item.IsHeroic ? (sbyte)8 : (sbyte)7;
         }
@@ -91,7 +133,10 @@ public sealed class OptionLockOverlayService(
         session.PendingRarify = packet;
         session.OverlayGearId = gear.Id;
         session.OverlayMode = "rarify";
-        await SendWindow(session, gear, "rarify");
+        var mode = session.OverlayVisible ? "refresh" : "rarify";
+        session.OverlayVisible = true;
+        session.OverlayOpenedTick = Environment.TickCount64;
+        await SendWindow(session, gear, mode);
         return true;
     }
 
@@ -115,6 +160,7 @@ public sealed class OptionLockOverlayService(
                 session.PendingRarify = null;
                 session.OverlayGearId = null;
                 session.OverlayMode = null;
+                session.OverlayVisible = false;
                 session.AutoBet.RareLockActive = false;
                 await session.SendPacketAsync(ClosePacket());
                 return;
@@ -130,7 +176,8 @@ public sealed class OptionLockOverlayService(
                 await RefreshAsync(session);
                 return;
             case "target" when packet.Line is { } rare:
-                session.AutoBet.TargetRare = (sbyte)Math.Clamp((int)rare, 1, 8);
+                session.AutoBet.TargetRare = (sbyte)Math.Clamp((int)rare, 0, 8);
+                session.AutoBet.TargetRareSpecified = true;
                 await RefreshAsync(session);
                 return;
             case "clear" when packet.Page is { } clearPage:
@@ -156,6 +203,7 @@ public sealed class OptionLockOverlayService(
         condition.Level = packet.Level ?? 0;
         condition.Type = packet.Type ?? 0;
         condition.MinValue = packet.Value is { } min && min >= 0 ? min : null;
+        ClampMatch(session.AutoBet.Pages[page]);
         await RefreshAsync(session);
     }
 
@@ -167,6 +215,27 @@ public sealed class OptionLockOverlayService(
         }
 
         session.AutoBet.Pages[page].MinMatchCount = count;
+        ClampMatch(session.AutoBet.Pages[page]);
+    }
+
+    private static void ClampMatch(AutoBetPage page)
+    {
+        var filled = page.FilledCount;
+        if (filled == 0)
+        {
+            page.MinMatchCount = 0;
+            return;
+        }
+
+        if (page.MinMatchCount == 0)
+        {
+            return;
+        }
+
+        if (page.MinMatchCount > filled)
+        {
+            page.MinMatchCount = (byte)filled;
+        }
     }
 
     private static void ClearPage(ClientSession session, byte page)
@@ -189,7 +258,13 @@ public sealed class OptionLockOverlayService(
     {
         if (FindGear(session) is { } gear)
         {
-            await SendWindow(session, gear, session.OverlayMode ?? "rarify");
+            await SendWindow(session, gear, "refresh");
+            return;
+        }
+
+        if (session.OverlayVisible)
+        {
+            await SendEmptyWindow(session, "refresh");
         }
     }
 
@@ -251,6 +326,7 @@ public sealed class OptionLockOverlayService(
         }
 
         session.RarifyOverlayConfirmed = true;
+        session.OverlayVisible = false;
         await session.SendPacketAsync(ClosePacket());
         try
         {
@@ -301,12 +377,45 @@ public sealed class OptionLockOverlayService(
             LockScrolls = (short)Math.Clamp(session.Character.InventoryService.CountItem(OptionLockService.LockScrollVNum), 0, short.MaxValue),
             UnlockScrolls = (short)Math.Clamp(session.Character.InventoryService.CountItem(OptionLockService.UnlockScrollVNum), 0, short.MaxValue),
             RareLock = (byte)(session.AutoBet.RareLockActive ? 1 : 0),
-            TargetRare = session.AutoBet.TargetRare,
+            TargetRare = session.AutoBet.TargetRareSpecified || session.AutoBet.TargetRare > 0
+                ? session.AutoBet.TargetRare
+                : (sbyte)7,
             GearName = name,
             Rows = string.IsNullOrEmpty(rows) ? "-" : rows,
             Conditions = string.IsNullOrEmpty(conditions) ? "-" : conditions,
             PageMatches = matches,
             Pool = string.IsNullOrEmpty(pool) ? "-" : pool,
+        });
+    }
+
+    private async Task SendEmptyWindow(ClientSession session, string mode)
+    {
+        var conditions = string.Join(';', session.AutoBet.Pages.SelectMany((page, pageIndex) =>
+            page.Rows.Select((row, rowIndex) => (page, pageIndex, row, rowIndex))
+                .Where(item => item.row.IsSet)
+                .Select(item =>
+                    $"{item.pageIndex},{item.rowIndex},{item.row.Level},{item.row.Type},{item.row.MinValue ?? -1}")));
+        var matches = string.Join(',', session.AutoBet.Pages.Select(page => page.MinMatchCount));
+        var pool = string.Join(';', ShellOptionNames.ForWeapon().OrderBy(pair => pair.Key)
+            .Select(pair => $"{pair.Key},{pair.Value}"));
+
+        await session.SendPacketAsync(new NsUiWindowPacket
+        {
+            Mode = mode,
+            Locked = 0,
+            Count = 0,
+            Rare = 0,
+            LockScrolls = (short)Math.Clamp(session.Character.InventoryService.CountItem(OptionLockService.LockScrollVNum), 0, short.MaxValue),
+            UnlockScrolls = (short)Math.Clamp(session.Character.InventoryService.CountItem(OptionLockService.UnlockScrollVNum), 0, short.MaxValue),
+            RareLock = (byte)(session.AutoBet.RareLockActive ? 1 : 0),
+            TargetRare = session.AutoBet.TargetRareSpecified || session.AutoBet.TargetRare > 0
+                ? session.AutoBet.TargetRare
+                : (sbyte)7,
+            GearName = "尚未選擇裝備",
+            Rows = "-",
+            Conditions = string.IsNullOrEmpty(conditions) ? "-" : conditions,
+            PageMatches = matches,
+            Pool = pool,
         });
     }
 

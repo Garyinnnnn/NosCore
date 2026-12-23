@@ -54,6 +54,10 @@ namespace NosCore.PacketHandlers.Inventory
                     await optionLockDialog.OpenAsync(clientSession, gear, unlock);
                 }
             }
+            else if (ownedByCharacter && item is WearableInstance followed)
+            {
+                await optionLockOverlay.FollowGearAsync(clientSession, followed);
+            }
 
             // 檢視自己的 SP 卡時帶入目前穿戴武器殼的 SL 加成，讓介面顯示 (+N)；交易／個人商店／樣品則不帶。
             var info = ownedByCharacter && item is SpecialistInstance
