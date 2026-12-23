@@ -27,28 +27,47 @@ static int HookFn(void *target, void *detour, BYTE *stolen, void **trampOut)
 {
     DWORD old;
     BYTE *tramp;
+    BYTE *src = (BYTE *)target;
     DWORD rel;
+    int steal = 5;
     if (!target || !VirtualProtect(target, 16, PAGE_EXECUTE_READWRITE, &old)) return 0;
-    memcpy(stolen, target, 5);
+    /* gdi32!TextOutW is a 6-byte jmp [imm32]. Copying 5 bytes splits that instruction and breaks login drawing. */
+    if (src[0] == 0xFF && src[1] == 0x25) steal = 6;
+    else if (src[0] != 0xE9 && !(src[0] == 0x8B && src[1] == 0xFF))
+    {
+        VirtualProtect(target, 16, old, &old);
+        return 0;
+    }
+    memcpy(stolen, src, (size_t)steal);
     tramp = (BYTE *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    if (!tramp) return 0;
+    if (!tramp)
+    {
+        VirtualProtect(target, 16, old, &old);
+        return 0;
+    }
     if (stolen[0] == 0xE9)
     {
-        DWORD oldDest = (DWORD)((BYTE *)target + 5 + *(DWORD *)(stolen + 1));
+        DWORD oldDest = (DWORD)(src + 5 + *(DWORD *)(stolen + 1));
         tramp[0] = 0xE9;
         rel = oldDest - (DWORD)(tramp + 5);
         memcpy(tramp + 1, &rel, 4);
+    }
+    else if (stolen[0] == 0xFF && stolen[1] == 0x25)
+    {
+        /* FF 25 uses an absolute pointer, so the copied jump stays valid from the trampoline. */
+        memcpy(tramp, stolen, 6);
     }
     else
     {
         memcpy(tramp, stolen, 5);
         tramp[5] = 0xE9;
-        rel = (DWORD)((BYTE *)target + 5 - (tramp + 10));
+        rel = (DWORD)(src + 5 - (tramp + 10));
         memcpy(tramp + 6, &rel, 4);
     }
-    ((BYTE *)target)[0] = 0xE9;
-    rel = (DWORD)((BYTE *)detour - ((BYTE *)target + 5));
-    memcpy((BYTE *)target + 1, &rel, 4);
+    src[0] = 0xE9;
+    rel = (DWORD)((BYTE *)detour - (src + 5));
+    memcpy(src + 1, &rel, 4);
+    if (steal == 6) src[5] = 0x90;
     VirtualProtect(target, 16, old, &old);
     FlushInstructionCache(GetCurrentProcess(), target, 16);
     *trampOut = tramp;
@@ -150,5 +169,9 @@ void NsTextHookInstall(void)
         g_drawTextW = (DrawTextWFn)g_drawTextWTramp;
         ok++;
     }
-    Log(ok ? "server tip hook ready" : "server tip hook failed");
+    {
+        char line[64];
+        sprintf(line, "server tip hook ready %d", ok);
+        Log(ok ? line : "server tip hook failed");
+    }
 }
