@@ -88,6 +88,9 @@ namespace NosCore.GameObject.Networking.ClientSession
 
         public bool OverlayVisible { get; set; }
 
+        // Set after a page or rare-lock hit. The next rarify round waits for resume or stop.
+        public bool PausedForConfirm { get; set; }
+
         public long OverlayOpenedTick { get; set; }
 
         // Auto-stop pages and the rare-lock switch last until logout.

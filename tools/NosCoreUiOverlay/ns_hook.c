@@ -56,7 +56,7 @@ void ObserveServerBytes(const char *buf, int len)
     while (i < g_rxLen)
     {
         int start = i;
-        char plain[8192];
+        char plain[12288];
         while (i < g_rxLen && g_rx[i] != 0xFF) i++;
         if (i >= g_rxLen) break;
         DecodeServerPacket(g_rx + start, i - start, plain, sizeof(plain));

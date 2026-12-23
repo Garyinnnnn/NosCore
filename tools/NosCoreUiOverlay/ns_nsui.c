@@ -124,17 +124,63 @@ const char *PoolName(int type)
     return "選擇盾效";
 }
 
+static void ParseRanges(char *text)
+{
+    char *ctx = NULL;
+    char *item;
+    g_rangeCount = 0;
+    if (!text || !text[0] || strcmp(text, "-") == 0) return;
+    item = strtok_s(text, ";", &ctx);
+    while (item && g_rangeCount < 160)
+    {
+        int type = 0, level = 0, minValue = 0, maxValue = 0;
+        if (sscanf(item, "%d,%d,%d,%d", &type, &level, &minValue, &maxValue) == 4)
+        {
+            g_rangeType[g_rangeCount] = type;
+            g_rangeLevel[g_rangeCount] = level;
+            g_rangeMin[g_rangeCount] = minValue;
+            g_rangeMax[g_rangeCount] = maxValue;
+            g_rangeCount++;
+        }
+        item = strtok_s(NULL, ";", &ctx);
+    }
+}
+
+static void ParseHitPages(char *text)
+{
+    int i;
+    for (i = 0; i < 5; i++) g_hitPage[i] = 0;
+    if (!text || !text[0] || strcmp(text, "-") == 0) return;
+    sscanf(text, "%d,%d,%d,%d,%d", &g_hitPage[0], &g_hitPage[1], &g_hitPage[2], &g_hitPage[3], &g_hitPage[4]);
+}
+
+static void ParseHitSlots(char *text)
+{
+    char *ctx = NULL;
+    char *item;
+    int i;
+    for (i = 0; i < MAX_ROWS; i++) g_hitSlot[i] = 0;
+    if (!text || !text[0] || strcmp(text, "-") == 0) return;
+    item = strtok_s(text, ",", &ctx);
+    while (item)
+    {
+        int slot = atoi(item);
+        if (slot >= 1 && slot <= MAX_ROWS) g_hitSlot[slot - 1] = 1;
+        item = strtok_s(NULL, ",", &ctx);
+    }
+}
+
 void ParseNsui(const char *text)
 {
-    char buf[8192];
+    char buf[12288];
     char *cursor;
-    char *tok[14];
+    char *tok[18];
     int n = 0;
     int locked, count, rare, lockScrolls, unlockScrolls, rareLock, targetRare;
     strncpy(buf, text, sizeof(buf) - 1);
     buf[sizeof(buf) - 1] = 0;
     cursor = buf;
-    while (n < 14)
+    while (n < 18)
     {
         tok[n] = NextToken(&cursor);
         if (!tok[n]) break;
@@ -146,7 +192,7 @@ void ParseNsui(const char *text)
         PostMessage(g_overlay ? g_overlay : HWND_BROADCAST, WM_NSUI, 0, 0);
         return;
     }
-    /* nsui mode locked count rare lockScrolls unlockScrolls rareLock targetRare gear rows conditions matches pool */
+    /* nsui mode ... pool [ranges hitKind hitPages hitSlots] */
     if (n < 13) return;
     locked = atoi(tok[2]);
     count = atoi(tok[3]);
@@ -171,11 +217,13 @@ void ParseNsui(const char *text)
     if (g_targetRare > 8) g_targetRare = 8;
     g_count = count > MAX_ROWS ? MAX_ROWS : count;
     g_pick = 0;
-    g_editRow = -1;
     g_targetMenu = 0;
-    /* Refresh keeps the tab the player is editing. First open still follows the packet mode. */
-    if (strcmp(tok[1], "refresh") != 0)
+    /* Refresh and result keep the row the player is editing. First open still follows the packet mode. */
+    if (strcmp(tok[1], "refresh") != 0 && strcmp(tok[1], "result") != 0)
+    {
+        g_editRow = -1;
         g_tab = strcmp(tok[1], "shield") == 0 ? 5 : 0;
+    }
     memset(g_names, 0, sizeof(g_names));
     memset(g_levels, 0, sizeof(g_levels));
     memset(g_values, 0, sizeof(g_values));
@@ -203,6 +251,11 @@ void ParseNsui(const char *text)
     ParseConditions(tok[11]);
     ParseMatches(tok[12]);
     ParsePool(n > 13 ? tok[13] : "-");
+    ParseRanges(n > 14 ? tok[14] : "-");
+    strncpy(g_hitKind, n > 15 ? tok[15] : "-", sizeof(g_hitKind) - 1);
+    g_hitKind[sizeof(g_hitKind) - 1] = 0;
+    ParseHitPages(n > 16 ? tok[16] : "-");
+    ParseHitSlots(n > 17 ? tok[17] : "-");
     LeaveCriticalSection(&g_lock);
     if (g_overlay) PostMessage(g_overlay, WM_NSUI, 1, 0);
 }

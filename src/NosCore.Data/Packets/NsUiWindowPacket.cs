@@ -51,5 +51,21 @@ namespace NosCore.Data.Packets
         // type,name;... for the current gear.
         [PacketIndex(12, EscapeSpaces = true)]
         public string? Pool { get; set; }
+
+        // type,level,min,max;... legal roll range for the current gear slot.
+        [PacketIndex(13, EscapeSpaces = true)]
+        public string? Ranges { get; set; }
+
+        // page, rare, both, or - when the window is not a confirm result.
+        [PacketIndex(14, EscapeSpaces = true)]
+        public string? HitKind { get; set; }
+
+        // Five flags, one per condition page: 1 if that page is met.
+        [PacketIndex(15, EscapeSpaces = true)]
+        public string? HitPages { get; set; }
+
+        // 1-based shell rows on the gear that matched a met page.
+        [PacketIndex(16, EscapeSpaces = true)]
+        public string? HitSlots { get; set; }
     }
 }

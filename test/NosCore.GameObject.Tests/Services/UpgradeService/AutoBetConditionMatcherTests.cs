@@ -61,6 +61,19 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
+        public void MatchedSlotsListsOptionsThatSatisfyAMetPage()
+        {
+            var state = new AutoBetSessionState();
+            state.Pages[0].Rows[0].Type = 1;
+            state.Pages[0].Rows[0].Level = 3;
+            state.Pages[0].Rows[0].MinValue = 10;
+
+            var options = new List<EquipmentOptionDto> { Option(3, 1, 12), Option(1, 2, 4) };
+            Assert.AreEqual("1,0,0,0,0", AutoBetConditionMatcher.PageFlags(state, options));
+            Assert.AreEqual("1", AutoBetConditionMatcher.MatchedSlots(state, options));
+        }
+
+        [TestMethod]
         public void OneGearOptionCannotSatisfyTwoRows()
         {
             var page = new AutoBetPage();

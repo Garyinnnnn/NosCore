@@ -1,5 +1,132 @@
 #include "ns_plugin.h"
 
+static void DrawPicker(HDC dc)
+{
+    RECT menu;
+    RECT title;
+    RECT pageRc;
+    char pageText[16];
+    int shown;
+    int i;
+    int pages;
+    int page;
+    if (g_editRow < 0 || g_tab < 0 || g_tab > 4 || IsResultMode()) return;
+    menu = PickerMenuRect();
+    DrawPanel(dc, menu, RGB(0x12, 0x10, 0x0E), g_skin.border_gold);
+    title = menu;
+    title.bottom = menu.top + 22;
+    SetTextColor(dc, g_skin.text_main);
+    DrawUtf8(dc, "選擇盾效", &title, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawButton(dc, PickerAllRect(), "全部", g_pickerFilter ? g_skin.bg_row_empty : RGB(96, 64, 24));
+    DrawButton(dc, PickerPvpRect(), "PVP", g_pickerFilter ? RGB(96, 64, 24) : g_skin.bg_row_empty);
+    shown = FilteredPoolCount() - g_poolOffset;
+    if (shown > 6) shown = 6;
+    for (i = 0; i < shown; i++)
+    {
+        int pool = FilteredPoolIndex(g_poolOffset + i);
+        RECT item = PickerItemRect(i);
+        COLORREF fill = (g_pickerHover == i) ? RGB(72, 56, 28) : g_skin.bg_row_set;
+        if (pool < 0) continue;
+        DrawPanel(dc, item, fill, g_pickerHover == i ? g_skin.border_gold : g_skin.border_dim);
+        SetTextColor(dc, g_skin.text_main);
+        DrawCp(dc, 950, g_poolName[pool], &item, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    }
+    pages = PickerPageCount();
+    page = g_poolOffset / 6 + 1;
+    sprintf(pageText, "%d / %d", page, pages);
+    pageRc = menu;
+    pageRc.top = menu.bottom - 24;
+    pageRc.bottom = menu.bottom - 4;
+    SetTextColor(dc, g_skin.text_hint);
+    DrawUtf8(dc, pageText, &pageRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawButton(dc, PickerPrevRect(), "上一頁", g_poolOffset > 0 ? RGB(48, 44, 36) : RGB(36, 34, 32));
+    DrawButton(dc, PickerNextRect(), "下一頁", g_poolOffset + 6 < FilteredPoolCount() ? RGB(48, 44, 36) : RGB(36, 34, 32));
+}
+
+static void DrawResult(HDC dc)
+{
+    RECT box = { 120, 120, 580, 400 };
+    RECT title = { 136, 132, 564, 156 };
+    RECT hint = { 136, 156, 564, 178 };
+    int i;
+    if (!IsResultMode()) return;
+    DrawPanel(dc, box, RGB(0x12, 0x10, 0x0E), g_skin.border_gold);
+    SetTextColor(dc, g_skin.border_gold);
+    DrawUtf8(dc, "條件已達成，已暫停強化", &title, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    SetTextColor(dc, g_skin.text_hint);
+    if (strcmp(g_hitKind, "rare") == 0) DrawUtf8(dc, "稀鎖已達目標稀有度。關閉視窗即停止。", &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    else if (strcmp(g_hitKind, "both") == 0) DrawUtf8(dc, "頁條件與稀鎖皆已達成。關閉視窗即停止。", &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    else DrawUtf8(dc, "高亮列為符合條件的盾效。關閉視窗即停止。", &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    for (i = 0; i < g_count && i < 8; i++)
+    {
+        char line[160];
+        RECT row = { 136, 184 + i * 20, 564, 202 + i * 20 };
+        sprintf(line, "%d.  %s  %s  %d", i + 1, LevelText(g_levels[i]), g_names[i], g_values[i]);
+        if (g_hitSlot[i]) DrawPanel(dc, row, RGB(72, 56, 28), g_skin.border_gold);
+        SetTextColor(dc, g_hitSlot[i] ? g_skin.text_main : g_skin.text_hint);
+        DrawCp(dc, 950, line, &row, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    }
+    DrawButton(dc, ResultStopRect(), "保留並停止", RGB(64, 40, 40));
+    DrawButton(dc, ResultResumeRect(), "繼續沖", RGB(120, 84, 28));
+}
+
+static int HandlePickerClick(HWND hwnd, int x, int y)
+{
+    int i;
+    int shown;
+    if (g_editRow < 0 || g_tab < 0 || g_tab > 4) return 0;
+    if (Hit(PickerAllRect(), x, y))
+    {
+        g_pickerFilter = 0;
+        g_poolOffset = 0;
+        InvalidateRect(hwnd, NULL, TRUE);
+        return 1;
+    }
+    if (Hit(PickerPvpRect(), x, y))
+    {
+        g_pickerFilter = 1;
+        g_poolOffset = 0;
+        InvalidateRect(hwnd, NULL, TRUE);
+        return 1;
+    }
+    if (Hit(PickerPrevRect(), x, y))
+    {
+        if (g_poolOffset >= 6) g_poolOffset -= 6;
+        InvalidateRect(hwnd, NULL, TRUE);
+        return 1;
+    }
+    if (Hit(PickerNextRect(), x, y))
+    {
+        if (g_poolOffset + 6 < FilteredPoolCount()) g_poolOffset += 6;
+        InvalidateRect(hwnd, NULL, TRUE);
+        return 1;
+    }
+    shown = FilteredPoolCount() - g_poolOffset;
+    if (shown > 6) shown = 6;
+    for (i = 0; i < shown; i++)
+    {
+        if (Hit(PickerItemRect(i), x, y))
+        {
+            int pool = FilteredPoolIndex(g_poolOffset + i);
+            if (pool >= 0)
+            {
+                g_condType[g_tab][g_editRow] = g_poolType[pool];
+                SendCondition(g_tab, g_editRow);
+            }
+            g_editRow = -1;
+            g_pickerHover = -1;
+            InvalidateRect(hwnd, NULL, TRUE);
+            return 1;
+        }
+    }
+    if (Hit(PickerMenuRect(), x, y)) return 1;
+    /* Outside click only closes the menu so the covered X cannot fire. */
+    g_editRow = -1;
+    g_pickerHover = -1;
+    InvalidateRect(hwnd, NULL, TRUE);
+    return 1;
+}
+
 static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg)
@@ -10,6 +137,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_editMatch = 0;
             g_editValueRow = -1;
             g_targetMenu = 0;
+            g_editRow = -1;
             ShowWindow(hwnd, SW_HIDE);
         }
         else
@@ -21,6 +149,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_MOUSEACTIVATE:
         return MA_ACTIVATE;
     case WM_CHAR:
+        if (IsResultMode()) return 0;
         if ((g_editMatch || g_editValueRow >= 0) && g_tab >= 0 && g_tab <= 4)
         {
             char *draft = g_editMatch ? g_matchDraft : g_valueDraft;
@@ -55,12 +184,12 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         int i;
         static const char *tabs[] = { "頁一", "頁二", "頁三", "頁四", "頁五", "盾鎖", "稀鎖" };
         GetClientRect(hwnd, &client);
-        bg = CreateSolidBrush(RGB(28, 24, 22));
+        bg = CreateSolidBrush(g_skin.bg_panel);
         FillRect(dc, &client, bg);
         DeleteObject(bg);
         SelectObject(dc, g_font);
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(232, 196, 96));
+        SetTextColor(dc, g_skin.border_gold);
         {
             RECT tr = { 12, 6, 280, 28 };
             RECT gr = { 280, 6, WIN_W - 36, 28 };
@@ -87,63 +216,67 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     DrawButton(dc, TargetOptionRect(i), opt, i == g_targetRare ? RGB(96, 64, 24) : RGB(36, 36, 40));
                 }
             }
-            SetTextColor(dc, RGB(190, 190, 190));
+            SetTextColor(dc, g_skin.text_hint);
             DrawUtf8(dc, "稀鎖會鎖住全部盾效，只重骰稀有度 0–8。達到目標稀有度即停止。", &hintRc, DT_LEFT | DT_WORDBREAK);
         }
         else if (g_tab != TAB_SHIELD)
         {
-            char hint[96];
             char match[48];
             int filled = FilledOnTab(g_tab);
             int shownK = g_match[g_tab] > 0 ? g_match[g_tab] : filled;
-            RECT hintRc = { 12, 66, 684, 90 };
-            SetTextColor(dc, RGB(190, 190, 190));
+            RECT hintRc = { 16, 62, 684, 78 };
+            SetTextColor(dc, g_skin.text_hint);
             DrawUtf8(dc, "任何一頁達成即停止；數值空白＝任何數值。", &hintRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             for (i = 0; i < MAX_ROWS; i++)
             {
                 char num[8];
-                char value[16];
+                char value[48];
                 RECT rr = PageRowRect(i);
-                RECT levelRc = { 12, rr.top, 64, rr.bottom };
-                RECT numRc = { 68, rr.top, 92, rr.bottom };
-                RECT drop = { 96, rr.top, 430, rr.bottom };
-                RECT val = { 438, rr.top, 560, rr.bottom };
-                RECT del = { 572, rr.top, 596, rr.bottom };
+                RECT numRc = { 16, rr.top, 40, rr.bottom };
+                RECT levelRc = PageLevelRect(i);
+                RECT drop = PageDropRect(i);
+                RECT val = PageValueRect(i);
+                RECT del = PageClearRect(i);
                 int type = g_condType[g_tab][i];
-                sprintf(num, "%d.", i + 1);
-                if (g_editValueRow == i) sprintf(value, "%s", g_valueDraft[0] ? g_valueDraft : "_");
-                else if (g_condValue[g_tab][i] < 0) strcpy(value, "任何");
+                int minValue = 0;
+                int maxValue = 0;
+                int hasRange = type > 0 && RangeFor(type, g_condLevel[g_tab][i], &minValue, &maxValue);
+                COLORREF rowFill = type > 0 ? g_skin.bg_row_set : g_skin.bg_row_empty;
+                COLORREF rowBorder = type > 0 ? g_skin.border_gold : g_skin.border_dim;
+                sprintf(num, "%d", i + 1);
+                DrawPanel(dc, rr, rowFill, rowBorder);
+                if (g_editValueRow == i)
+                {
+                    if (hasRange) sprintf(value, "%s  %d~%d", g_valueDraft[0] ? g_valueDraft : "_", minValue, maxValue);
+                    else sprintf(value, "%s", g_valueDraft[0] ? g_valueDraft : "_");
+                }
+                else if (g_condValue[g_tab][i] < 0)
+                {
+                    if (hasRange) sprintf(value, "留空=任意  %d~%d", minValue, maxValue);
+                    else strcpy(value, "留空=任意");
+                }
+                else if (hasRange) sprintf(value, ">=%d  %d~%d", g_condValue[g_tab][i], minValue, maxValue);
                 else sprintf(value, ">=%d", g_condValue[g_tab][i]);
-                SetTextColor(dc, RGB(220, 200, 140));
-                DrawButton(dc, levelRc, CondLevelText(g_condLevel[g_tab][i]), RGB(40, 40, 44));
-                DrawUtf8(dc, num, &numRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                DrawButton(dc, drop, "", RGB(36, 36, 40));
-                SetTextColor(dc, RGB(230, 230, 230));
+                if (g_editValueRow == i && g_valueDraft[0] && hasRange)
+                {
+                    int typed = atoi(g_valueDraft);
+                    if (typed < minValue || typed > maxValue)
+                        sprintf(value, "%s  超出 %d~%d", g_valueDraft, minValue, maxValue);
+                }
+                SetTextColor(dc, type > 0 ? g_skin.text_main : g_skin.text_hint);
+                DrawUtf8(dc, num, &numRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                DrawButton(dc, levelRc, CondLevelText(g_condLevel[g_tab][i]), RGB(40, 36, 30));
                 if (type > 0) DrawCp(dc, 950, PoolName(type), &drop, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 else DrawUtf8(dc, "選擇盾效", &drop, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                DrawButton(dc, val, value, RGB(36, 36, 40));
-                DrawButton(dc, del, "X", RGB(56, 36, 36));
-            }
-            if (g_editRow >= 0)
-            {
-                int shown = g_poolCount - g_poolOffset;
-                if (shown > 11) shown = 11;
-                for (i = 0; i < shown; i++)
-                {
-                    RECT pick = PickerRect(i);
-                    DrawButton(dc, pick, "", RGB(28, 32, 40));
-                    SetTextColor(dc, RGB(230, 230, 230));
-                    DrawCp(dc, 950, g_poolName[g_poolOffset + i], &pick, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                }
-                if (g_poolCount > 11)
-                    DrawButton(dc, PickerRect(11), "下一頁", RGB(48, 44, 36));
+                DrawUtf8(dc, value, &val, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                DrawButton(dc, del, "X", g_hoverClear == i ? g_skin.danger_hover : RGB(56, 36, 36));
             }
             if (filled <= 0) sprintf(match, "要中 0 / 0");
             else if (g_editMatch) sprintf(match, "要中 %s / %d", g_matchDraft[0] ? g_matchDraft : "_", filled);
             else sprintf(match, "要中 %d / %d", shownK, filled);
             DrawButton(dc, MatchRect(), match, filled > 0 ? RGB(48, 44, 36) : RGB(36, 36, 36));
             DrawButton(dc, ClearPageRect(), "清空本頁", RGB(56, 40, 36));
-            (void)hint;
+            DrawPicker(dc);
         }
         else if (g_tab == TAB_SHIELD)
         {
@@ -155,9 +288,9 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g_locked > 0) sprintf(status, "狀態：只洗第 %d 條，其餘已鎖定保護", g_locked);
             else sprintf(status, "狀態：未鎖定。選一條後按確認鎖定。");
             sprintf(scrolls, "鎖定捲軸 %d    解除鎖定捲軸 %d", g_lockScrolls, g_unlockScrolls);
-            SetTextColor(dc, RGB(232, 196, 96));
+            SetTextColor(dc, g_skin.border_gold);
             DrawUtf8(dc, status, &st, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            SetTextColor(dc, RGB(200, 200, 200));
+            SetTextColor(dc, g_skin.text_main);
             DrawUtf8(dc, scrolls, &sc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             DrawUtf8(dc, "以下為這件裝備目前的盾效，編號對應鎖定目標。", &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             for (i = 0; i < g_count; i++)
@@ -198,8 +331,12 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             else
                 DrawButton(dc, UnlockRect(), "解除鎖定", RGB(40, 40, 40));
         }
-        DrawButton(dc, StartRect(), "開始強化", RGB(120, 84, 28));
-        DrawButton(dc, CancelRect(), "取消", RGB(64, 40, 40));
+        if (!IsResultMode())
+        {
+            DrawButton(dc, StartRect(), "開始強化", RGB(120, 84, 28));
+            DrawButton(dc, CancelRect(), "取消", RGB(64, 40, 40));
+        }
+        DrawResult(dc);
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -208,6 +345,12 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         int x = (short)LOWORD(lp);
         int y = (short)HIWORD(lp);
         int i;
+        if (IsResultMode())
+        {
+            if (Hit(ResultStopRect(), x, y) || Hit(CloseRect(), x, y)) SendUi("stop", 0);
+            else if (Hit(ResultResumeRect(), x, y)) SendUi("resume", 0);
+            return 0;
+        }
         if (Hit(CloseRect(), x, y) || Hit(CancelRect(), x, y))
         {
             g_editMatch = 0;
@@ -215,15 +358,16 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             SendUi("cancel", 0);
             return 0;
         }
+        if (g_editRow >= 0 && g_tab >= 0 && g_tab <= 4)
+        {
+            HandlePickerClick(hwnd, x, y);
+            return 0;
+        }
         {
             int keepMatch = (g_tab >= 0 && g_tab <= 4) && Hit(MatchRect(), x, y);
             int keepValue = 0;
             if (g_editValueRow >= 0 && g_tab >= 0 && g_tab <= 4)
-            {
-                RECT rr = PageRowRect(g_editValueRow);
-                RECT val = { 438, rr.top, 560, rr.bottom };
-                keepValue = Hit(val, x, y);
-            }
+                keepValue = Hit(PageValueRect(g_editValueRow), x, y);
             if (!keepMatch && !keepValue) CommitActiveEdits();
         }
         for (i = 0; i < TAB_COUNT; i++)
@@ -317,58 +461,30 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 SendUiPage("clear", 0, g_tab);
                 return 0;
             }
-            if (g_editRow >= 0)
-            {
-                int shown = g_poolCount - g_poolOffset;
-                if (shown > 11) shown = 11;
-                if (g_poolCount > 11 && Hit(PickerRect(11), x, y))
-                {
-                    g_poolOffset += 11;
-                    if (g_poolOffset >= g_poolCount) g_poolOffset = 0;
-                    InvalidateRect(hwnd, NULL, TRUE);
-                    return 0;
-                }
-                for (i = 0; i < shown; i++)
-                {
-                    if (Hit(PickerRect(i), x, y))
-                    {
-                        g_condType[g_tab][g_editRow] = g_poolType[g_poolOffset + i];
-                        SendCondition(g_tab, g_editRow);
-                        g_editRow = -1;
-                        InvalidateRect(hwnd, NULL, TRUE);
-                        return 0;
-                    }
-                }
-                g_editRow = -1;
-            }
             for (i = 0; i < MAX_ROWS; i++)
             {
-                RECT rr = PageRowRect(i);
-                RECT levelRc = { 12, rr.top, 64, rr.bottom };
-                RECT drop = { 96, rr.top, 430, rr.bottom };
-                RECT val = { 438, rr.top, 560, rr.bottom };
-                RECT del = { 572, rr.top, 596, rr.bottom };
-                if (Hit(levelRc, x, y))
+                if (Hit(PageLevelRect(i), x, y))
                 {
                     g_condLevel[g_tab][i] = NextLevel(g_condLevel[g_tab][i]);
                     if (g_condType[g_tab][i] > 0) SendCondition(g_tab, i);
                     InvalidateRect(hwnd, NULL, TRUE);
                     return 0;
                 }
-                if (Hit(drop, x, y))
+                if (Hit(PageDropRect(i), x, y))
                 {
                     g_editRow = i;
                     g_poolOffset = 0;
+                    g_pickerHover = -1;
                     InvalidateRect(hwnd, NULL, TRUE);
                     return 0;
                 }
-                if (Hit(val, x, y) && g_condType[g_tab][i] > 0)
+                if (Hit(PageValueRect(i), x, y) && g_condType[g_tab][i] > 0)
                 {
                     BeginValueEdit(hwnd, i);
                     InvalidateRect(hwnd, NULL, TRUE);
                     return 0;
                 }
-                if (Hit(del, x, y))
+                if (Hit(PageClearRect(i), x, y))
                 {
                     g_condLevel[g_tab][i] = 0;
                     g_condType[g_tab][i] = 0;
@@ -386,13 +502,12 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         int x = (short)LOWORD(lp);
         int y = (short)HIWORD(lp);
         int i;
-        if (g_tab == TAB_SHIELD || g_tab == TAB_RARELOCK) return 0;
+        if (IsResultMode() || g_tab == TAB_SHIELD || g_tab == TAB_RARELOCK) return 0;
+        if (g_editRow >= 0) return 0;
         if (g_editMatch) CommitMatchDraft();
         for (i = 0; i < MAX_ROWS; i++)
         {
-            RECT rr = PageRowRect(i);
-            RECT val = { 438, rr.top, 560, rr.bottom };
-            if (Hit(val, x, y) && g_condType[g_tab][i] > 0)
+            if (Hit(PageValueRect(i), x, y) && g_condType[g_tab][i] > 0)
             {
                 g_condValue[g_tab][i] = -1;
                 g_editValueRow = -1;
@@ -403,14 +518,50 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     }
+    case WM_MOUSEWHEEL:
+        if (g_editRow >= 0 && g_tab >= 0 && g_tab <= 4 && !IsResultMode())
+        {
+            int delta = GET_WHEEL_DELTA_WPARAM(wp);
+            if (delta > 0 && g_poolOffset >= 6) g_poolOffset -= 6;
+            else if (delta < 0 && g_poolOffset + 6 < FilteredPoolCount()) g_poolOffset += 6;
+            g_pickerHover = -1;
+            InvalidateRect(hwnd, NULL, TRUE);
+        }
+        return 0;
     case WM_MOUSEMOVE:
+    {
+        int x = (short)LOWORD(lp);
+        int y = (short)HIWORD(lp);
+        int i;
+        int hover = -1;
+        int clear = -1;
         if (g_dragging)
         {
             POINT pt;
             GetCursorPos(&pt);
             SetWindowPos(hwnd, HWND_TOPMOST, pt.x - g_dragDx, pt.y - g_dragDy, WIN_W, WIN_H, SWP_NOACTIVATE);
+            return 0;
+        }
+        if (g_editRow >= 0 && g_tab >= 0 && g_tab <= 4 && !IsResultMode())
+        {
+            int shown = FilteredPoolCount() - g_poolOffset;
+            if (shown > 6) shown = 6;
+            for (i = 0; i < shown; i++)
+                if (Hit(PickerItemRect(i), x, y)) hover = i;
+        }
+        else if (g_tab >= 0 && g_tab <= 4 && !IsResultMode())
+        {
+            for (i = 0; i < MAX_ROWS; i++)
+                if (Hit(PageClearRect(i), x, y)) clear = i;
+        }
+        if (hover != g_pickerHover || clear != g_hoverClear)
+        {
+            g_pickerHover = hover;
+            g_hoverClear = clear;
+            InvalidateRect(hwnd, NULL, TRUE);
         }
         return 0;
+    }
     case WM_LBUTTONUP:
         if (g_dragging)
         {

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include "ui_template_spec.h"
 
 #define WM_NSUI (WM_APP + 41)
 #define MAX_ROWS 10
@@ -41,6 +42,14 @@ typedef struct OverlayModel
     int poolCount;
     int poolType[64];
     char poolName[64][96];
+    int rangeCount;
+    int rangeType[160];
+    int rangeLevel[160];
+    int rangeMin[160];
+    int rangeMax[160];
+    char hitKind[8];
+    int hitPage[5];
+    int hitSlot[MAX_ROWS];
 } OverlayModel;
 
 extern OverlayModel g_model;
@@ -67,6 +76,9 @@ extern int g_tab;
 extern int g_pick;
 extern int g_editRow;
 extern int g_poolOffset;
+extern int g_pickerFilter;
+extern int g_pickerHover;
+extern int g_hoverClear;
 extern int g_targetMenu;
 extern int g_editMatch;
 extern char g_matchDraft[8];
@@ -100,6 +112,14 @@ extern int g_offY;
 #define g_poolCount g_model.poolCount
 #define g_poolType g_model.poolType
 #define g_poolName g_model.poolName
+#define g_rangeCount g_model.rangeCount
+#define g_rangeType g_model.rangeType
+#define g_rangeLevel g_model.rangeLevel
+#define g_rangeMin g_model.rangeMin
+#define g_rangeMax g_model.rangeMax
+#define g_hitKind g_model.hitKind
+#define g_hitPage g_model.hitPage
+#define g_hitSlot g_model.hitSlot
 
 void NsLogInit(HINSTANCE inst);
 void Log(const char *msg);
@@ -136,11 +156,17 @@ HWND NsGameWnd(void);
 void DrawCp(HDC dc, UINT cp, const char *text, RECT *rc, UINT format);
 void DrawUtf8(HDC dc, const char *text, RECT *rc, UINT format);
 void DrawButton(HDC dc, RECT rc, const char *label, COLORREF fill);
+void DrawPanel(HDC dc, RECT rc, COLORREF fill, COLORREF border);
 void DrawTab(HDC dc, int index, const char *label);
 int Hit(RECT rc, int x, int y);
+int IsResultMode(void);
 RECT TabRect(int index);
 RECT CloseRect(void);
 RECT PageRowRect(int index);
+RECT PageLevelRect(int index);
+RECT PageDropRect(int index);
+RECT PageValueRect(int index);
+RECT PageClearRect(int index);
 RECT ShieldRowRect(int index);
 RECT ConfirmRect(void);
 RECT UnlockRect(void);
@@ -151,8 +177,19 @@ RECT RareLockRect(void);
 RECT TargetOptionRect(int rare);
 RECT MatchRect(void);
 RECT ClearPageRect(void);
-RECT PickerRect(int index);
+RECT PickerMenuRect(void);
+RECT PickerItemRect(int visible);
+RECT PickerPrevRect(void);
+RECT PickerNextRect(void);
+RECT PickerAllRect(void);
+RECT PickerPvpRect(void);
+RECT ResultStopRect(void);
+RECT ResultResumeRect(void);
 int FilledOnTab(int tab);
+int FilteredPoolCount(void);
+int FilteredPoolIndex(int visible);
+int PickerPageCount(void);
+int RangeFor(int type, int level, int *minValue, int *maxValue);
 const char *CondLevelText(int level);
 const char *LevelText(int level);
 int NextLevel(int level);

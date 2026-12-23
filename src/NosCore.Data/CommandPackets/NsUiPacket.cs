@@ -24,6 +24,6 @@ namespace NosCore.Data.CommandPackets
         [PacketIndex(5, IsOptional = true)]
         public int? Value { get; set; }
 
-        public override string Help() => "$NsUi hello|lock|unlock|start|cancel|set|match|rarelock|target|clear";
+        public override string Help() => "$NsUi hello|lock|unlock|start|cancel|set|match|rarelock|target|clear|resume|stop";
     }
 }

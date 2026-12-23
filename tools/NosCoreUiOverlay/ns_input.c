@@ -69,9 +69,19 @@ void CommitValueDraft(void)
     if (!g_valueDraft[0]) value = -1;
     else
     {
+        int minValue = 1;
+        int maxValue = 1000;
         value = atoi(g_valueDraft);
         if (value < 0) value = -1;
-        if (value > 1000) value = 1000;
+        else
+        {
+            if (!RangeFor(g_condType[g_tab][g_editValueRow], g_condLevel[g_tab][g_editValueRow], &minValue, &maxValue))
+            {
+                minValue = 1;
+                maxValue = 1000;
+            }
+            value = NsClampRuleValue(value, minValue, maxValue);
+        }
     }
     g_condValue[g_tab][g_editValueRow] = value;
     SendCondition(g_tab, g_editValueRow);

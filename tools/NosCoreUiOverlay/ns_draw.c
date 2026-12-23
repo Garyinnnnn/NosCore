@@ -1,5 +1,10 @@
 #include "ns_plugin.h"
 
+#define PICKER_PAGE 6
+#define PICKER_W 320
+#define PICKER_H 200
+#define PICKER_BOTTOM_BAR 42
+
 void DrawCp(HDC dc, UINT cp, const char *text, RECT *rc, UINT format)
 {
     wchar_t wide[256];
@@ -18,13 +23,31 @@ void DrawButton(HDC dc, RECT rc, const char *label, COLORREF fill)
     FillRect(dc, &rc, brush);
     DeleteObject(brush);
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, RGB(240, 230, 200));
+    SetTextColor(dc, g_skin.text_main);
     DrawUtf8(dc, label, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+void DrawPanel(HDC dc, RECT rc, COLORREF fill, COLORREF border)
+{
+    HBRUSH brush = CreateSolidBrush(fill);
+    HPEN pen = CreatePen(PS_SOLID, 1, border);
+    HGDIOBJ oldBrush = SelectObject(dc, brush);
+    HGDIOBJ oldPen = SelectObject(dc, pen);
+    Rectangle(dc, rc.left, rc.top, rc.right, rc.bottom);
+    SelectObject(dc, oldBrush);
+    SelectObject(dc, oldPen);
+    DeleteObject(brush);
+    DeleteObject(pen);
 }
 
 int Hit(RECT rc, int x, int y)
 {
     return x >= rc.left && x <= rc.right && y >= rc.top && y <= rc.bottom;
+}
+
+int IsResultMode(void)
+{
+    return strcmp(g_mode, "result") == 0;
 }
 
 RECT TabRect(int index)
@@ -41,7 +64,35 @@ RECT CloseRect(void)
 
 RECT PageRowRect(int index)
 {
-    RECT rc = { 36, 128 + index * 26, 620, 150 + index * 26 };
+    RECT rc = { 16, 84 + index * 32, 656, 112 + index * 32 };
+    return rc;
+}
+
+RECT PageLevelRect(int index)
+{
+    RECT row = PageRowRect(index);
+    RECT rc = { 44, row.top, 108, row.bottom };
+    return rc;
+}
+
+RECT PageDropRect(int index)
+{
+    RECT row = PageRowRect(index);
+    RECT rc = { 112, row.top, 392, row.bottom };
+    return rc;
+}
+
+RECT PageValueRect(int index)
+{
+    RECT row = PageRowRect(index);
+    RECT rc = { 396, row.top, 620, row.bottom };
+    return rc;
+}
+
+RECT PageClearRect(int index)
+{
+    RECT row = PageRowRect(index);
+    RECT rc = { 624, row.top, 652, row.bottom };
     return rc;
 }
 
@@ -95,19 +146,67 @@ RECT TargetOptionRect(int rare)
 
 RECT MatchRect(void)
 {
-    RECT rc = { 12, 456, 200, 484 };
+    RECT rc = { 16, 414, 250, 442 };
     return rc;
 }
 
 RECT ClearPageRect(void)
 {
-    RECT rc = { 210, 456, 330, 484 };
+    RECT rc = { 258, 414, 370, 442 };
     return rc;
 }
 
-RECT PickerRect(int index)
+RECT PickerMenuRect(void)
 {
-    RECT rc = { 390, 128 + index * 22, 684, 148 + index * 22 };
+    RECT anchor = PageDropRect(g_editRow < 0 ? 0 : g_editRow);
+    RECT client = { 0, 0, WIN_W, WIN_H };
+    return NsCalcDropdownRect(anchor, client, PICKER_W, PICKER_H, PICKER_BOTTOM_BAR);
+}
+
+RECT PickerItemRect(int visible)
+{
+    RECT menu = PickerMenuRect();
+    RECT rc = { menu.left + 6, menu.top + 46 + visible * 22, menu.right - 6, menu.top + 66 + visible * 22 };
+    return rc;
+}
+
+RECT PickerPrevRect(void)
+{
+    RECT menu = PickerMenuRect();
+    RECT rc = { menu.left + 8, menu.bottom - 24, menu.left + 88, menu.bottom - 4 };
+    return rc;
+}
+
+RECT PickerNextRect(void)
+{
+    RECT menu = PickerMenuRect();
+    RECT rc = { menu.right - 88, menu.bottom - 24, menu.right - 8, menu.bottom - 4 };
+    return rc;
+}
+
+RECT PickerAllRect(void)
+{
+    RECT menu = PickerMenuRect();
+    RECT rc = { menu.left + 8, menu.top + 24, menu.left + 72, menu.top + 44 };
+    return rc;
+}
+
+RECT PickerPvpRect(void)
+{
+    RECT menu = PickerMenuRect();
+    RECT rc = { menu.left + 80, menu.top + 24, menu.left + 144, menu.top + 44 };
+    return rc;
+}
+
+RECT ResultStopRect(void)
+{
+    RECT rc = { 168, 352, 330, 384 };
+    return rc;
+}
+
+RECT ResultResumeRect(void)
+{
+    RECT rc = { 370, 352, 532, 384 };
     return rc;
 }
 
@@ -117,6 +216,59 @@ int FilledOnTab(int tab)
     if (tab < 0 || tab > 4) return 0;
     for (i = 0; i < MAX_ROWS; i++) if (g_condType[tab][i] > 0) n++;
     return n;
+}
+
+static int PoolIsPvp(int index)
+{
+    return index >= 0 && index < g_poolCount && strncmp(g_poolName[index], "PVP", 3) == 0;
+}
+
+int FilteredPoolCount(void)
+{
+    int i, n = 0;
+    for (i = 0; i < g_poolCount; i++)
+        if (!g_pickerFilter || PoolIsPvp(i)) n++;
+    return n;
+}
+
+int FilteredPoolIndex(int visible)
+{
+    int i, n = 0;
+    if (visible < 0) return -1;
+    for (i = 0; i < g_poolCount; i++)
+    {
+        if (g_pickerFilter && !PoolIsPvp(i)) continue;
+        if (n == visible) return i;
+        n++;
+    }
+    return -1;
+}
+
+int PickerPageCount(void)
+{
+    int count = FilteredPoolCount();
+    int pages = (count + PICKER_PAGE - 1) / PICKER_PAGE;
+    return pages < 1 ? 1 : pages;
+}
+
+int RangeFor(int type, int level, int *minValue, int *maxValue)
+{
+    int i;
+    int found = 0;
+    int lo = 0;
+    int hi = 0;
+    for (i = 0; i < g_rangeCount; i++)
+    {
+        if (g_rangeType[i] != type) continue;
+        if (level != 0 && g_rangeLevel[i] != level) continue;
+        if (!found || g_rangeMin[i] < lo) lo = g_rangeMin[i];
+        if (!found || g_rangeMax[i] > hi) hi = g_rangeMax[i];
+        found = 1;
+    }
+    if (!found) return 0;
+    *minValue = lo;
+    *maxValue = hi;
+    return 1;
 }
 
 const char *CondLevelText(int level)

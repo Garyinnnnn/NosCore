@@ -49,4 +49,26 @@ public static class AutoBetConditionMatcher
         && option.Type == row.Type
         && (row.Level == 0 || option.Level == row.Level)
         && (row.MinValue is not { } min || option.Value >= min);
+
+    public static string PageFlags(AutoBetSessionState state, IReadOnlyList<EquipmentOptionDto> options) =>
+        string.Join(',', state.Pages.Select(page => PageMet(page, options) ? "1" : "0"));
+
+    // 1-based option rows that satisfy at least one condition on a page that is already met.
+    public static string MatchedSlots(AutoBetSessionState state, IReadOnlyList<EquipmentOptionDto> options)
+    {
+        var metRows = state.Pages.Where(page => PageMet(page, options))
+            .SelectMany(page => page.Rows.Where(row => row.IsSet))
+            .ToList();
+        if (metRows.Count == 0)
+        {
+            return "-";
+        }
+
+        var slots = options
+            .Select((option, index) => (option, index))
+            .Where(item => metRows.Any(row => Matches(item.option, row)))
+            .Select(item => (item.index + 1).ToString());
+        var text = string.Join(',', slots);
+        return string.IsNullOrEmpty(text) ? "-" : text;
+    }
 }
