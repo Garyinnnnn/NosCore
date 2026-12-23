@@ -967,9 +967,11 @@ namespace NosCore.Parser.Tests
         }
 
         [TestMethod]
-        public async Task ItemParser_5511And5422BecomeTheOptionLockScrolls()
+        public async Task ItemParser_18000And18001BecomeTheOptionLockScrolls()
         {
             var content = string.Join("\n#========================================================\n",
+                CreateItemData(vnum: 18000, indexType: 1, indexSubType: 4),
+                CreateItemData(vnum: 18001, indexType: 1, indexSubType: 4),
                 CreateItemData(vnum: 5511, indexType: 1, indexSubType: 4),
                 CreateItemData(vnum: 5422, indexType: 1, indexSubType: 4));
             CreateTestFile(content);
@@ -977,10 +979,14 @@ namespace NosCore.Parser.Tests
             var parser = new ItemParser(_itemDaoMock.Object, _bCardDaoMock.Object, NullLoggerFactory.Instance, _logLanguageMock.Object);
             await parser.ParseAsync(_tempFolder);
 
-            Assert.AreEqual(ItemEffectType.OptionLockScroll, _savedItems.Single(i => i.VNum == 5511).Effect);
-            Assert.AreEqual(ItemEffectType.OptionUnlockScroll, _savedItems.Single(i => i.VNum == 5422).Effect);
-            Assert.IsTrue(_savedItems.Single(i => i.VNum == 5511).Flag4);
-            Assert.IsTrue(_savedItems.Single(i => i.VNum == 5422).Flag4);
+            Assert.AreEqual(ItemEffectType.OptionLockScroll, _savedItems.Single(i => i.VNum == 18000).Effect);
+            Assert.AreEqual(ItemEffectType.OptionUnlockScroll, _savedItems.Single(i => i.VNum == 18001).Effect);
+            Assert.IsTrue(_savedItems.Single(i => i.VNum == 18000).Flag4);
+            Assert.IsTrue(_savedItems.Single(i => i.VNum == 18001).Flag4);
+            Assert.AreNotEqual(ItemEffectType.OptionLockScroll, _savedItems.Single(i => i.VNum == 5511).Effect);
+            Assert.AreNotEqual(ItemEffectType.OptionUnlockScroll, _savedItems.Single(i => i.VNum == 5422).Effect);
+            Assert.IsFalse(_savedItems.Single(i => i.VNum == 5511).Flag4);
+            Assert.IsFalse(_savedItems.Single(i => i.VNum == 5422).Flag4);
         }
         [TestMethod]
         public async Task ItemParser_VNumRange4101to4105OverridesEquipmentSlotToMainWeapon()

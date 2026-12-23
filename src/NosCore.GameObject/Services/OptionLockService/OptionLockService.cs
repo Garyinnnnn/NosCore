@@ -39,8 +39,8 @@ public sealed class OptionLockService(
     IShellOptionService shellOptionService,
     IDao<IItemInstanceDto?, Guid> itemInstanceDao) : IOptionLockService
 {
-    public const short LockScrollVNum = 5511;
-    public const short UnlockScrollVNum = 5422;
+    public const short LockScrollVNum = 18000;
+    public const short UnlockScrollVNum = 18001;
 
     public InventoryItemInstance? FindScroll(PlayerComponentBundle character, ItemEffectType effect) =>
         character.InventoryService.GetAll()

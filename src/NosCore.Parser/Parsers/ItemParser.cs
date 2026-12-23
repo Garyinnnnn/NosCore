@@ -817,9 +817,9 @@ namespace NosCore.Parser.Parsers
                 5836 => ItemEffectType.CuarryBankSavingsBook,
                 1429 => ItemEffectType.ShellIdentification,
                 1430 => ItemEffectType.ShellOptionRemoval,
-                // 借用客戶端現有主袋道具圖示；名稱仍係客戶端原文，用法見 $LockOption／$UnlockOption。
-                5511 => ItemEffectType.OptionLockScroll,
-                5422 => ItemEffectType.OptionUnlockScroll,
+                // Custom shell-lock scrolls. 5511 and 5422 keep the effect their own DATA row declares.
+                18000 => ItemEffectType.OptionLockScroll,
+                18001 => ItemEffectType.OptionUnlockScroll,
                 1428 => ItemEffectType.Perfume,
                 var x when x == 1365 || x == 9039 => ItemEffectType.SoulRevival,
                 1219 or 9130 => ItemEffectType.ReleaseScroll,
@@ -839,7 +839,7 @@ namespace NosCore.Parser.Parsers
             };
 
             // Flag4 makes the client ask for a target item, so the scroll can be dropped on gear.
-            if (item.VNum is 5511 or 5422)
+            if (item.VNum is 18000 or 18001)
             {
                 item.Flag4 = true;
             }

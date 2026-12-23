@@ -54,26 +54,26 @@ namespace NosCore.GameObject.Tests.Services.OptionLockService
         public async Task LockingOneOptionSpendsTheScrollAndStoresTheIndex()
         {
             GiveOptions(2);
-            PlaceScroll(5511, ItemEffectType.OptionLockScroll);
+            PlaceScroll(18000, ItemEffectType.OptionLockScroll);
 
             var result = await _service.LockAsync(_session.Character, _weapon, 2);
 
             Assert.IsTrue(result.Ok);
             Assert.AreEqual((byte)2, _weapon.RerollTargetSlot);
-            Assert.AreEqual(0, _session.Character.InventoryService.CountItem(5511));
+            Assert.AreEqual(0, _session.Character.InventoryService.CountItem(18000));
         }
 
         [TestMethod]
         public async Task AFailedLockKeepsTheScroll()
         {
             GiveOptions(1);
-            PlaceScroll(5511, ItemEffectType.OptionLockScroll);
+            PlaceScroll(18000, ItemEffectType.OptionLockScroll);
 
             var result = await _service.LockAsync(_session.Character, _weapon, 1);
 
             Assert.IsFalse(result.Ok);
             Assert.IsNull(_weapon.RerollTargetSlot);
-            Assert.AreEqual(1, _session.Character.InventoryService.CountItem(5511));
+            Assert.AreEqual(1, _session.Character.InventoryService.CountItem(18000));
         }
 
         [TestMethod]
@@ -81,25 +81,25 @@ namespace NosCore.GameObject.Tests.Services.OptionLockService
         {
             GiveOptions(2);
             _weapon.RerollTargetSlot = 1;
-            PlaceScroll(5422, ItemEffectType.OptionUnlockScroll);
+            PlaceScroll(18001, ItemEffectType.OptionUnlockScroll);
 
             var result = await _service.UnlockAsync(_session.Character, _weapon);
 
             Assert.IsTrue(result.Ok);
             Assert.IsNull(_weapon.RerollTargetSlot);
-            Assert.AreEqual(0, _session.Character.InventoryService.CountItem(5422));
+            Assert.AreEqual(0, _session.Character.InventoryService.CountItem(18001));
         }
 
         [TestMethod]
         public async Task UnlockingAnUnlockedItemKeepsTheScroll()
         {
             GiveOptions(2);
-            PlaceScroll(5422, ItemEffectType.OptionUnlockScroll);
+            PlaceScroll(18001, ItemEffectType.OptionUnlockScroll);
 
             var result = await _service.UnlockAsync(_session.Character, _weapon);
 
             Assert.IsFalse(result.Ok);
-            Assert.AreEqual(1, _session.Character.InventoryService.CountItem(5422));
+            Assert.AreEqual(1, _session.Character.InventoryService.CountItem(18001));
         }
 
         private void PlaceWeapon()

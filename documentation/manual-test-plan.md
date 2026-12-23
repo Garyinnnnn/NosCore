@@ -3192,16 +3192,17 @@ a Flamberge (`$CreateItem 299 5`), Rainbow Pearls (`$CreateItem 1429 20`) and a 
       either replaces them or breaks the shell ("The shell has been broken.")
 - [ ] Double-click the Magic Eraser, then click the worn weapon: "All the options have been
       removed.", the eraser is used and the weapon's window no longer lists options
-- [ ] After the parser has saved items 5511 and 5422, `$CreateItem 5511 1` and `$CreateItem 5422 1`.
-      The client still shows the original scroll names. Double-click 5511 and click a weapon with
-      at least two shell options. The dialog lists the lines; Yes on one line, then Yes on the
-      confirm, uses up the lock scroll and marks that line `[只洗此條]`.
-      `$LockOption bag 0 2` still works as a fallback. The lock scroll is used up.
-      A second `$LockOption` on the same weapon is refused and does not consume another scroll
+- [ ] After the parser has saved items 18000 and 18001, `$CreateItem 18000 1` and `$CreateItem 18001 1`.
+      The bag shows 盾效鎖定捲軸 and 盾效解除捲軸. `$CreateItem 5511 1` no longer locks a shell line.
+      Double-click 18000 and click a weapon with at least two shell options. The dialog lists the
+      lines; Yes on one line, then Yes on the confirm, uses up the lock scroll and marks that line
+      `[只洗此條]`. `$LockOption bag 0 2` still works as a fallback. The lock scroll is used up.
+      A second `$LockOption` on the same weapon is refused and does not consume another scroll.
+      The auxiliary window fields 4 and 5 show the 18000 and 18001 counts.
 - [ ] Wear Legendary Awakening Amulet 4261 and gamble that locked weapon successfully. Rarity
       still changes. Only the second shell line changes; the other lines stay. The lock remains,
       so a later 4261 success again changes only that line
-- [ ] `$UnlockOption bag 0` uses up 5422 and clears the lock. The next 4261 success rerolls every
+- [ ] `$UnlockOption bag 0` uses up 18001 and clears the lock. The next 4261 success rerolls every
       shell line. Unlocking a weapon that is not locked is refused and the scroll stays
 - [ ] The Magic Eraser, or putting a new shell on the weapon, also clears the lock
 - [ ] A Random Champion Blessing Amulet 4262 success still rerolls every shell line

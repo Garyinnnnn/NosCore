@@ -56,7 +56,7 @@ namespace NosCore.GameObject.Tests.Services.OptionLockService
         public async Task ConfirmingTheChosenLineLocksItAndSpendsTheScroll()
         {
             GiveOptions(2);
-            PlaceScroll(5511, ItemEffectType.OptionLockScroll);
+            PlaceScroll(18000, ItemEffectType.OptionLockScroll);
 
             await _dialog.OpenAsync(_session, _weapon, unlockScroll: false);
             Assert.IsInstanceOfType(_session.LastPackets.Last(), typeof(DlgPacket));
@@ -65,7 +65,7 @@ namespace NosCore.GameObject.Tests.Services.OptionLockService
             await _dialog.AnswerAsync(_session, yes: true);
 
             Assert.AreEqual((byte)1, _weapon.RerollTargetSlot);
-            Assert.AreEqual(0, _session.Character.InventoryService.CountItem(5511));
+            Assert.AreEqual(0, _session.Character.InventoryService.CountItem(18000));
             Assert.IsNull(_session.OptionLockDialog);
         }
 
@@ -73,14 +73,14 @@ namespace NosCore.GameObject.Tests.Services.OptionLockService
         public async Task RefusingEveryLineLeavesTheScroll()
         {
             GiveOptions(2);
-            PlaceScroll(5511, ItemEffectType.OptionLockScroll);
+            PlaceScroll(18000, ItemEffectType.OptionLockScroll);
 
             await _dialog.OpenAsync(_session, _weapon, unlockScroll: false);
             await _dialog.AnswerAsync(_session, yes: false);
             await _dialog.AnswerAsync(_session, yes: false);
 
             Assert.IsNull(_weapon.RerollTargetSlot);
-            Assert.AreEqual(1, _session.Character.InventoryService.CountItem(5511));
+            Assert.AreEqual(1, _session.Character.InventoryService.CountItem(18000));
             Assert.IsNull(_session.OptionLockDialog);
         }
 
@@ -89,13 +89,13 @@ namespace NosCore.GameObject.Tests.Services.OptionLockService
         {
             GiveOptions(2);
             _weapon.RerollTargetSlot = 2;
-            PlaceScroll(5422, ItemEffectType.OptionUnlockScroll);
+            PlaceScroll(18001, ItemEffectType.OptionUnlockScroll);
 
             await _dialog.OpenAsync(_session, _weapon, unlockScroll: true);
             await _dialog.AnswerAsync(_session, yes: true);
 
             Assert.IsNull(_weapon.RerollTargetSlot);
-            Assert.AreEqual(0, _session.Character.InventoryService.CountItem(5422));
+            Assert.AreEqual(0, _session.Character.InventoryService.CountItem(18001));
         }
 
         [TestMethod]
