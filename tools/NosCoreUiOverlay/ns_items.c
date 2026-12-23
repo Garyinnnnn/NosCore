@@ -39,6 +39,8 @@ static int g_infoStat[5];
 typedef struct IconCache
 {
     int icon;
+    int width;
+    int height;
     HBITMAP bmp;
 } IconCache;
 
@@ -703,7 +705,7 @@ void NsItemsObserveEInfo(const char *packet)
     if (g_overlay) PostMessage(g_overlay, WM_NSGEAR, 0, 0);
 }
 
-static HBITMAP LoadIconBitmap(int icon)
+static HBITMAP LoadIconBitmap(int icon, int *width, int *height)
 {
     char path[MAX_PATH];
     char leaf[64];
@@ -715,6 +717,8 @@ static HBITMAP LoadIconBitmap(int icon)
     HBITMAP bmp;
     HDC dc;
     int x, y;
+    int w;
+    int h;
     sprintf(leaf, "nsip\\%d.bin", icon);
     DataPath(path, sizeof(path), leaf);
     f = fopen(path, "rb");
@@ -722,7 +726,7 @@ static HBITMAP LoadIconBitmap(int icon)
     fseek(f, 0, SEEK_END);
     size = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (size < 13 + 32 * 32 * 2)
+    if (size < 13)
     {
         fclose(f);
         return NULL;
@@ -735,10 +739,18 @@ static HBITMAP LoadIconBitmap(int icon)
         return NULL;
     }
     fclose(f);
+    /* NSip 標頭 13 bytes：寬高在第 2、4 bytes，像素是 16-bit ARGB4444。紅手指這類圖是 36x36，不能固定當 32x32 讀。 */
+    w = raw[1] | (raw[2] << 8);
+    h = raw[3] | (raw[4] << 8);
+    if (w <= 0 || h <= 0 || w > 256 || h > 256 || size < 13 + w * h * 2)
+    {
+        free(raw);
+        return NULL;
+    }
     memset(&info, 0, sizeof(info));
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    info.bmiHeader.biWidth = 32;
-    info.bmiHeader.biHeight = -32;
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -h;
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
@@ -750,17 +762,17 @@ static HBITMAP LoadIconBitmap(int icon)
         free(raw);
         return NULL;
     }
-    for (y = 0; y < 32; y++)
+    for (y = 0; y < h; y++)
     {
-        for (x = 0; x < 32; x++)
+        for (x = 0; x < w; x++)
         {
-            unsigned char *px = raw + 13 + (y * 32 + x) * 2;
+            unsigned char *px = raw + 13 + (y * w + x) * 2;
             unsigned short word = (unsigned short)(px[0] | (px[1] << 8));
             int a = ((word >> 12) & 0xF) * 17;
             int r = ((word >> 8) & 0xF) * 17;
             int g = ((word >> 4) & 0xF) * 17;
             int b = (word & 0xF) * 17;
-            unsigned char *dst = (unsigned char *)bits + (y * 32 + x) * 4;
+            unsigned char *dst = (unsigned char *)bits + (y * w + x) * 4;
             dst[0] = (unsigned char)((b * a) / 255);
             dst[1] = (unsigned char)((g * a) / 255);
             dst[2] = (unsigned char)((r * a) / 255);
@@ -768,38 +780,55 @@ static HBITMAP LoadIconBitmap(int icon)
         }
     }
     free(raw);
+    if (width) *width = w;
+    if (height) *height = h;
     return bmp;
 }
 
-static HBITMAP IconBitmap(int icon)
+static HBITMAP IconBitmap(int icon, int *width, int *height)
 {
     int i;
+    int w = 0;
+    int h = 0;
     HBITMAP bmp;
     if (icon < 0) return NULL;
     for (i = 0; i < g_iconCount; i++)
-        if (g_icons[i].icon == icon) return g_icons[i].bmp;
-    bmp = LoadIconBitmap(icon);
+    {
+        if (g_icons[i].icon == icon)
+        {
+            if (width) *width = g_icons[i].width;
+            if (height) *height = g_icons[i].height;
+            return g_icons[i].bmp;
+        }
+    }
+    bmp = LoadIconBitmap(icon, &w, &h);
     if (!bmp) return NULL;
     if (g_iconCount < ICON_CACHE)
     {
         g_icons[g_iconCount].icon = icon;
+        g_icons[g_iconCount].width = w;
+        g_icons[g_iconCount].height = h;
         g_icons[g_iconCount].bmp = bmp;
         g_iconCount++;
     }
+    if (width) *width = w;
+    if (height) *height = h;
     return bmp;
 }
 
 void NsDrawItemIcon(HDC dc, int vnum, int x, int y, int size)
 {
     int icon;
+    int width = 0;
+    int height = 0;
     HBITMAP bmp;
     HDC mem;
     HGDIOBJ old;
     BLENDFUNCTION blend;
     if (!g_itemIcon || vnum <= 0 || vnum >= MAX_VNUM) return;
     icon = g_itemIcon[vnum];
-    bmp = IconBitmap(icon);
-    if (!bmp) return;
+    bmp = IconBitmap(icon, &width, &height);
+    if (!bmp || width <= 0 || height <= 0) return;
     mem = CreateCompatibleDC(dc);
     if (!mem) return;
     old = SelectObject(mem, bmp);
@@ -807,7 +836,7 @@ void NsDrawItemIcon(HDC dc, int vnum, int x, int y, int size)
     blend.BlendFlags = 0;
     blend.SourceConstantAlpha = 255;
     blend.AlphaFormat = AC_SRC_ALPHA;
-    AlphaBlend(dc, x, y, size, size, mem, 0, 0, 32, 32, blend);
+    AlphaBlend(dc, x, y, size, size, mem, 0, 0, width, height, blend);
     SelectObject(mem, old);
     DeleteDC(mem);
 }

@@ -437,10 +437,10 @@ static void AddLine(const char *text, COLORREF color)
 
 static void Big5ToUtf8(const char *src, char *out, int cap)
 {
-    wchar_t wide[96];
+    wchar_t wide[192];
     out[0] = 0;
     if (!src) return;
-    MultiByteToWideChar(950, 0, src, -1, wide, 96);
+    MultiByteToWideChar(950, 0, src, -1, wide, 192);
     WideCharToMultiByte(CP_UTF8, 0, wide, -1, out, cap, NULL, NULL);
     out[cap - 1] = 0;
 }
@@ -560,8 +560,12 @@ static void BuildLines(void)
     }
     for (i = 0; i < NsItemBuffCount(vnum); i++)
     {
+        char utf[180];
+        /* BCard 與卡片名稱是 CP950，情報窗用 UTF-8 繪製，不轉碼就會變成亂碼。 */
         NsItemBuffLine(vnum, i, line, sizeof(line));
-        if (line[0]) AddLine(line, RGB(255, 156, 64));
+        if (!line[0]) continue;
+        Big5ToUtf8(line, utf, sizeof(utf));
+        if (utf[0]) AddLine(utf, RGB(255, 156, 64));
     }
 }
 
