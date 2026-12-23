@@ -1,93 +1,205 @@
 #include "ns_plugin.h"
 
-/* Measured from the live 1280x800 client: N and gear are 28px squares.
-   N starts 64px left of the client right edge. The button sits 4px left of N,
-   on the same baseline, 9px above the client bottom. */
-#define HUD_BTN 28
-#define HUD_GAP 4
-#define HUD_N_FROM_RIGHT 64
-#define HUD_BOTTOM_GAP 9
+/* 原生底部按鈕係 TEWRollOverButtonWidget，尺寸 30×30。
+   新按鈕跟藍色圖示同一列，放喺左欄；若該格已被彩炮佔用，就再上一列。 */
+#define HUD_BTN 30
 #define HUD_TIP_W 92
 #define HUD_TIP_H 22
+#define HUD_TIMER 0x4E53
+#define HUD_SHEET_W 96
+#define HUD_SHEET_H 32
 
-static int g_hudHover;
-static int g_hudShown;
+#define VA_BOTTOM_SLOT 0x790ACC
+#define VA_BOTTOM_PTR 0x920124
+#define VA_BOTTOM_VMT 0x5ABACC
+#define VA_EVENT_PTR 0x920098
+#define VA_ROLL_CLASS 0x738BF4
+#define VA_ROLL_CTOR 0x7708A4
+#define VA_SET_BOUNDS 0x47C888
+#define VA_SET_VISIBLE 0x47CA1C
+#define VA_SET_MODE 0x4A4DB0
+#define VA_SET_STATES 0x4A5384
+#define VA_SET_IMAGE 0x4A4D5C
+#define VA_DRAW_DESC 0x49F6A0
+#define VA_ATLAS_SLOT 0x791ABC
 
-int NsHudIsChrome(HWND hwnd)
+static void *g_btn;
+static void *g_desc[3];
+static HWND g_hooked;
+static WNDPROC g_oldProc;
+static int g_hookedDraw;
+static int g_tipOn;
+static unsigned char g_drawStolen[7];
+static void *g_drawTramp;
+static void *g_ourTex;
+static void *g_savedTex;
+static void *g_atlasHost;
+static int g_d3dOff = -1;
+static int g_iconReady;
+
+static void DrawDetour(void);
+
+static int Readable(const void *p, SIZE_T n)
 {
-    return hwnd && (hwnd == g_hud || hwnd == g_hudTip);
-}
-
-static int GameIsForeground(void)
-{
-    HWND fg = GetForegroundWindow();
-    DWORD fgPid = 0;
-    if (!fg) return 0;
-    GetWindowThreadProcessId(fg, &fgPid);
-    return fgPid == GetCurrentProcessId();
-}
-
-static void HudHide(void)
-{
-    if (g_hud) ShowWindow(g_hud, SW_HIDE);
-    if (g_hudTip) ShowWindow(g_hudTip, SW_HIDE);
-    if (g_hudShown)
+    MEMORY_BASIC_INFORMATION info;
+    const unsigned char *cur = (const unsigned char *)p;
+    const unsigned char *end = cur + n;
+    if (!p || n == 0) return 0;
+    while (cur < end)
     {
-        g_hudShown = 0;
-        Log("hud hidden");
+        if (!VirtualQuery(cur, &info, sizeof(info))) return 0;
+        if (info.State != MEM_COMMIT) return 0;
+        if (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return 0;
+        cur = (const unsigned char *)info.BaseAddress + info.RegionSize;
+    }
+    return 1;
+}
+
+static int Executable(const void *p)
+{
+    MEMORY_BASIC_INFORMATION info;
+    DWORD prot;
+    if (!p || !VirtualQuery(p, &info, sizeof(info))) return 0;
+    if (info.State != MEM_COMMIT) return 0;
+    prot = info.Protect & 0xFF;
+    return prot == PAGE_EXECUTE || prot == PAGE_EXECUTE_READ
+        || prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY;
+}
+
+__declspec(naked) static void *DelphiNew(void *fn, void *cls, void *owner)
+{
+    __asm {
+        push ebp
+        mov ebp, esp
+        mov eax, [ebp+12]
+        mov edx, 1
+        mov ecx, [ebp+16]
+        call dword ptr [ebp+8]
+        pop ebp
+        ret
     }
 }
 
-static void HudPlace(void)
+__declspec(naked) static unsigned DelphiAbsPos(void *widget)
 {
-    RECT client;
-    RECT now;
-    POINT origin;
-    POINT corner;
+    __asm {
+        mov eax, [esp+4]
+        mov edx, 0x47C974
+        call edx
+        ret
+    }
+}
+
+__declspec(naked) static void DelphiSelfEdx(void *fn, void *self, int edxVal)
+{
+    __asm {
+        mov eax, [esp+8]
+        mov edx, [esp+12]
+        call dword ptr [esp+4]
+        ret
+    }
+}
+
+__declspec(naked) static void DelphiImage(void *fn, void *self, int state, void *desc)
+{
+    __asm {
+        mov eax, [esp+8]
+        mov edx, [esp+12]
+        mov ecx, [esp+16]
+        call dword ptr [esp+4]
+        ret
+    }
+}
+
+static void *BottomUi(void)
+{
+    void **slot;
+    void *widget;
+    if (Readable((void *)VA_BOTTOM_SLOT, 4))
+    {
+        slot = *(void ***)VA_BOTTOM_SLOT;
+        if (Readable(slot, 4))
+        {
+            widget = *slot;
+            if (Readable(widget, 0xD0) && *(unsigned *)widget == VA_BOTTOM_VMT)
+                return widget;
+        }
+    }
+    if (Readable((void *)VA_BOTTOM_PTR, 4))
+    {
+        widget = *(void **)VA_BOTTOM_PTR;
+        if (Readable(widget, 0xD0) && *(unsigned *)widget == VA_BOTTOM_VMT)
+            return widget;
+    }
+    return NULL;
+}
+
+static int WidgetVisible(void *widget)
+{
+    return widget && Readable(widget, 0x1A) && *((unsigned char *)widget + 0x18);
+}
+
+typedef struct NativeRect
+{
+    short left;
+    short top;
+    short right;
+    short bottom;
+} NativeRect;
+
+static void WidgetRect(void *widget, RECT *rc)
+{
+    rc->left = *(short *)((char *)widget + 0x10);
+    rc->top = *(short *)((char *)widget + 0x12);
+    rc->right = *(short *)((char *)widget + 0x14);
+    rc->bottom = *(short *)((char *)widget + 0x16);
+}
+
+/* 0x47c974 回傳絕對座標：低 16 位係 X，高 16 位係 Y。 */
+static void WidgetAbsRect(void *widget, RECT *rc)
+{
+    unsigned packed;
     int x;
     int y;
-    if (!g_game || !IsWindow(g_game)) NsGameWndRefresh();
-    if (!g_hud || !g_game || !IsWindow(g_game) || IsIconic(g_game) || !g_inGame || !GameIsForeground())
-    {
-        HudHide();
-        return;
-    }
+    WidgetRect(widget, rc);
+    packed = DelphiAbsPos(widget);
+    x = (short)(packed & 0xFFFF);
+    y = (short)(packed >> 16);
+    rc->right = x + (rc->right - rc->left);
+    rc->bottom = y + (rc->bottom - rc->top);
+    rc->left = x;
+    rc->top = y;
+}
 
-    GetClientRect(g_game, &client);
-    origin.x = 0;
-    origin.y = 0;
-    corner.x = client.right;
-    corner.y = client.bottom;
-    ClientToScreen(g_game, &origin);
-    ClientToScreen(g_game, &corner);
-    x = corner.x - HUD_N_FROM_RIGHT - HUD_GAP - HUD_BTN;
-    y = corner.y - HUD_BOTTOM_GAP - HUD_BTN;
-    if (x < origin.x + 4) x = origin.x + 4;
-    if (y < origin.y + 4) y = origin.y + 4;
-    GetWindowRect(g_hud, &now);
-    if (now.left != x || now.top != y || !IsWindowVisible(g_hud))
-        SetWindowPos(g_hud, HWND_TOPMOST, x, y, HUD_BTN, HUD_BTN, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    if (!g_hudShown)
-    {
-        char line[96];
-        g_hudShown = 1;
-        sprintf(line, "hud shown %d,%d", x, y);
-        Log(line);
-    }
+static void *WidgetParent(void *widget)
+{
+    void *parent;
+    if (!Readable(widget, 0x0C)) return NULL;
+    parent = *(void **)((char *)widget + 8);
+    if (!Readable(parent, 0x24)) return NULL;
+    return parent;
+}
 
-    if (g_hudHover && g_hudTip)
-    {
-        int tipX = x + HUD_BTN / 2 - HUD_TIP_W / 2;
-        int tipY = y - HUD_TIP_H - 4;
-        if (tipX < origin.x + 4) tipX = origin.x + 4;
-        if (tipX + HUD_TIP_W > corner.x - 4) tipX = corner.x - 4 - HUD_TIP_W;
-        if (tipY < origin.y + 4) tipY = y + HUD_BTN + 4;
-        SetWindowPos(g_hudTip, HWND_TOPMOST, tipX, tipY, HUD_TIP_W, HUD_TIP_H, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    }
-    else if (g_hudTip)
-    {
-        ShowWindow(g_hudTip, SW_HIDE);
-    }
+static void SetNativeBounds(void *widget, int left, int top, int right, int bottom)
+{
+    NativeRect rc;
+    rc.left = (short)left;
+    rc.top = (short)top;
+    rc.right = (short)right;
+    rc.bottom = (short)bottom;
+    DelphiSelfEdx((void *)VA_SET_BOUNDS, widget, (int)(INT_PTR)&rc);
+}
+
+static void *BlueIcon(void)
+{
+    void *eventUi;
+    void *icon;
+    if (!Readable((void *)VA_EVENT_PTR, 4)) return NULL;
+    eventUi = *(void **)VA_EVENT_PTR;
+    if (!Readable(eventUi, 0x2C)) return NULL;
+    icon = *(void **)((char *)eventUi + 0x24);
+    if (!WidgetVisible(icon)) return NULL;
+    return icon;
 }
 
 static void HudOpenOrFocus(void)
@@ -101,6 +213,504 @@ static void HudOpenOrFocus(void)
         return;
     }
     SendUi("open", 0);
+}
+
+/* 原生點擊回呼：EAX 係擁有者，EDX 係按鈕。 */
+static void __declspec(naked) OnNativeClick(void)
+{
+    __asm {
+        push edx
+        call HudOpenOrFocus
+        pop edx
+        ret
+    }
+}
+
+static void PlaceTip(int show)
+{
+    RECT btn;
+    POINT origin;
+    int x;
+    int y;
+    if (!g_hudTip) return;
+    if (!show || !g_btn || !g_game || !IsWindow(g_game))
+    {
+        if (g_tipOn) ShowWindow(g_hudTip, SW_HIDE);
+        g_tipOn = 0;
+        return;
+    }
+    WidgetAbsRect(g_btn, &btn);
+    origin.x = 0;
+    origin.y = 0;
+    ClientToScreen(g_game, &origin);
+    x = origin.x + btn.left + HUD_BTN / 2 - HUD_TIP_W / 2;
+    y = origin.y + btn.top - HUD_TIP_H - 4;
+    SetWindowPos(g_hudTip, HWND_TOPMOST, x, y, HUD_TIP_W, HUD_TIP_H, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    g_tipOn = 1;
+}
+
+static void __declspec(naked) OnNativeEnter(void)
+{
+    __asm {
+        push 1
+        call PlaceTip
+        add esp, 4
+        ret
+    }
+}
+
+static void __declspec(naked) OnNativeLeave(void)
+{
+    __asm {
+        push 0
+        call PlaceTip
+        add esp, 4
+        ret
+    }
+}
+
+static void FillIcon(unsigned *px, int pitchPx, int state)
+{
+    int x;
+    int y;
+    unsigned border = state == 1 ? 0xFFE6D7A2 : (state == 2 ? 0xFF8A7A48 : 0xFFC8C2B4);
+    unsigned fill = state == 2 ? 0xFF101010 : 0xFF1A1A1A;
+    unsigned text = state == 1 ? 0xFFFFF2C8 : 0xFFE8D48A;
+    HDC screen = GetDC(NULL);
+    HDC dc = CreateCompatibleDC(screen);
+    HBITMAP bmp = CreateCompatibleBitmap(screen, HUD_BTN, HUD_BTN);
+    HBITMAP old = (HBITMAP)SelectObject(dc, bmp);
+    HFONT font = CreateFontW(18, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, L"Microsoft JhengHei");
+    HFONT oldFont = (HFONT)SelectObject(dc, font);
+    RECT rc = { 2, 1, HUD_BTN - 2, HUD_BTN - 1 };
+    HBRUSH brush = CreateSolidBrush(RGB(fill & 0xFF, (fill >> 8) & 0xFF, (fill >> 16) & 0xFF));
+    RECT full = { 0, 0, HUD_BTN, HUD_BTN };
+    FillRect(dc, &full, brush);
+    DeleteObject(brush);
+    {
+        HPEN pen = CreatePen(PS_SOLID, 1, RGB(border & 0xFF, (border >> 8) & 0xFF, (border >> 16) & 0xFF));
+        HPEN oldPen = (HPEN)SelectObject(dc, pen);
+        HBRUSH oldBrush = (HBRUSH)SelectObject(dc, GetStockObject(NULL_BRUSH));
+        Rectangle(dc, 0, 0, HUD_BTN, HUD_BTN);
+        Rectangle(dc, 1, 1, HUD_BTN - 1, HUD_BTN - 1);
+        SelectObject(dc, oldBrush);
+        SelectObject(dc, oldPen);
+        DeleteObject(pen);
+    }
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(text & 0xFF, (text >> 8) & 0xFF, (text >> 16) & 0xFF));
+    DrawTextW(dc, L"輔", 1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    for (y = 0; y < HUD_BTN; y++)
+    {
+        for (x = 0; x < HUD_BTN; x++)
+        {
+            COLORREF c = GetPixel(dc, x, y);
+            px[y * pitchPx + state * 32 + x] = 0xFF000000 | (GetRValue(c) << 16) | (GetGValue(c) << 8) | GetBValue(c);
+        }
+    }
+    SelectObject(dc, oldFont);
+    DeleteObject(font);
+    SelectObject(dc, old);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    ReleaseDC(NULL, screen);
+}
+
+static int InD3d9(const void *p)
+{
+    HMODULE d3d = GetModuleHandleA("d3d9.dll");
+    MEMORY_BASIC_INFORMATION info;
+    if (!d3d || !p || !VirtualQuery(p, &info, sizeof(info))) return 0;
+    return info.AllocationBase == d3d;
+}
+
+static int ComLooksValid(void *obj, int slots)
+{
+    void **vt;
+    int i;
+    if (!Readable(obj, 4)) return 0;
+    vt = *(void ***)obj;
+    if (!InD3d9(vt) || !Readable(vt, (SIZE_T)slots * 4)) return 0;
+    for (i = 0; i < 3; i++)
+        if (!Executable(vt[i])) return 0;
+    return 1;
+}
+
+static void *ProbeTexture(void *host, int *offOut)
+{
+    int off;
+    if (!Readable(host, 0x80)) return NULL;
+    for (off = 4; off <= 0x70; off += 4)
+    {
+        void *tex = *(void **)((char *)host + off);
+        DWORD type;
+        void **vt;
+        if (!ComLooksValid(tex, 22)) continue;
+        vt = *(void ***)tex;
+        if (!Executable(vt[10])) continue;
+        type = ((DWORD (__stdcall *)(void *))vt[10])(tex);
+        if (type == 3)
+        {
+            *offOut = off;
+            return tex;
+        }
+    }
+    return NULL;
+}
+
+static void *AtlasD3dTexture(void)
+{
+    void **texVar;
+    void *lbs;
+    void *tex;
+    int off;
+    int nest;
+    if (g_atlasHost && g_d3dOff >= 0 && Readable(g_atlasHost, (SIZE_T)g_d3dOff + 4))
+    {
+        tex = *(void **)((char *)g_atlasHost + g_d3dOff);
+        return ComLooksValid(tex, 22) ? tex : NULL;
+    }
+    if (!Readable((void *)VA_ATLAS_SLOT, 4)) return NULL;
+    texVar = *(void ***)VA_ATLAS_SLOT;
+    if (!Readable(texVar, 4)) return NULL;
+    lbs = *texVar;
+    tex = ProbeTexture(lbs, &off);
+    if (tex)
+    {
+        g_atlasHost = lbs;
+        g_d3dOff = off;
+        return tex;
+    }
+    if (!Readable(lbs, 0x40)) return NULL;
+    for (nest = 4; nest <= 0x20; nest += 4)
+    {
+        void *inner = *(void **)((char *)lbs + nest);
+        tex = ProbeTexture(inner, &off);
+        if (!tex) continue;
+        g_atlasHost = inner;
+        g_d3dOff = off;
+        return tex;
+    }
+    return NULL;
+}
+
+static int EnsureIconTexture(void)
+{
+    void *atlas;
+    void *device = NULL;
+    void **vt;
+    void **devVt;
+    unsigned *pixels;
+    int state;
+    int y;
+    HRESULT hr;
+    struct { INT pitch; void *bits; } locked;
+    if (g_iconReady && g_ourTex) return 1;
+    atlas = AtlasD3dTexture();
+    if (!atlas) return 0;
+    vt = *(void ***)atlas;
+    hr = ((HRESULT (__stdcall *)(void *, void **))vt[3])(atlas, &device);
+    if (hr < 0 || !ComLooksValid(device, 24)) return 0;
+    devVt = *(void ***)device;
+    hr = ((HRESULT (__stdcall *)(void *, UINT, UINT, UINT, DWORD, DWORD, DWORD, void **, HANDLE *))devVt[23])(
+        device, HUD_SHEET_W, HUD_SHEET_H, 1, 0, 21, 1, &g_ourTex, NULL);
+    ((ULONG (__stdcall *)(void *))devVt[2])(device);
+    if (hr < 0 || !g_ourTex) return 0;
+    vt = *(void ***)g_ourTex;
+    hr = ((HRESULT (__stdcall *)(void *, UINT, void *, RECT *, DWORD))vt[19])(g_ourTex, 0, &locked, NULL, 0);
+    if (hr < 0) return 0;
+    pixels = (unsigned *)locked.bits;
+    for (state = 0; state < 3; state++)
+        FillIcon(pixels, locked.pitch / 4, state);
+    for (y = 0; y < HUD_SHEET_H; y++)
+    {
+        unsigned *row = (unsigned *)((char *)locked.bits + y * locked.pitch);
+        int x;
+        for (x = HUD_BTN; x < 32; x++) row[x] = 0;
+        for (x = 32 + HUD_BTN; x < 64; x++) row[x] = 0;
+        for (x = 64 + HUD_BTN; x < HUD_SHEET_W; x++) row[x] = 0;
+    }
+    ((HRESULT (__stdcall *)(void *, UINT))vt[20])(g_ourTex, 0);
+    g_iconReady = 1;
+    Log("native assist icon ready");
+    return 1;
+}
+
+static int InstallDrawHook(void)
+{
+    DWORD old;
+    DWORD rel;
+    BYTE *tramp;
+    BYTE *target = (BYTE *)VA_DRAW_DESC;
+    if (g_hookedDraw) return 1;
+    if (!VirtualProtect(target, 8, PAGE_EXECUTE_READWRITE, &old)) return 0;
+    memcpy(g_drawStolen, target, 7);
+    tramp = (BYTE *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!tramp)
+    {
+        VirtualProtect(target, 8, old, &old);
+        return 0;
+    }
+    memcpy(tramp, g_drawStolen, 7);
+    tramp[7] = 0xE9;
+    rel = (DWORD)(target + 7 - (tramp + 12));
+    memcpy(tramp + 8, &rel, 4);
+    target[0] = 0xE9;
+    rel = (DWORD)((BYTE *)DrawDetour - (target + 5));
+    memcpy(target + 1, &rel, 4);
+    target[5] = 0x90;
+    target[6] = 0x90;
+    VirtualProtect(target, 8, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), target, 8);
+    g_drawTramp = tramp;
+    g_hookedDraw = 1;
+    return 1;
+}
+
+static int DescIsOurs(void *desc)
+{
+    unsigned char *arr;
+    unsigned short count;
+    if (!g_btn || !g_iconReady || !desc || !Readable(g_btn, 0x60)) return 0;
+    arr = *(unsigned char **)((char *)g_btn + 0x59);
+    count = *(unsigned short *)((char *)g_btn + 0x4F);
+    if (!arr || count == 0 || count > 9) return 0;
+    return (unsigned char *)desc >= arr && (unsigned char *)desc < arr + count * 8;
+}
+
+static void *AtlasTextureField(void)
+{
+    if (!g_atlasHost || g_d3dOff < 0) return NULL;
+    if (!Readable(g_atlasHost, (SIZE_T)g_d3dOff + 4)) return NULL;
+    return (char *)g_atlasHost + g_d3dOff;
+}
+
+static void BeginAtlasSwap(void)
+{
+    void **field = (void **)AtlasTextureField();
+    g_savedTex = NULL;
+    if (!field || !g_ourTex) return;
+    g_savedTex = *field;
+    *field = g_ourTex;
+}
+
+static void EndAtlasSwap(void)
+{
+    void **field = (void **)AtlasTextureField();
+    if (!field || !g_savedTex) return;
+    *field = g_savedTex;
+    g_savedTex = NULL;
+}
+
+__declspec(naked) static void DrawDetour(void)
+{
+    __asm {
+        push edx
+        push eax
+        push edx
+        call DescIsOurs
+        add esp, 4
+        test eax, eax
+        pop eax
+        pop edx
+        jz not_ours
+        push edx
+        push eax
+        call BeginAtlasSwap
+        pop eax
+        pop edx
+        call dword ptr [g_drawTramp]
+        push eax
+        call EndAtlasSwap
+        pop eax
+        ret
+    not_ours:
+        jmp dword ptr [g_drawTramp]
+    }
+}
+
+static int ApplyNativeImages(void *btn)
+{
+    short desc[4];
+    int state;
+    if (!EnsureIconTexture() || !InstallDrawHook()) return 0;
+    /* 底部原生掣維持 mode 0：SetStates(3) 之後逐態寫入圖集矩形。 */
+    DelphiSelfEdx((void *)VA_SET_STATES, btn, 3);
+    if (!Readable(btn, 0x60)) return 0;
+    for (state = 0; state < 3; state++)
+    {
+        desc[0] = (short)(state * 32);
+        desc[1] = 0;
+        desc[2] = (short)(state * 32 + HUD_BTN);
+        desc[3] = HUD_BTN;
+        DelphiImage((void *)VA_SET_IMAGE, btn, state, desc);
+        g_desc[state] = *(void **)((char *)btn + 0x59);
+    }
+    return 1;
+}
+
+static void *CreateNativeButton(void *bottom)
+{
+    void *cls;
+    void *owner;
+    void *btn;
+    if (!Readable((void *)VA_ROLL_CLASS, 4)) return NULL;
+    cls = *(void **)VA_ROLL_CLASS;
+    /* 原生底部掣同底欄共用同一個父控件，唔係掛喺底欄自己下面。 */
+    owner = WidgetParent(bottom);
+    if (!cls || !owner) return NULL;
+    btn = DelphiNew((void *)VA_ROLL_CTOR, cls, owner);
+    if (!Readable(btn, 0x10C) || WidgetParent(btn) != owner) return NULL;
+    SetNativeBounds(btn, 0, 0, HUD_BTN, HUD_BTN);
+    *(unsigned *)((char *)btn + 0x51) = 0x5F000030;
+    *(unsigned *)((char *)btn + 0x41) = 0xFFFFFFFF;
+    if (!ApplyNativeImages(btn))
+        Log("native assist icon pending");
+    *(void **)((char *)btn + 0xBC) = btn;
+    *(void **)((char *)btn + 0xB8) = (void *)OnNativeClick;
+    *(void **)((char *)btn + 0xEC) = btn;
+    *(void **)((char *)btn + 0xE8) = (void *)OnNativeEnter;
+    *(void **)((char *)btn + 0xF4) = btn;
+    *(void **)((char *)btn + 0xF0) = (void *)OnNativeLeave;
+    DelphiSelfEdx((void *)VA_SET_VISIBLE, btn, 0);
+    Log("native assist button created");
+    return btn;
+}
+
+static int CollectCluster(void *bottom, RECT *out, int cap)
+{
+    static const int fields[] = { 0xB8, 0xC0, 0xC4, 0xC8 };
+    int i;
+    int n = 0;
+    for (i = 0; i < 4 && n < cap; i++)
+    {
+        void *btn = *(void **)((char *)bottom + fields[i]);
+        RECT rc;
+        int w;
+        int h;
+        if (!WidgetVisible(btn)) continue;
+        WidgetAbsRect(btn, &rc);
+        w = rc.right - rc.left;
+        h = rc.bottom - rc.top;
+        if (w < 26 || w > 36 || h < 26 || h > 36) continue;
+        out[n++] = rc;
+    }
+    return n;
+}
+
+static void PlaceNativeButton(void)
+{
+    void *bottom = BottomUi();
+    void *blue;
+    RECT cluster[4];
+    RECT blueRc;
+    int n;
+    int i;
+    int left = 32767;
+    int bottomY = -32768;
+    int topY = 32767;
+    int pitch = 32;
+    int x;
+    int y;
+    int occupied = 0;
+    RECT parentRc;
+    void *parent;
+    if (!g_btn || !bottom) return;
+    n = CollectCluster(bottom, cluster, 4);
+    if (n <= 0)
+    {
+        DelphiSelfEdx((void *)VA_SET_VISIBLE, g_btn, 0);
+        PlaceTip(0);
+        return;
+    }
+    for (i = 0; i < n; i++)
+    {
+        if (cluster[i].left < left) left = cluster[i].left;
+        if (cluster[i].top > bottomY) bottomY = cluster[i].top;
+        if (cluster[i].top < topY) topY = cluster[i].top;
+    }
+    if (n >= 2)
+    {
+        int gap = bottomY - topY;
+        if (gap >= 28 && gap <= 40) pitch = gap;
+        else if (gap > 40) pitch = gap / 2;
+    }
+    x = left;
+    blue = BlueIcon();
+    if (blue)
+    {
+        WidgetAbsRect(blue, &blueRc);
+        y = blueRc.top + ((blueRc.bottom - blueRc.top) - HUD_BTN) / 2;
+    }
+    else
+        y = topY - pitch;
+    for (i = 0; i < n; i++)
+    {
+        if (cluster[i].left <= x + 8 && cluster[i].left + 8 >= x
+            && cluster[i].top <= y + 8 && cluster[i].top + 8 >= y)
+            occupied = 1;
+    }
+    if (occupied) y -= pitch;
+    parent = WidgetParent(g_btn);
+    if (parent)
+    {
+        WidgetAbsRect(parent, &parentRc);
+        x -= parentRc.left;
+        y -= parentRc.top;
+    }
+    SetNativeBounds(g_btn, x, y, x + HUD_BTN, y + HUD_BTN);
+    DelphiSelfEdx((void *)VA_SET_VISIBLE, g_btn, g_inGame ? 1 : 0);
+}
+
+static void NativeTick(void)
+{
+    void *bottom;
+    if (!g_game || !IsWindow(g_game) || IsIconic(g_game) || !g_inGame)
+    {
+        if (g_btn) DelphiSelfEdx((void *)VA_SET_VISIBLE, g_btn, 0);
+        PlaceTip(0);
+        return;
+    }
+    bottom = BottomUi();
+    if (!bottom) return;
+    if (!g_btn) g_btn = CreateNativeButton(bottom);
+    if (g_btn && !g_iconReady && !ApplyNativeImages(g_btn))
+    {
+        DelphiSelfEdx((void *)VA_SET_VISIBLE, g_btn, 0);
+        return;
+    }
+    if (g_btn) PlaceNativeButton();
+}
+
+static LRESULT CALLBACK GameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_TIMER && wp == HUD_TIMER)
+    {
+        NativeTick();
+        return 0;
+    }
+    if (msg == WM_NCDESTROY)
+    {
+        WNDPROC old = g_oldProc;
+        KillTimer(hwnd, HUD_TIMER);
+        g_hooked = NULL;
+        g_oldProc = NULL;
+        if (old) return CallWindowProc(old, hwnd, msg, wp, lp);
+    }
+    return CallWindowProc(g_oldProc, hwnd, msg, wp, lp);
+}
+
+static void AttachGameWindow(void)
+{
+    HWND game;
+    if (!g_game || !IsWindow(g_game)) NsGameWndRefresh();
+    game = g_game;
+    if (!game || !IsWindow(game) || game == g_hooked) return;
+    g_oldProc = (WNDPROC)SetWindowLongPtr(game, GWLP_WNDPROC, (LONG_PTR)GameProc);
+    if (!g_oldProc) return;
+    g_hooked = game;
+    SetTimer(game, HUD_TIMER, 200, NULL);
+    Log("native assist attached");
 }
 
 static LRESULT CALLBACK HudTipProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -119,76 +729,23 @@ static LRESULT CALLBACK HudTipProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         EndPaint(hwnd, &ps);
         return 0;
     }
+    if (msg == WM_TIMER)
+    {
+        AttachGameWindow();
+        return 0;
+    }
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     return DefWindowProc(hwnd, msg, wp, lp);
 }
 
-static LRESULT CALLBACK HudProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+int NsHudIsChrome(HWND hwnd)
 {
-    switch (msg)
-    {
-    case WM_PAINT:
-    {
-        PAINTSTRUCT ps;
-        HDC dc = BeginPaint(hwnd, &ps);
-        RECT rc;
-        RECT inner;
-        GetClientRect(hwnd, &rc);
-        DrawPanel(dc, rc, g_hudHover ? RGB(0x29, 0x22, 0x19) : RGB(0x16, 0x13, 0x10), g_skin.border_gold);
-        inner = rc;
-        inner.left += 1;
-        inner.top += 1;
-        inner.right -= 1;
-        inner.bottom -= 1;
-        if (g_font) SelectObject(dc, g_font);
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, g_skin.text_main);
-        DrawUtf8(dc, "輔", &inner, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        EndPaint(hwnd, &ps);
-        return 0;
-    }
-    case WM_MOUSEMOVE:
-        if (!g_hudHover)
-        {
-            TRACKMOUSEEVENT track;
-            g_hudHover = 1;
-            track.cbSize = sizeof(track);
-            track.dwFlags = TME_LEAVE;
-            track.hwndTrack = hwnd;
-            track.dwHoverTime = 0;
-            TrackMouseEvent(&track);
-            InvalidateRect(hwnd, NULL, FALSE);
-            HudPlace();
-        }
-        return 0;
-    case WM_MOUSELEAVE:
-        g_hudHover = 0;
-        InvalidateRect(hwnd, NULL, FALSE);
-        if (g_hudTip) ShowWindow(g_hudTip, SW_HIDE);
-        return 0;
-    case WM_LBUTTONUP:
-        HudOpenOrFocus();
-        return 0;
-    case WM_MOUSEACTIVATE:
-        return MA_NOACTIVATE;
-    case WM_TIMER:
-        HudPlace();
-        return 0;
-    }
-    return DefWindowProc(hwnd, msg, wp, lp);
+    return hwnd && hwnd == g_hudTip;
 }
 
 void NsHudCreate(HINSTANCE inst)
 {
     WNDCLASSA wc;
-    memset(&wc, 0, sizeof(wc));
-    wc.lpfnWndProc = HudProc;
-    wc.hInstance = inst;
-    wc.lpszClassName = "NosCoreUiHud";
-    wc.hCursor = LoadCursor(NULL, IDC_HAND);
-    wc.hbrBackground = (HBRUSH)GetStockObject(NULL_BRUSH);
-    RegisterClassA(&wc);
-
     memset(&wc, 0, sizeof(wc));
     wc.lpfnWndProc = HudTipProc;
     wc.hInstance = inst;
@@ -196,16 +753,11 @@ void NsHudCreate(HINSTANCE inst)
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)GetStockObject(NULL_BRUSH);
     RegisterClassA(&wc);
-
-    g_hud = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-        "NosCoreUiHud", "輔助強化", WS_POPUP, 0, 0, HUD_BTN, HUD_BTN, NULL, NULL, inst, NULL);
+    g_hud = NULL;
     g_hudTip = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         "NosCoreUiHudTip", "輔助強化", WS_POPUP, 0, 0, HUD_TIP_W, HUD_TIP_H, NULL, NULL, inst, NULL);
-    if (!g_hud)
-    {
-        Log("hud create failed");
-        return;
-    }
-    Log("hud created");
-    SetTimer(g_hud, 1, 200, NULL);
+    AttachGameWindow();
+    SetTimer(g_hudTip, 1, 400, NULL);
 }
+
+/* Tip 視窗計時器用嚟重試掛上遊戲主視窗。真正建立按鈕只喺遊戲執行緒做。 */

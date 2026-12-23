@@ -13,7 +13,6 @@ typedef struct FindGameState
 static int IsOurChromeClass(const char *cls)
 {
     return strcmp(cls, "NosCoreUiOverlay") == 0
-        || strcmp(cls, "NosCoreUiHud") == 0
         || strcmp(cls, "NosCoreUiHudTip") == 0;
 }
 
@@ -41,7 +40,7 @@ static BOOL CALLBACK FindGame(HWND hwnd, LPARAM param)
     if (width < 320 || height < 240) return TRUE;
     area = width * height;
     /* Delphi owns TNosTaleMainF from the hidden TApplication window.
-       Skipping owned windows leaves g_game empty, so the corner button never shows. */
+       略過 overlay 同提示視窗，避免跟住錯誤視窗移動。 */
     if (strcmp(cls, "TNosTaleMainF") == 0)
     {
         state->best = hwnd;
