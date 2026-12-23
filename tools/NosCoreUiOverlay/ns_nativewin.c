@@ -18,6 +18,8 @@
 #define VA_CANVAS_DRAW 0x47E354
 #define VA_SCANLINE 0x42C0CC
 #define VA_SET_PIXELFORMAT 0x42CF0C
+#define VA_RELEASE_TEX 0x4071D4
+#define VA_CREATE_TEX 0x47D510
 #define VA_TIP_SLOT 0x791AB4
 #define VA_TIP_SHOW 0x67B498
 #define VA_TIP_HIDE 0x67B48C
@@ -162,6 +164,53 @@ __declspec(naked) static void SetBitmap32(void *bmp)
         call ecx
         ret
     }
+}
+
+__declspec(naked) static void ReleaseTex(void *slot)
+{
+    __asm {
+        mov eax, [esp+4]
+        mov ecx, VA_RELEASE_TEX
+        call ecx
+        ret
+    }
+}
+
+__declspec(naked) static void CreateTex(void *canvas)
+{
+    __asm {
+        mov eax, [esp+4]
+        mov ecx, VA_CREATE_TEX
+        call ecx
+        ret
+    }
+}
+
+/* 只改點陣圖格式不夠。上傳仍用建立時的 8 位元快取和舊紋理，畫面會維持空白。 */
+static int PrepareCanvas32(void *canvas, int height)
+{
+    void *bmp;
+    unsigned char *row0;
+    unsigned char *row1;
+    unsigned char *last;
+    int pitch;
+    if (!Readable(canvas, 0x2C) || height < 2) return 0;
+    bmp = *(void **)((char *)canvas + 4);
+    if (!Readable(bmp, 0x30)) return 0;
+    SetBitmap32(bmp);
+    *((unsigned char *)canvas + 0x14) = 4;
+    row0 = (unsigned char *)ScanLine(bmp, 0);
+    row1 = (unsigned char *)ScanLine(bmp, 1);
+    last = (unsigned char *)ScanLine(bmp, height - 1);
+    if (!row0 || !row1 || !last) return 0;
+    pitch = (int)(row0 - row1);
+    if (pitch < 0) pitch = -pitch;
+    *(void **)((char *)canvas + 8) = last;
+    *(int *)((char *)canvas + 0x0C) = pitch;
+    ReleaseTex((char *)canvas + 0x10);
+    CreateTex(canvas);
+    *((unsigned char *)canvas + 0x24) = 1;
+    return *(void **)((char *)canvas + 0x10) != NULL;
 }
 
 static void *BottomUi(void)
@@ -341,10 +390,18 @@ static int EnsureCanvas(void)
             g_canvas = NULL;
             return 0;
         }
-        SetBitmap32(bmp);
-        *((unsigned char *)g_canvas + 0x24) = 1;
+        if (!PrepareCanvas32(g_canvas, WIN_H))
+        {
+            Log("assist canvas texture failed");
+            g_canvas = NULL;
+            return 0;
+        }
     }
-    Log("assist canvas created");
+    {
+        char line[72];
+        sprintf(line, "assist canvas created pitch %d", *(int *)((char *)g_canvas + 0x0C));
+        Log(line);
+    }
     return 1;
 }
 

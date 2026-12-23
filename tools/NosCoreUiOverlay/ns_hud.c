@@ -30,6 +30,8 @@
 #define VA_CANVAS_DRAW 0x47E354
 #define VA_SCANLINE 0x42C0CC
 #define VA_SET_PIXELFORMAT 0x42CF0C
+#define VA_RELEASE_TEX 0x4071D4
+#define VA_CREATE_TEX 0x47D510
 
 static void *g_btn;
 static void *g_desc[3];
@@ -594,6 +596,53 @@ __declspec(naked) static void SetBitmap32(void *bmp)
     }
 }
 
+__declspec(naked) static void ReleaseTex(void *slot)
+{
+    __asm {
+        mov eax, [esp+4]
+        mov ecx, VA_RELEASE_TEX
+        call ecx
+        ret
+    }
+}
+
+__declspec(naked) static void CreateTex(void *canvas)
+{
+    __asm {
+        mov eax, [esp+4]
+        mov ecx, VA_CREATE_TEX
+        call ecx
+        ret
+    }
+}
+
+/* 格式改完要重寫掃描快取並重建紋理，否則上傳仍走舊的 8 位元緩衝。 */
+static int PrepareCanvas32(void *canvas, int height)
+{
+    void *bmp;
+    unsigned char *row0;
+    unsigned char *row1;
+    unsigned char *last;
+    int pitch;
+    if (!Readable(canvas, 0x2C) || height < 2) return 0;
+    bmp = *(void **)((char *)canvas + 4);
+    if (!Readable(bmp, 0x30)) return 0;
+    SetBitmap32(bmp);
+    *((unsigned char *)canvas + 0x14) = 4;
+    row0 = (unsigned char *)ScanLine(bmp, 0);
+    row1 = (unsigned char *)ScanLine(bmp, 1);
+    last = (unsigned char *)ScanLine(bmp, height - 1);
+    if (!row0 || !row1 || !last) return 0;
+    pitch = (int)(row0 - row1);
+    if (pitch < 0) pitch = -pitch;
+    *(void **)((char *)canvas + 8) = last;
+    *(int *)((char *)canvas + 0x0C) = pitch;
+    ReleaseTex((char *)canvas + 0x10);
+    CreateTex(canvas);
+    *((unsigned char *)canvas + 0x24) = 1;
+    return *(void **)((char *)canvas + 0x10) != NULL;
+}
+
 /* 把按鈕圖集尺寸清零，mode 0 就唔再畫原本齒輪。 */
 __declspec(naked) static void ClearButtonImage(void *btn)
 {
@@ -631,8 +680,13 @@ static int EnsureIconCanvas(void)
             Log("native assist icon bitmap missing");
             return 0;
         }
-        SetBitmap32(bmp);
-        *((unsigned char *)g_iconCanvas + 0x24) = 1;
+        if (!PrepareCanvas32(g_iconCanvas, HUD_BTN))
+        {
+            g_iconCanvas = NULL;
+            g_iconFailed = 1;
+            Log("native assist icon texture failed");
+            return 0;
+        }
     }
     g_iconState = -1;
     Log("native assist icon canvas ready");
