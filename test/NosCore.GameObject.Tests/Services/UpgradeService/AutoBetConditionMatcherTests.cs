@@ -61,6 +61,30 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
+        public void ANegativeMinimumMeansAnyValue()
+        {
+            var row = new AutoBetCondition { Level = 3, Type = 1, MinValue = -1 };
+            Assert.IsTrue(AutoBetConditionMatcher.Matches(Option(3, 1, 1), row));
+            Assert.IsFalse(AutoBetConditionMatcher.Matches(Option(2, 1, 99), row));
+        }
+
+        [TestMethod]
+        public void TwoRequiredHitsAreNotMetByOneMatchingRow()
+        {
+            var page = new AutoBetPage { MinMatchCount = 2 };
+            page.Rows[0].Type = 1;
+            page.Rows[0].Level = 3;
+            page.Rows[0].MinValue = 10;
+            page.Rows[1].Type = 2;
+            page.Rows[1].Level = 3;
+            page.Rows[1].MinValue = 10;
+
+            Assert.AreEqual(1, AutoBetConditionMatcher.CountHits(page, [Option(3, 1, 12)]));
+            Assert.IsFalse(AutoBetConditionMatcher.PageMet(page, [Option(3, 1, 12)]));
+            Assert.IsTrue(AutoBetConditionMatcher.PageMet(page, [Option(3, 1, 12), Option(3, 2, 11)]));
+        }
+
+        [TestMethod]
         public void MatchedSlotsListsOptionsThatSatisfyAMetPage()
         {
             var state = new AutoBetSessionState();

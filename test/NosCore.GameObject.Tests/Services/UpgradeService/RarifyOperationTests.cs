@@ -923,6 +923,43 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
+        public async Task AnUnmetAutoBetPageKeepsChainingOnRareEightHeroicGear()
+        {
+            await new Spec("An unmet page keeps a rare 8 heroic chain going while the legendary amulet can still reroll shells")
+                .Given(OverlayTargetRareIs_, (sbyte)8)
+                .And(TheFirstPageRequiresWeaponDamage)
+                .And(TheGearAlreadyHas_, (byte)3, (byte)1, 9)
+                .And(ChampionWearableAtRarity_, (sbyte)8)
+                .And(LegendaryAmuletWith_UsesIsWorn_, 5)
+                .And(CellonInInventoryNoScroll)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollsAre_, new[] { 0.95, 0.95, 0.95, 0.95, 0.95 })
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)8)
+                .And(GoldShouldBe_, 97_500L)
+                .And(NoLegendaryAmuletShouldBeCarried)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
+        public async Task AnUnmetPageKeepsChainingAcrossStackableLegendaryUses()
+        {
+            await new Spec("An unmet page keeps chaining across stackable legendary amulet uses")
+                .Given(OverlayTargetRareIs_, (sbyte)8)
+                .And(TheFirstPageRequiresWeaponDamage)
+                .And(TheGearAlreadyHas_, (byte)3, (byte)1, 9)
+                .And(ChampionWearableAtRarity_, (sbyte)8)
+                .And(StackableLegendaryAmuletWith_Items, (short)2)
+                .And(CellonInInventoryNoScroll)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollsAre_, new[] { 0.95, 0.95, 0.95, 0.95, 0.95, 0.95 })
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(WearableRarityShouldBe_, (sbyte)8)
+                .And(GoldShouldBe_, 97_000L)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
         public async Task RareLockKeepsShellOptionsAndStopsAtTheTargetRare()
         {
             await new Spec("Rare lock skips the legendary shell reroll and stops once the target rare is reached")
@@ -1407,6 +1444,9 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
 
         private void LegendaryAmuletWith_UsesIsWorn_(int uses) =>
             WearAmulet(ItemEffectType.LegendaryAwakeningAmulet, uses, false, LegendaryAmuletVNum);
+
+        private void StackableLegendaryAmuletWith_Items(short amount) =>
+            ActivateStackableMainAmulet(LegendaryAmuletVNum, ItemEffectType.LegendaryAwakeningAmulet, amount);
 
         private void TheLegendaryAmuletShouldHave_UsesLeft(int uses) => TheAmuletShouldHave_UsesLeft(uses);
 

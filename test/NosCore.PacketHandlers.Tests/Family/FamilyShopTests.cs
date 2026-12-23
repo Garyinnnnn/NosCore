@@ -137,7 +137,8 @@ namespace NosCore.PacketHandlers.Tests.Family
             var dignity = new Mock<IDignityService>();
             dignity.Setup(s => s.GetLevelFromDignity(It.IsAny<short>())).Returns(DignityType.Default);
             _shopping = new ShoppingPacketHandler(NullLogger<ShoppingPacketHandler>.Instance, dignity.Object,
-                World.LogLanguageLocalizer, World.SessionRegistry, World.NpcDialogService, shop, World.NpcServiceCatalog);
+                World.LogLanguageLocalizer, World.SessionRegistry, World.NpcDialogService, shop, World.NpcServiceCatalog,
+                World.WorldConfiguration);
             _buy = new BuyPacketHandler(NullLogger<BuyPacketHandler>.Instance, World.LogLanguageLocalizer,
                 World.SessionRegistry, World.WorldConfiguration,
                 World.GenerateItemProvider(), World.NpcDialogService,

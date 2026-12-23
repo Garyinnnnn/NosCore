@@ -79,26 +79,26 @@ static int HandlePickerClick(HWND hwnd, int x, int y)
     {
         g_pickerFilter = 0;
         g_poolOffset = 0;
-        InvalidateRect(hwnd, NULL, TRUE);
+        InvalidateRect(hwnd, NULL, FALSE);
         return 1;
     }
     if (Hit(PickerPvpRect(), x, y))
     {
         g_pickerFilter = 1;
         g_poolOffset = 0;
-        InvalidateRect(hwnd, NULL, TRUE);
+        InvalidateRect(hwnd, NULL, FALSE);
         return 1;
     }
     if (Hit(PickerPrevRect(), x, y))
     {
         if (g_poolOffset >= 6) g_poolOffset -= 6;
-        InvalidateRect(hwnd, NULL, TRUE);
+        InvalidateRect(hwnd, NULL, FALSE);
         return 1;
     }
     if (Hit(PickerNextRect(), x, y))
     {
         if (g_poolOffset + 6 < FilteredPoolCount()) g_poolOffset += 6;
-        InvalidateRect(hwnd, NULL, TRUE);
+        InvalidateRect(hwnd, NULL, FALSE);
         return 1;
     }
     shown = FilteredPoolCount() - g_poolOffset;
@@ -115,7 +115,7 @@ static int HandlePickerClick(HWND hwnd, int x, int y)
             }
             g_editRow = -1;
             g_pickerHover = -1;
-            InvalidateRect(hwnd, NULL, TRUE);
+            InvalidateRect(hwnd, NULL, FALSE);
             return 1;
         }
     }
@@ -123,7 +123,7 @@ static int HandlePickerClick(HWND hwnd, int x, int y)
     /* Outside click only closes the menu so the covered X cannot fire. */
     g_editRow = -1;
     g_pickerHover = -1;
-    InvalidateRect(hwnd, NULL, TRUE);
+    InvalidateRect(hwnd, NULL, FALSE);
     return 1;
 }
 
@@ -131,6 +131,9 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg)
     {
+    case WM_ERASEBKGND:
+        /* 底層不再先擦成背景色，避免浮動選單與頁面互相閃爍。 */
+        return 1;
     case WM_NSUI:
         if (wp == 0)
         {
@@ -143,7 +146,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         else
         {
             ShowWindow(hwnd, SW_SHOW);
-            InvalidateRect(hwnd, NULL, TRUE);
+            InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
     case WM_MOUSEACTIVATE:
@@ -158,19 +161,19 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             {
                 if (g_editMatch) CommitMatchDraft();
                 else CommitValueDraft();
-                InvalidateRect(hwnd, NULL, TRUE);
+                InvalidateRect(hwnd, NULL, FALSE);
                 return 0;
             }
             if (wp == '\b')
             {
                 BackspaceDraft(draft);
-                InvalidateRect(hwnd, NULL, TRUE);
+                InvalidateRect(hwnd, NULL, FALSE);
                 return 0;
             }
             if (wp >= '0' && wp <= '9' && (g_editFresh || (int)strlen(draft) < (g_editMatch ? 2 : 4)))
             {
                 AppendDigit(draft, cap, (char)wp);
-                InvalidateRect(hwnd, NULL, TRUE);
+                InvalidateRect(hwnd, NULL, FALSE);
                 return 0;
             }
         }
@@ -178,12 +181,29 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PAINT:
     {
         PAINTSTRUCT ps;
-        HDC dc = BeginPaint(hwnd, &ps);
+        HDC windowDc = BeginPaint(hwnd, &ps);
+        HDC dc;
+        HDC memDc;
+        HBITMAP memBmp;
+        HGDIOBJ oldBmp;
         RECT client;
         HBRUSH bg;
         int i;
         static const char *tabs[] = { "頁一", "頁二", "頁三", "頁四", "頁五", "盾鎖", "稀鎖" };
         GetClientRect(hwnd, &client);
+        /* 記憶體雙緩衝：整窗先畫到相容 DC，再一次 BitBlt，避免 hover 時反覆擦除。 */
+        memDc = CreateCompatibleDC(windowDc);
+        memBmp = memDc ? CreateCompatibleBitmap(windowDc, client.right, client.bottom) : NULL;
+        oldBmp = NULL;
+        if (memDc && memBmp)
+        {
+            oldBmp = SelectObject(memDc, memBmp);
+            dc = memDc;
+        }
+        else
+        {
+            dc = windowDc;
+        }
         bg = CreateSolidBrush(g_skin.bg_panel);
         FillRect(dc, &client, bg);
         DeleteObject(bg);
@@ -357,6 +377,13 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             DrawButton(dc, CancelRect(), "取消", RGB(64, 40, 40));
         }
         DrawResult(dc);
+        if (dc == memDc)
+        {
+            BitBlt(windowDc, 0, 0, client.right, client.bottom, memDc, 0, 0, SRCCOPY);
+            SelectObject(memDc, oldBmp);
+        }
+        if (memBmp) DeleteObject(memBmp);
+        if (memDc) DeleteDC(memDc);
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -397,7 +424,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_tab = i;
                 g_editRow = -1;
                 g_targetMenu = 0;
-                InvalidateRect(hwnd, NULL, TRUE);
+                InvalidateRect(hwnd, NULL, FALSE);
                 return 0;
             }
         }
@@ -422,7 +449,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     if (Hit(ShieldRowRect(i), x, y))
                     {
                         g_pick = i + 1;
-                        InvalidateRect(hwnd, NULL, TRUE);
+                        InvalidateRect(hwnd, NULL, FALSE);
                         return 0;
                     }
                 }
@@ -457,7 +484,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (Hit(TargetRect(), x, y))
             {
                 g_targetMenu = !g_targetMenu;
-                InvalidateRect(hwnd, NULL, TRUE);
+                InvalidateRect(hwnd, NULL, FALSE);
                 return 0;
             }
             if (Hit(RareLockRect(), x, y))
@@ -473,7 +500,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (Hit(MatchRect(), x, y))
             {
                 BeginMatchEdit(hwnd);
-                InvalidateRect(hwnd, NULL, TRUE);
+                InvalidateRect(hwnd, NULL, FALSE);
                 return 0;
             }
             if (Hit(ClearPageRect(), x, y))
@@ -487,7 +514,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 {
                     g_condLevel[g_tab][i] = NextLevel(g_condLevel[g_tab][i]);
                     if (g_condType[g_tab][i] > 0) SendCondition(g_tab, i);
-                    InvalidateRect(hwnd, NULL, TRUE);
+                    InvalidateRect(hwnd, NULL, FALSE);
                     return 0;
                 }
                 if (Hit(PageDropRect(i), x, y))
@@ -495,13 +522,13 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g_editRow = i;
                     g_poolOffset = 0;
                     g_pickerHover = -1;
-                    InvalidateRect(hwnd, NULL, TRUE);
+                    InvalidateRect(hwnd, NULL, FALSE);
                     return 0;
                 }
                 if (Hit(PageValueRect(i), x, y) && g_condType[g_tab][i] > 0)
                 {
                     BeginValueEdit(hwnd, i);
-                    InvalidateRect(hwnd, NULL, TRUE);
+                    InvalidateRect(hwnd, NULL, FALSE);
                     return 0;
                 }
                 if (Hit(PageClearRect(i), x, y))
@@ -545,7 +572,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (delta > 0 && g_poolOffset >= 6) g_poolOffset -= 6;
             else if (delta < 0 && g_poolOffset + 6 < FilteredPoolCount()) g_poolOffset += 6;
             g_pickerHover = -1;
-            InvalidateRect(hwnd, NULL, TRUE);
+            InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
     case WM_MOUSEMOVE:
@@ -583,7 +610,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_pickerHover = hover;
             g_hoverClear = clear;
             g_hoverValue = valueHover;
-            InvalidateRect(hwnd, NULL, TRUE);
+            InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
     }
@@ -632,6 +659,7 @@ DWORD WINAPI UiThread(LPVOID unused)
     wc.hInstance = GetModuleHandle(NULL);
     wc.lpszClassName = "NosCoreUiOverlay";
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)GetStockObject(NULL_BRUSH);
     RegisterClassA(&wc);
     g_font = CreateFontA(16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, "Microsoft JhengHei");
     LoadOffset();

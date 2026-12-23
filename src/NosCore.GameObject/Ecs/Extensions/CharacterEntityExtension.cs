@@ -281,6 +281,12 @@ namespace NosCore.GameObject.Ecs.Extensions
                 return;
             }
 
+            // short 可容納 9999；購買數量不可超過世界堆疊上限。
+            if (amount > worldConfiguration.Value.MaxItemAmount)
+            {
+                return;
+            }
+
             var item = shop.ShopItems.Values.FirstOrDefault(it => it.Slot == slot);
             if (item == null)
             {

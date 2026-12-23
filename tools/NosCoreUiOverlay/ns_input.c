@@ -170,7 +170,7 @@ void PollEditKeys(HWND hwnd)
     if (KeyPressed(VK_RETURN) || KeyPressed(VK_ESCAPE))
     {
         CommitActiveEdits();
-        InvalidateRect(hwnd, NULL, TRUE);
+        InvalidateRect(hwnd, NULL, FALSE);
         return;
     }
     if (KeyPressed(VK_BACK))
@@ -190,5 +190,5 @@ void PollEditKeys(HWND hwnd)
             AppendDigit(draft, cap, (char)('0' + (vk - VK_NUMPAD0)));
             changed = 1;
         }
-    if (changed) InvalidateRect(hwnd, NULL, TRUE);
+    if (changed) InvalidateRect(hwnd, NULL, FALSE);
 }

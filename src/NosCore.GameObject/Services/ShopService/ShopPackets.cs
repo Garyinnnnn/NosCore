@@ -32,7 +32,8 @@ public static class ShopPackets
         };
     }
 
-    public static NInvPacket GenerateNInv(this IAliveEntity aliveEntity, Shop shop, double percent, short typeshop)
+    public static NInvPacket GenerateNInv(this IAliveEntity aliveEntity, Shop shop, double percent, short typeshop,
+        short? npcStock = null)
     {
         var list = shop.ShopItems.Values.Where(s => s.Type == typeshop).ToList();
         var shopItemList = new List<NInvItemSubPacket?>();
@@ -41,7 +42,7 @@ public static class ShopPackets
             // NPC 商店跨分頁共用唯一 Slot 編號（供 buy 封包定位），官方 n_inv 2 只送當前分頁項目、不補 -1 空槽。
             foreach (var item in list.OrderBy(s => s.Slot))
             {
-                shopItemList.Add(CreateSubPacket(item, percent));
+                shopItemList.Add(CreateSubPacket(item, percent, npcStock));
             }
         }
         else
@@ -63,15 +64,16 @@ public static class ShopPackets
         };
     }
 
-    private static NInvItemSubPacket CreateSubPacket(ShopItem item, double percent) => new()
+    private static NInvItemSubPacket CreateSubPacket(ShopItem item, double percent, short? npcStock = null) => new()
     {
         Type = item.ItemInstance.Item.Type.ToPocketType(),
         Slot = item.Slot,
         Price = (int)(item.Price ?? (item.ItemInstance.Item.ReputPrice > 0
             ? item.ItemInstance.Item.ReputPrice : item.ItemInstance.Item.Price * percent)),
+        // NPC 非裝備貨未設庫存時，把可買數量寫成世界堆疊上限，避免客戶端沿用舊的 999。
         RareAmount = item.ItemInstance.Item.Type == NoscorePocketType.Equipment
             ? item.ItemInstance.Rare
-            : item.Amount,
+            : item.Amount ?? npcStock,
         UpgradeDesign = item.ItemInstance.Item.Type == NoscorePocketType.Equipment
             ? item.ItemInstance.Item.IsColored
                 ? item.ItemInstance.Item.Color : item.ItemInstance.Upgrade : (short?)null,

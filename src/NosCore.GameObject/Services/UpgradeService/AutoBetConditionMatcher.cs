@@ -18,12 +18,20 @@ public static class AutoBetConditionMatcher
             return false;
         }
 
-        var need = page.MinMatchCount <= 0 ? rows.Count : page.MinMatchCount;
-        if (need > rows.Count)
-        {
-            need = rows.Count;
-        }
+        var need = NeedCount(page);
+        return CountHits(page, options) >= need;
+    }
 
+    public static bool Matches(EquipmentOptionDto option, AutoBetCondition row) =>
+        row.IsSet
+        && option.Type == row.Type
+        && (row.Level == 0 || option.Level == row.Level)
+        // Null or a negative minimum (client empty / -1) means any rolled value.
+        && (row.MinValue is not { } min || min < 0 || option.Value >= min);
+
+    public static int CountHits(AutoBetPage page, IReadOnlyList<EquipmentOptionDto> options)
+    {
+        var rows = page.Rows.Where(row => row.IsSet).ToList();
         var used = new bool[options.Count];
         var hits = 0;
         foreach (var row in rows)
@@ -41,14 +49,20 @@ public static class AutoBetConditionMatcher
             }
         }
 
-        return hits >= need;
+        return hits;
     }
 
-    public static bool Matches(EquipmentOptionDto option, AutoBetCondition row) =>
-        row.IsSet
-        && option.Type == row.Type
-        && (row.Level == 0 || option.Level == row.Level)
-        && (row.MinValue is not { } min || option.Value >= min);
+    public static int NeedCount(AutoBetPage page)
+    {
+        var filled = page.FilledCount;
+        if (filled == 0)
+        {
+            return 0;
+        }
+
+        var need = page.MinMatchCount <= 0 ? filled : page.MinMatchCount;
+        return need > filled ? filled : need;
+    }
 
     public static string PageFlags(AutoBetSessionState state, IReadOnlyList<EquipmentOptionDto> options) =>
         string.Join(',', state.Pages.Select(page => PageMet(page, options) ? "1" : "0"));

@@ -79,7 +79,7 @@ namespace NosCore.EndToEnd.Tests.Scenarios
                 VisualId = WorldData.Shopkeeper,
                 Unknown = 0,
                 ShopKind = 100,
-                Items = [new NInvItemSubPacket { Type = PocketType.Etc, Slot = 0, VNum = WorldData.Seed, RareAmount = null, Price = (int)WorldData.SeedPrice }],
+                Items = [new NInvItemSubPacket { Type = PocketType.Etc, Slot = 0, VNum = WorldData.Seed, RareAmount = 9999, Price = (int)WorldData.SeedPrice }],
             }, await alice.ExpectAsync<NInvPacket>());
 
             var bought = alice.Mark();

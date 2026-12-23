@@ -32,7 +32,7 @@ namespace NosCore.EndToEnd.Tests.Scenarios
     public class NpcShopTests
     {
         private const int BagSlots = 48;
-        private const int MostInASlot = 999;
+        private const int MostInASlot = 9999;
         private const long MostGold = 1_000_000_000;
 
         private static Func<NInvPacket, bool> Shelf =>
@@ -45,7 +45,7 @@ namespace NosCore.EndToEnd.Tests.Scenarios
             Type = pocket,
             Slot = slot,
             VNum = vnum,
-            RareAmount = pocket == PocketType.Equipment ? 0 : null,
+            RareAmount = pocket == PocketType.Equipment ? 0 : (short)MostInASlot,
             UpgradeDesign = pocket == PocketType.Equipment ? 0 : null,
             Price = price,
         };
