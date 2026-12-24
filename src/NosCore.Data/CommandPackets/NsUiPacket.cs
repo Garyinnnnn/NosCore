@@ -24,6 +24,6 @@ namespace NosCore.Data.CommandPackets
         [PacketIndex(5, IsOptional = true)]
         public int? Value { get; set; }
 
-        public override string Help() => "$NsUi hello|open|pick|lock|unlock|start|cancel|set|match|rarelock|target|clear|resume|stop";
+        public override string Help() => "$NsUi hello|open|pick|lock|unlock|start|cancel|set|match|rarelock|target|clear|resume|stop. start/resume may pass MaxScrolls in Value; omitted or 0 means no extra scroll cap.";
     }
 }

@@ -111,6 +111,39 @@ void CommitActiveEdits(void)
 {
     if (g_editMatch) CommitMatchDraft();
     if (g_editValueRow >= 0) CommitValueDraft();
+    if (g_editMaxScrolls) CommitMaxScrollDraft();
+}
+
+int MaxScrollValue(void)
+{
+    return g_maxScrolls > 0 ? g_maxScrolls : 0;
+}
+
+void CommitMaxScrollDraft(void)
+{
+    if (!g_editMaxScrolls) return;
+    g_editMaxScrolls = 0;
+    g_editFresh = 0;
+    /* 留空或 0 表示不另外限制符咒數。 */
+    g_maxScrolls = g_maxScrollDraft[0] ? atoi(g_maxScrollDraft) : 0;
+    if (g_maxScrolls < 0) g_maxScrolls = 0;
+}
+
+void BeginMaxScrollEdit(HWND hwnd)
+{
+    if (g_editMatch) CommitMatchDraft();
+    if (g_editValueRow >= 0) CommitValueDraft();
+    if (g_editMaxScrolls)
+    {
+        GrabKeyboard(hwnd);
+        return;
+    }
+    g_editMaxScrolls = 1;
+    if (g_maxScrolls > 0) sprintf(g_maxScrollDraft, "%d", g_maxScrolls);
+    else g_maxScrollDraft[0] = 0;
+    g_editFresh = 1;
+    SyncKeyState();
+    GrabKeyboard(hwnd);
 }
 
 void AppendDigit(char *draft, int cap, char digit)
@@ -145,6 +178,7 @@ static int KeyPressed(int vk)
 
 static int EditDigitCap(void)
 {
+    if (g_editMaxScrolls) return 5;
     return g_editMatch ? 2 : 4;
 }
 
@@ -154,7 +188,7 @@ void PollEditKeys(HWND hwnd)
     char *draft;
     int cap;
     int changed = 0;
-    if (!g_editMatch && g_editValueRow < 0)
+    if (!g_editMatch && g_editValueRow < 0 && !g_editMaxScrolls)
     {
         SyncKeyState();
         return;
@@ -165,7 +199,7 @@ void PollEditKeys(HWND hwnd)
         SyncKeyState();
         return;
     }
-    draft = g_editMatch ? g_matchDraft : g_valueDraft;
+    draft = g_editMaxScrolls ? g_maxScrollDraft : (g_editMatch ? g_matchDraft : g_valueDraft);
     cap = EditDigitCap() + 1;
     if (KeyPressed(VK_RETURN) || KeyPressed(VK_ESCAPE))
     {

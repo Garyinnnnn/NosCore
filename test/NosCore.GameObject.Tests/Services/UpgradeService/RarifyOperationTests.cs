@@ -1008,6 +1008,28 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
         }
 
         [TestMethod]
+        public async Task AScrollCapStopsAfterTheConfiguredLegendaryScrollsAreRemoved()
+        {
+            _session.AutoBet.Run.BeginSession();
+            _session.AutoBet.MaxScrolls = 1;
+            await new Spec("One removed 4261 stops the chain even though that scroll still has uses left")
+                .Given(MaxAutoRarifyRoundsIs_, 20)
+                .And(OverlayTargetRareIs_, (sbyte)8)
+                .And(TheFirstPageRequiresWeaponDamage)
+                .And(TheGearAlreadyHas_, (byte)3, (byte)1, 9)
+                .And(ChampionWearableAtRarity_, (sbyte)3)
+                .And(StackableLegendaryAmuletWith_Items, (short)3)
+                .And(MaterialsInInventory)
+                .And(CharacterHasGold_, 100_000L)
+                .And(NextRollsAre_, new[] { 0.95, 0.95, 0.95 })
+                .WhenAsync(UnprotectedRarifyIsExecuted)
+                .Then(TheStopReasonShouldBe_, "MaxScrolls")
+                .And(LegendaryScrollsShouldRemain_, 2)
+                .And(TheSegmentShouldHaveUsed_Scrolls, 1)
+                .ExecuteAsync();
+        }
+
+        [TestMethod]
         public async Task AConfiguredRoundCapStopsTheChainWithMaxAttempts()
         {
             await new Spec("A configured round cap stops an unmet page and reports MaxAttempts")
@@ -1764,6 +1786,12 @@ namespace NosCore.GameObject.Tests.Services.UpgradeService
 
         private void TheStopReasonShouldBe_(string expected) =>
             Assert.AreEqual(expected, _session.AutoBet.Run.StopReason);
+
+        private void LegendaryScrollsShouldRemain_(int expected) =>
+            Assert.AreEqual(expected, _session.Character.InventoryService.CountItem(LegendaryAmuletVNum));
+
+        private void TheSegmentShouldHaveUsed_Scrolls(int expected) =>
+            Assert.AreEqual(expected, _session.AutoBet.Run.SegmentScrollsUsed);
 
         private void NoPacketsShouldHaveBeenReturned() => Assert.AreEqual(0, _result?.Count ?? 0);
 

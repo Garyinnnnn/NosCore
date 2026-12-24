@@ -180,6 +180,12 @@ RECT CancelRect(void)
     return rc;
 }
 
+RECT MaxScrollRect(void)
+{
+    RECT rc = { 92, 492, 168, 518 };
+    return rc;
+}
+
 RECT TargetRect(void)
 {
     RECT rc = { 12, 78, 180, 106 };
@@ -213,6 +219,7 @@ RECT ClearPageRect(void)
 RECT PickerMenuRect(void)
 {
     RECT anchor = PageDropRect(g_editRow < 0 ? 0 : g_editRow);
+    /* 觸發格與選單都在畫布面板座標，邊界夾在左欄與狀態列上方。 */
     RECT client = { 0, 0, WIN_LEFT, WIN_H };
     return NsCalcDropdownRect(anchor, client, PICKER_W, PICKER_H, PICKER_BOTTOM_BAR);
 }
@@ -254,13 +261,13 @@ RECT PickerPvpRect(void)
 
 RECT ResultStopRect(void)
 {
-    RECT rc = { 168, 352, 330, 384 };
+    RECT rc = { 168, 368, 330, 400 };
     return rc;
 }
 
 RECT ResultResumeRect(void)
 {
-    RECT rc = { 370, 352, 532, 384 };
+    RECT rc = { 370, 368, 532, 400 };
     return rc;
 }
 

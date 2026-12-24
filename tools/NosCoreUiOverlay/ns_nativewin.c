@@ -20,12 +20,13 @@
 #define VA_SET_PIXELFORMAT 0x42CF0C
 #define VA_RELEASE_TEX 0x4071D4
 #define VA_CREATE_TEX 0x47D510
+#define VA_DEVICE_SLOT 0x791ABC
+#define VA_CANVAS_TSS_FLAG 0x78EC88
 #define VA_TIP_SLOT 0x791AB4
 #define VA_TIP_SHOW 0x67B498
 #define VA_TIP_HIDE 0x67B48C
-
-#define MIN_W 520
-#define MIN_H 300
+#define VA_ACTIVE_FORM 0x78362C
+#define VA_INFO_MGR 0x78FCF8
 
 typedef struct NativeRect
 {
@@ -45,12 +46,21 @@ static void *g_oldUp;
 static int g_wantShow;
 static int g_loggedPlace;
 static int g_canvasFailed;
+static int g_canvasTries;
+static int g_loggedDraw;
 static int g_tipHooked;
 static unsigned char g_tipStolen[8];
 static void *g_tipTramp;
 static int g_drag;
-static int g_dragDx;
-static int g_dragDy;
+static int g_dragMouseX;
+static int g_dragMouseY;
+static int g_dragLeft;
+static int g_dragTop;
+static int g_loggedClick;
+static int g_loggedDrag;
+static int g_loggedPlaceForm;
+static int g_panelHeld;
+static DWORD g_infoHideUntil;
 static HDC g_memDc;
 static HBITMAP g_memBmp;
 static void *g_bits;
@@ -58,6 +68,15 @@ static int g_pitch;
 
 static RECT GearPickRectNative(void);
 static RECT BagPickRectNative(void);
+static void *BottomUi(void);
+static void *WidgetParent(void *widget);
+static void WidgetLocal(void *widget, RECT *rc);
+static void WidgetAbs(void *widget, RECT *rc);
+static void SetBounds(void *widget, int left, int top, int right, int bottom);
+static void HideFormCaption(void);
+static void ClampFormPlace(void);
+static void HandlePanelMouse(UINT msg, int cx, int cy, int clientX, int clientY);
+static void EndPanelDrag(void);
 
 static int Readable(const void *p, SIZE_T n)
 {
@@ -187,20 +206,61 @@ __declspec(naked) static void CreateTex(void *canvas)
     }
 }
 
+/* 畫布建構 0x47D1C8 會把寬高收到 2 的冪：992×560 實際是 1024×1024。
+   上傳 0x47D664 用點陣圖真實高度，不是我們請求的 WIN_H。
+   快取最後一列若仍用 560，登入建立紋理時會在 0x4031AD 讀出緩衝區。 */
+static int CanvasBitmapSize(void *canvas, void **bmpOut, int *widthOut, int *heightOut)
+{
+    void *bmp;
+    void *inner;
+    int width;
+    int height;
+    if (!Readable(canvas, 0x2C)) return 0;
+    bmp = *(void **)((char *)canvas + 4);
+    if (!Readable(bmp, 0x30)) return 0;
+    inner = *(void **)((char *)bmp + 0x28);
+    if (!Readable(inner, 0x24)) return 0;
+    width = *(int *)((char *)inner + 0x1C);
+    height = *(int *)((char *)inner + 0x20);
+    if (height < 0) height = -height;
+    if (width < 2 || height < 2 || width > 2048 || height > 2048) return 0;
+    if (bmpOut) *bmpOut = bmp;
+    if (widthOut) *widthOut = width;
+    if (heightOut) *heightOut = height;
+    return 1;
+}
+
+static int CanvasSpanReadable(unsigned char *row0, unsigned char *last, int pitch, int width)
+{
+    unsigned char *lo;
+    unsigned char *hi;
+    int absPitch;
+    SIZE_T bytes;
+    if (!row0 || !last || pitch == 0 || width < 1) return 0;
+    absPitch = pitch < 0 ? -pitch : pitch;
+    if (absPitch < width * 4) return 0;
+    lo = row0 < last ? row0 : last;
+    hi = row0 < last ? last : row0;
+    bytes = (SIZE_T)(hi - lo) + (SIZE_T)absPitch;
+    if (bytes < (SIZE_T)width * 4) return 0;
+    return Readable(lo, bytes);
+}
+
 /* 只改點陣圖格式不夠。上傳仍用建立時的 8 位元快取和舊紋理，畫面會維持空白。
    客戶端上傳用 signed 列距：來源 = 最後一列 + (高度-1-列) * (ScanLine0 - ScanLine1)。
-   列距若取絕對值，由上而下的點陣圖會讀出緩衝區，992×560 視窗會在 0x4031AD 閃退。 */
-static int PrepareCanvas32(void *canvas, int height)
+   列距若取絕對值，由上而下的點陣圖會讀出緩衝區。 */
+static int PrepareCanvas32(void *canvas)
 {
     void *bmp;
     unsigned char *row0;
     unsigned char *row1;
     unsigned char *last;
     int pitch;
-    if (!Readable(canvas, 0x2C) || height < 2) return 0;
-    bmp = *(void **)((char *)canvas + 4);
-    if (!Readable(bmp, 0x30)) return 0;
+    int width;
+    int height;
+    if (!CanvasBitmapSize(canvas, &bmp, &width, &height)) return 0;
     SetBitmap32(bmp);
+    if (!CanvasBitmapSize(canvas, &bmp, &width, &height)) return 0;
     *((unsigned char *)canvas + 0x14) = 4;
     row0 = (unsigned char *)ScanLine(bmp, 0);
     row1 = (unsigned char *)ScanLine(bmp, 1);
@@ -213,12 +273,215 @@ static int PrepareCanvas32(void *canvas, int height)
         Log("assist canvas cache mismatch");
         return 0;
     }
+    if (!CanvasSpanReadable(row0, last, pitch, width))
+    {
+        Log("assist canvas span unreadable");
+        return 0;
+    }
     *(void **)((char *)canvas + 8) = last;
     *(int *)((char *)canvas + 0x0C) = pitch;
     ReleaseTex((char *)canvas + 0x10);
     CreateTex(canvas);
     *((unsigned char *)canvas + 0x24) = 1;
     return *(void **)((char *)canvas + 0x10) != NULL;
+}
+
+/* ScanLine 可能換緩衝。上傳前重寫 +8/+0xC，否則 dirty 上傳會讀到舊列。 */
+static int RefreshCanvasCache(void *canvas)
+{
+    void *bmp;
+    unsigned char *row0;
+    unsigned char *row1;
+    unsigned char *last;
+    int pitch;
+    int width;
+    int height;
+    if (!CanvasBitmapSize(canvas, &bmp, &width, &height)) return 0;
+    row0 = (unsigned char *)ScanLine(bmp, 0);
+    row1 = (unsigned char *)ScanLine(bmp, 1);
+    last = (unsigned char *)ScanLine(bmp, height - 1);
+    if (!row0 || !row1 || !last) return 0;
+    pitch = (int)(row0 - row1);
+    if (pitch == 0) return 0;
+    if (last + (height - 1) * pitch != row0) return 0;
+    if (!CanvasSpanReadable(row0, last, pitch, width)) return 0;
+    *(void **)((char *)canvas + 8) = last;
+    *(int *)((char *)canvas + 0x0C) = pitch;
+    return 1;
+}
+
+static void *GameDevice(void)
+{
+    void **slot;
+    void *dev;
+    if (!Readable((void *)VA_DEVICE_SLOT, 4)) return NULL;
+    slot = *(void ***)VA_DEVICE_SLOT;
+    if (!Readable(slot, 4)) return NULL;
+    dev = *slot;
+    if (!Readable(dev, 4)) return NULL;
+    return dev;
+}
+
+static int SetCanvasStage(void *dev, unsigned type, unsigned value)
+{
+    void **vt;
+    HRESULT (__stdcall *setTss)(void *, unsigned, unsigned, unsigned);
+    if (!dev || !Readable(dev, 4)) return 0;
+    vt = *(void ***)dev;
+    if (!Readable(vt, 0x110)) return 0;
+    setTss = (HRESULT (__stdcall *)(void *, unsigned, unsigned, unsigned))vt[0x10C / 4];
+    if (!setTss) return 0;
+    setTss(dev, 0, type, value);
+    return 1;
+}
+
+static unsigned char *CanvasTssFlag(void)
+{
+    unsigned char *flag;
+    if (!Readable((void *)VA_CANVAS_TSS_FLAG, 4)) return NULL;
+    flag = *(unsigned char **)VA_CANVAS_TSS_FLAG;
+    if (!Readable(flag, 1)) return NULL;
+    return flag;
+}
+
+/* 0x47E1A4 在旗標不是 2 時會把 COLOROP 重設成 SELECTARG2。
+   先把旗標設成 2，CanvasDraw 才不會蓋掉 MODULATE。 */
+static void BeginCanvasRgb(void)
+{
+    void *dev = GameDevice();
+    unsigned char *flag = CanvasTssFlag();
+    if (flag) *flag = 2;
+    if (!dev) return;
+    SetCanvasStage(dev, 2, 2);
+    SetCanvasStage(dev, 3, 3);
+    SetCanvasStage(dev, 1, 4);
+    SetCanvasStage(dev, 5, 2);
+    SetCanvasStage(dev, 6, 3);
+    SetCanvasStage(dev, 4, 4);
+}
+
+static void EndCanvasRgb(void)
+{
+    void *dev = GameDevice();
+    unsigned char *flag = CanvasTssFlag();
+    if (dev)
+    {
+        SetCanvasStage(dev, 2, 2);
+        SetCanvasStage(dev, 3, 3);
+        SetCanvasStage(dev, 1, 3);
+        SetCanvasStage(dev, 5, 2);
+        SetCanvasStage(dev, 6, 3);
+        SetCanvasStage(dev, 4, 4);
+    }
+    if (flag) *flag = 2;
+}
+
+static void HideFormCaption(void)
+{
+    void *cap;
+    if (!g_form || !Readable(g_form, 0xB4)) return;
+    cap = *(void **)((char *)g_form + 0xB0);
+    if (!Readable(cap, 0x1A)) return;
+    /* caption 隱藏後 +0x19 仍可命中，標題列點擊會被吃掉。 */
+    *((unsigned char *)cap + 0x19) = 0;
+    if (*((unsigned char *)cap + 0x18))
+        DelphiSelfEdx((void *)VA_SET_VISIBLE, cap, 0);
+    SetBounds(cap, 0, 0, 0, 0);
+}
+
+static void DarkenFormFill(void)
+{
+    if (!g_form || !Readable(g_form, 0x91)) return;
+    /* mode 1 會先走 mode 0 設裁剪，再用 +0x89 填滿。改成深色，避免左上露出 F0F0F0 白底。 */
+    *((unsigned char *)g_form + 0x88) = 1;
+    *(unsigned *)((char *)g_form + 0x89) = 0xFF101316;
+    *(unsigned *)((char *)g_form + 0x8D) = 0xFF101316;
+}
+
+static int ParentSpan(int *widthOut, int *heightOut)
+{
+    void *parent;
+    RECT local;
+    RECT client;
+    parent = g_form ? WidgetParent(g_form) : NULL;
+    if (parent && Readable(parent, 0x18))
+    {
+        WidgetLocal(parent, &local);
+        *widthOut = local.right - local.left;
+        *heightOut = local.bottom - local.top;
+        if (*widthOut >= WIN_W && *heightOut >= WIN_H) return 1;
+    }
+    if (g_game && GetClientRect(g_game, &client))
+    {
+        *widthOut = client.right - client.left;
+        *heightOut = client.bottom - client.top;
+        return *widthOut > 0 && *heightOut > 0;
+    }
+    return 0;
+}
+
+static int ButtonTopLocal(void *btn)
+{
+    RECT abs;
+    void *parent;
+    RECT parentAbs;
+    if (!btn || !Readable(btn, 0x18)) return 0;
+    WidgetAbs(btn, &abs);
+    parent = g_form ? WidgetParent(g_form) : NULL;
+    if (parent)
+    {
+        WidgetAbs(parent, &parentAbs);
+        abs.top -= parentAbs.top;
+    }
+    if (abs.top < 80) return 0;
+    return abs.top;
+}
+
+static int ToolbarTop(void)
+{
+    void *bottom;
+    int top;
+    int nTop;
+    int gearTop;
+    bottom = BottomUi();
+    if (!bottom || !Readable(bottom, 0xC4)) return 0;
+    nTop = ButtonTopLocal(*(void **)((char *)bottom + 0xC0));
+    gearTop = ButtonTopLocal(*(void **)((char *)bottom + 0xB8));
+    top = 0;
+    if (nTop > 0) top = nTop;
+    if (gearTop > 0 && (top == 0 || gearTop < top)) top = gearTop;
+    return top;
+}
+
+static void ClampFormPlace(void)
+{
+    RECT local;
+    int left;
+    int top;
+    int parentW;
+    int parentH;
+    int maxBottom;
+    int toolbar;
+    if (!g_form || !Readable(g_form, 0x18)) return;
+    WidgetLocal(g_form, &local);
+    left = local.left;
+    top = local.top;
+    parentW = WIN_W;
+    parentH = WIN_H;
+    ParentSpan(&parentW, &parentH);
+    maxBottom = parentH;
+    toolbar = ToolbarTop();
+    /* 只移動位置，高度永遠維持 WIN_H，不可壓成橫條。 */
+    if (toolbar > 80 && toolbar - 8 < maxBottom) maxBottom = toolbar - 8;
+    else if (parentH > WIN_H + 72) maxBottom = parentH - 72;
+    if (left + WIN_W > parentW) left = parentW - WIN_W;
+    if (top + WIN_H > maxBottom) top = maxBottom - WIN_H;
+    if (left < 0) left = 0;
+    if (top < 0) top = 0;
+    if (left == local.left && top == local.top
+        && local.right - local.left == WIN_W && local.bottom - local.top == WIN_H)
+        return;
+    SetBounds(g_form, left, top, left + WIN_W, top + WIN_H);
 }
 
 static void *BottomUi(void)
@@ -305,6 +568,40 @@ void NsServerTipHide(void)
     DelphiSelf((void *)VA_TIP_HIDE, tip);
 }
 
+void NsNativeInfoHide(void)
+{
+    void **slot;
+    void *mgr;
+    void **forms;
+    int count;
+    int i;
+    NsServerTipHide();
+    if (!Readable((void *)VA_INFO_MGR, 4)) return;
+    slot = *(void ***)VA_INFO_MGR;
+    if (!Readable(slot, 4)) return;
+    mgr = *slot;
+    if (!Readable(mgr, 0x32)) return;
+    forms = *(void ***)((char *)mgr + 0x2C);
+    if (!forms || !Readable((char *)forms - 4, 4)) return;
+    count = *((int *)forms - 1);
+    if (count < 0 || count > 16) return;
+    if (!Readable(forms, (SIZE_T)count * 4)) return;
+    /* 只關原生情報疊窗，不動輔助表單，也不改右側現時裝備數值。 */
+    for (i = 0; i < count; i++)
+    {
+        void *info = forms[i];
+        if (!info || info == g_form || !Readable(info, 0x1A)) continue;
+        if (*((unsigned char *)info + 0x18))
+            DelphiSelfEdx((void *)VA_SET_VISIBLE, info, 0);
+    }
+}
+
+void NsNativeInfoDismiss(void)
+{
+    g_infoHideUntil = GetTickCount() + 2500;
+    NsNativeInfoHide();
+}
+
 static void __declspec(naked) TipShowDetour(void)
 {
     __asm {
@@ -381,7 +678,9 @@ static int EnsureSurface(void)
 static int EnsureCanvas(void)
 {
     void *cls;
-    if (g_canvas && Readable(g_canvas, 0x2C)) return 1;
+    int bmpW;
+    int bmpH;
+    if (g_canvas && Readable(g_canvas, 0x2C) && *(void **)((char *)g_canvas + 0x10)) return 1;
     if (g_canvasFailed) return 0;
     if (!Readable((void *)VA_CANVAS_CLASS, 4)) return 0;
     cls = *(void **)VA_CANVAS_CLASS;
@@ -391,51 +690,68 @@ static int EnsureCanvas(void)
     if (!Readable(g_canvas, 0x2C))
     {
         g_canvas = NULL;
-        g_canvasFailed = 1;
         Log("assist canvas alloc failed");
         return 0;
     }
     {
-        void *bmp = *(void **)((char *)g_canvas + 4);
-        if (!Readable(bmp, 0x30))
+        void *bmp = NULL;
+        if (!CanvasBitmapSize(g_canvas, &bmp, &bmpW, &bmpH))
         {
             g_canvas = NULL;
-            g_canvasFailed = 1;
             Log("assist canvas bitmap missing");
             return 0;
         }
-        if (!PrepareCanvas32(g_canvas, WIN_H))
+        if (bmpW < WIN_W || bmpH < WIN_H)
+        {
+            g_canvas = NULL;
+            Log("assist canvas bitmap too small");
+            return 0;
+        }
+        if (!PrepareCanvas32(g_canvas))
         {
             Log("assist canvas texture failed");
             g_canvas = NULL;
-            g_canvasFailed = 1;
             return 0;
         }
     }
     {
-        char line[72];
-        sprintf(line, "assist canvas created pitch %d", *(int *)((char *)g_canvas + 0x0C));
+        char line[96];
+        sprintf(line, "assist canvas created pitch %d bmp %dx%d",
+            *(int *)((char *)g_canvas + 0x0C), bmpW, bmpH);
         Log(line);
     }
+    g_canvasTries = 0;
     return 1;
+}
+
+static void FillCanvasRow(unsigned char *dst, int pitch, int width, unsigned pixel)
+{
+    int x;
+    unsigned *row = (unsigned *)dst;
+    int cols = pitch / 4;
+    if (cols < width) cols = width;
+    for (x = 0; x < cols; x++) row[x] = pixel;
 }
 
 static int CopySurfaceToCanvas(void)
 {
     void *bmp;
     int y;
+    int x;
     int pitch;
+    int bmpW;
+    int bmpH;
     unsigned char *row0;
     unsigned char *row1;
     if (!g_canvas || !g_bits) return 0;
-    bmp = *(void **)((char *)g_canvas + 4);
-    if (!Readable(bmp, 0x30)) return 0;
+    if (!CanvasBitmapSize(g_canvas, &bmp, &bmpW, &bmpH)) return 0;
+    if (bmpW < WIN_W || bmpH < WIN_H) return 0;
     row0 = (unsigned char *)ScanLine(bmp, 0);
     row1 = (unsigned char *)ScanLine(bmp, 1);
     if (!row0 || !row1) return 0;
     pitch = (int)(row1 - row0);
     if (pitch < 0) pitch = -pitch;
-    if (pitch < WIN_W * 4)
+    if (pitch < bmpW * 4)
     {
         static int logged;
         if (!logged)
@@ -447,28 +763,24 @@ static int CopySurfaceToCanvas(void)
         }
         return 0;
     }
-    for (y = 0; y < WIN_H; y++)
+    for (y = 0; y < bmpH; y++)
     {
         unsigned char *dst = (unsigned char *)ScanLine(bmp, y);
-        unsigned char *src = (unsigned char *)g_bits + y * g_pitch;
-        int x;
-        if (!dst) return 0;
-        if (pitch >= WIN_W * 4)
-            memcpy(dst, src, (size_t)WIN_W * 4);
-        else if (pitch >= WIN_W * 2)
+        unsigned *out;
+        if (!dst || !Readable(dst, (SIZE_T)pitch)) return 0;
+        out = (unsigned *)dst;
+        if (y < WIN_H)
         {
-            for (x = 0; x < WIN_W; x++)
-            {
-                unsigned b = src[x * 4 + 0];
-                unsigned g = src[x * 4 + 1];
-                unsigned r = src[x * 4 + 2];
-                unsigned short px = (unsigned short)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
-                dst[x * 2] = (unsigned char)(px & 0xFF);
-                dst[x * 2 + 1] = (unsigned char)(px >> 8);
-            }
+            unsigned char *src = (unsigned char *)g_bits + y * g_pitch;
+            memcpy(dst, src, (size_t)WIN_W * 4);
+            /* GDI BitBlt 不寫 alpha。內容 alpha 若維持 0，畫布會整片透明。 */
+            for (x = 0; x < WIN_W; x++) out[x] |= 0xFF000000;
+            for (x = WIN_W; x < bmpW; x++) out[x] = 0xFF1A1612;
         }
-        else return 0;
+        else
+            FillCanvasRow(dst, pitch, bmpW, 0xFF1A1612);
     }
+    if (!RefreshCanvasCache(g_canvas)) return 0;
     *((unsigned char *)g_canvas + 0x24) = 1;
     return 1;
 }
@@ -476,45 +788,50 @@ static int CopySurfaceToCanvas(void)
 static void DrawCanvasOnForm(void)
 {
     RECT abs;
-    RECT local;
-    int formW;
-    int formH;
-    short oldW;
-    short oldH;
-    float oldSx;
-    float oldSy;
+    int bmpW;
+    int bmpH;
     /* 畫布在計時器建立。繪製期間再建紋理會在上傳時閃退。 */
     if (!g_form || !g_wantShow) return;
-    if (!g_canvas || !EnsureSurface()) return;
+    if (!g_canvas || !EnsureSurface())
+    {
+        if (Readable(g_form, 0x1A) && *((unsigned char *)g_form + 0x18))
+            DelphiSelfEdx((void *)VA_SET_VISIBLE, g_form, 0);
+        return;
+    }
+    ClampFormPlace();
+    HideFormCaption();
     EnterCriticalSection(&g_lock);
     NsAssistRender(g_memDc);
     LeaveCriticalSection(&g_lock);
     if (!CopySurfaceToCanvas()) return;
     WidgetAbs(g_form, &abs);
-    WidgetLocal(g_form, &local);
-    formW = local.right - local.left;
-    formH = local.bottom - local.top;
-    if (formW < MIN_W) formW = MIN_W;
-    if (formH < MIN_H) formH = MIN_H;
-    *(short *)((char *)g_canvas + 0x28) = (short)abs.left;
-    *(short *)((char *)g_canvas + 0x2A) = (short)abs.top;
-    oldW = *(short *)((char *)g_canvas + 0x18);
-    oldH = *(short *)((char *)g_canvas + 0x1A);
-    oldSx = *(float *)((char *)g_canvas + 0x1C);
-    oldSy = *(float *)((char *)g_canvas + 0x20);
-    /* 表單放大時把顯示尺寸拉到表單大小，UV 仍只取面板內容。 */
-    if (formW != WIN_W || formH != WIN_H)
+    /* 表單 paint 已把原點移到表單左上。再寫絕對座標會把畫布再偏一次，左上露出白底。 */
+    *(short *)((char *)g_canvas + 0x28) = 0;
+    *(short *)((char *)g_canvas + 0x2A) = 0;
+    /* 畫布貼齊表單繪製原點與 992×560。UV 用真實 1024×1024。 */
+    *(short *)((char *)g_canvas + 0x18) = (short)WIN_W;
+    *(short *)((char *)g_canvas + 0x1A) = (short)WIN_H;
+    if (CanvasBitmapSize(g_canvas, NULL, &bmpW, &bmpH) && bmpW > 0 && bmpH > 0)
     {
-        *(short *)((char *)g_canvas + 0x18) = (short)formW;
-        *(short *)((char *)g_canvas + 0x1A) = (short)formH;
-        *(float *)((char *)g_canvas + 0x1C) = oldSx * ((float)WIN_W / (float)formW);
-        *(float *)((char *)g_canvas + 0x20) = oldSy * ((float)WIN_H / (float)formH);
+        *(float *)((char *)g_canvas + 0x1C) = 1.0f / (float)bmpW;
+        *(float *)((char *)g_canvas + 0x20) = 1.0f / (float)bmpH;
     }
+    BeginCanvasRgb();
     CanvasDraw(g_canvas);
-    *(short *)((char *)g_canvas + 0x18) = oldW;
-    *(short *)((char *)g_canvas + 0x1A) = oldH;
-    *(float *)((char *)g_canvas + 0x1C) = oldSx;
-    *(float *)((char *)g_canvas + 0x20) = oldSy;
+    EndCanvasRgb();
+    if (!g_loggedDraw)
+    {
+        char line[128];
+        RECT local;
+        void *tex = NULL;
+        WidgetLocal(g_form, &local);
+        if (Readable(g_canvas, 0x14)) tex = *(void **)((char *)g_canvas + 0x10);
+        sprintf(line, "assist canvas drawn tex %p form %p abs %d,%d local %d,%d %dx%d",
+            tex, g_form, abs.left, abs.top, local.left, local.top,
+            local.right - local.left, local.bottom - local.top);
+        Log(line);
+        g_loggedDraw = 1;
+    }
 }
 
 static void CallOrigPaint(void *self)
@@ -539,15 +856,24 @@ static int DrawFaultFilter(EXCEPTION_POINTERS *info)
     }
     sprintf(line, "assist draw exception %08X at %p", code, addr);
     Log(line);
-    g_canvasFailed = 1;
     g_canvas = NULL;
+    g_canvasTries++;
+    /* 登入當下失敗允許重試，避免一次 AV 之後視窗永遠空白。 */
+    if (g_canvasTries >= 8) g_canvasFailed = 1;
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
 static void FormPaint(void *self)
 {
+    /* 先藏 caption、改深色填滿，再跑原生 paint 設裁剪。白底若先畫，左上會留 L 形白邊。 */
+    if (self == g_form)
+    {
+        HideFormCaption();
+        DarkenFormFill();
+    }
     CallOrigPaint(self);
     if (self != g_form) return;
+    HideFormCaption();
     __try
     {
         DrawCanvasOnForm();
@@ -597,38 +923,79 @@ static void PostMouse(UINT msg, int x, int y)
     PostMessage(g_overlay, msg, (msg == WM_MOUSEMOVE) ? 0 : MK_LBUTTON, MAKELPARAM(x, y));
 }
 
-static void FormMouse(void *self, UINT msg, int x, int y)
+static void EndPanelDrag(void)
 {
-    int cx;
-    int cy;
+    RECT now;
+    if (!g_drag) return;
+    g_drag = 0;
+    if (g_game && GetCapture() == g_game)
+        ReleaseCapture();
+    if (!g_form) return;
+    WidgetLocal(g_form, &now);
+    /* 存父控件區域座標，不可再寫絕對座標，否則下次會把表單放到畫面外。 */
+    g_offX = now.left;
+    g_offY = now.top;
+    SaveOffset();
+    ClampFormPlace();
+}
+
+static void HandlePanelMouse(UINT msg, int cx, int cy, int clientX, int clientY)
+{
     RECT local;
-    if (!MapMouse(self, x, y, &cx, &cy)) return;
-    WidgetLocal(self, &local);
-    if (msg == WM_LBUTTONDOWN)
+    if (!g_form) return;
+    WidgetLocal(g_form, &local);
+    if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK)
     {
-        /* 標題列拖曳由表單自己處理；這裡只把內容點擊交給原本面板邏輯。 */
-        if (cy >= 32 || Hit(CloseRect(), cx, cy))
-            PostMouse(WM_LBUTTONDOWN, cx, cy);
-        else if (!Hit(GearPickRectNative(), cx, cy) && !Hit(BagPickRectNative(), cx, cy))
+        /* 上次放開若沒進到表單，先結束殘留拖曳，避免後續點擊仍在拖窗。 */
+        if (g_drag) EndPanelDrag();
+        if (!g_loggedClick)
+        {
+            RECT abs;
+            char line[128];
+            WidgetAbs(g_form, &abs);
+            sprintf(line, "native assist click %d,%d form %d,%d %dx%d",
+                cx, cy, abs.left, abs.top, abs.right - abs.left, abs.bottom - abs.top);
+            Log(line);
+            g_loggedClick = 1;
+        }
+        /* 標題列拖曳改用客戶區座標，避免區域座標隨表單移動而抵消。 */
+        if (cy < 32 && !Hit(CloseRect(), cx, cy)
+            && !Hit(GearPickRectNative(), cx, cy) && !Hit(BagPickRectNative(), cx, cy))
         {
             g_drag = 1;
-            g_dragDx = x;
-            g_dragDy = y;
+            g_dragMouseX = clientX;
+            g_dragMouseY = clientY;
+            g_dragLeft = local.left;
+            g_dragTop = local.top;
+            /* 擷取遊戲視窗滑鼠，拖出表單或放開時仍能收到移動與放開。 */
+            if (g_game) SetCapture(g_game);
+            if (!g_loggedDrag)
+            {
+                Log("native assist drag start");
+                g_loggedDrag = 1;
+            }
         }
         else
             PostMouse(WM_LBUTTONDOWN, cx, cy);
-        DelphiSelf((void *)VA_BRING_FRONT, self);
+        DelphiSelf((void *)VA_BRING_FRONT, g_form);
         return;
     }
     if (msg == WM_MOUSEMOVE)
     {
         if (g_drag)
         {
-            int left = local.left + (x - g_dragDx);
-            int top = local.top + (y - g_dragDy);
-            int w = local.right - local.left;
-            int h = local.bottom - local.top;
-            SetBounds(self, left, top, left + w, top + h);
+            int left;
+            int top;
+            /* 放開訊息若遺失，左鍵已抬起就結束拖曳，避免表單跟著游標跑。 */
+            if (!(GetKeyState(VK_LBUTTON) & 0x8000))
+            {
+                EndPanelDrag();
+                return;
+            }
+            left = g_dragLeft + (clientX - g_dragMouseX);
+            top = g_dragTop + (clientY - g_dragMouseY);
+            SetBounds(g_form, left, top, left + WIN_W, top + WIN_H);
+            ClampFormPlace();
             return;
         }
         PostMouse(WM_MOUSEMOVE, cx, cy);
@@ -637,29 +1004,27 @@ static void FormMouse(void *self, UINT msg, int x, int y)
     if (msg == WM_LBUTTONUP)
     {
         if (g_drag)
-        {
-            RECT abs;
-            g_drag = 0;
-            WidgetAbs(self, &abs);
-            if (g_game)
-            {
-                RECT game;
-                GetWindowRect(g_game, &game);
-                g_offX = abs.left;
-                g_offY = abs.top;
-                SaveOffset();
-            }
-        }
+            EndPanelDrag();
         PostMouse(WM_LBUTTONUP, cx, cy);
-        if ((local.right - local.left) < MIN_W || (local.bottom - local.top) < MIN_H)
-        {
-            int w = local.right - local.left;
-            int h = local.bottom - local.top;
-            if (w < MIN_W) w = MIN_W;
-            if (h < MIN_H) h = MIN_H;
-            SetBounds(self, local.left, local.top, local.left + w, local.top + h);
-        }
+        ClampFormPlace();
+        return;
     }
+    if (msg == WM_RBUTTONDOWN)
+        PostMouse(WM_RBUTTONDOWN, cx, cy);
+}
+
+static void FormMouse(void *self, UINT msg, int x, int y)
+{
+    int cx;
+    int cy;
+    RECT abs;
+    int clientX;
+    int clientY;
+    if (!MapMouse(self, x, y, &cx, &cy)) return;
+    WidgetAbs(self, &abs);
+    clientX = abs.left + cx;
+    clientY = abs.top + cy;
+    HandlePanelMouse(msg, cx, cy, clientX, clientY);
 }
 
 /* 這兩個矩形跟 overlay 標題列按鈕一致，避免拖曳時誤觸。 */
@@ -689,20 +1054,33 @@ static void CallOrigMouse(void *fn, void *self, int buttons, int x, int y)
 
 static void MouseDownCore(void *self, int buttons, int x, int y)
 {
+    /* 輔助表單自己處理拖曳與點擊，不再走原生縮放，避免邊緣把內容點擊吃掉。 */
+    if (self == g_form && g_wantShow)
+    {
+        FormMouse(self, WM_LBUTTONDOWN, x, y);
+        return;
+    }
     CallOrigMouse(g_oldDown, self, buttons, x, y);
-    if (self == g_form && g_wantShow) FormMouse(self, WM_LBUTTONDOWN, x, y);
 }
 
 static void MouseMoveCore(void *self, int buttons, int x, int y)
 {
+    if (self == g_form && g_wantShow)
+    {
+        FormMouse(self, WM_MOUSEMOVE, x, y);
+        return;
+    }
     CallOrigMouse(g_oldMove, self, buttons, x, y);
-    if (self == g_form && g_wantShow) FormMouse(self, WM_MOUSEMOVE, x, y);
 }
 
 static void MouseUpCore(void *self, int buttons, int x, int y)
 {
+    if (self == g_form && g_wantShow)
+    {
+        FormMouse(self, WM_LBUTTONUP, x, y);
+        return;
+    }
     CallOrigMouse(g_oldUp, self, buttons, x, y);
-    if (self == g_form && g_wantShow) FormMouse(self, WM_LBUTTONUP, x, y);
 }
 
 static void __declspec(naked) MouseDownDetour(void)
@@ -783,8 +1161,7 @@ static int CreateForm(void)
     void *bottom;
     void *owner;
     void *cls;
-    void *parent;
-    RECT parentAbs;
+    void *prevForm;
     int left;
     int top;
     if (g_form && Readable(g_form, 0x20)) return 1;
@@ -794,7 +1171,11 @@ static int CreateForm(void)
     if (!owner || !Readable((void *)VA_FORM_CLASS, 4)) return 0;
     cls = *(void **)VA_FORM_CLASS;
     if (!cls) return 0;
+    prevForm = NULL;
+    if (Readable((void *)VA_ACTIVE_FORM, 4)) prevForm = *(void **)VA_ACTIVE_FORM;
     g_form = DelphiNew((void *)VA_FORM_CTOR, cls, owner);
+    /* 建構式會把活動表單全域改成我們這扇，還原以免搶走遊戲原本表單。 */
+    if (Readable((void *)VA_ACTIVE_FORM, 4)) *(void **)VA_ACTIVE_FORM = prevForm;
     if (!Readable(g_form, 0xCC) || WidgetParent(g_form) != owner) 
     {
         g_form = NULL;
@@ -805,16 +1186,23 @@ static int CreateForm(void)
         g_form = NULL;
         return 0;
     }
-    parent = owner;
-    WidgetAbs(parent, &parentAbs);
     left = g_hasOffset ? g_offX : 160;
     top = g_hasOffset ? g_offY : 90;
-    if (left < 0) left = 0;
-    if (top < 0) top = 0;
+    /* 舊存檔是絕對座標，負值或過低會把 560 高表單推到底欄。 */
+    if (left < 0 || top < 0 || top > 400)
+    {
+        left = 160;
+        top = 90;
+    }
     SetBounds(g_form, left, top, left + WIN_W, top + WIN_H);
-    DelphiSelfEdx((void *)VA_FORM_DRAG, g_form, 1);
-    *((unsigned char *)g_form + 0xB6) = 8;
-    *((unsigned char *)g_form + 0xC8) = 0xFF;
+    /* 鎖死尺寸，關掉原生拖曳與縮放，避免 Resize 露出白底。 */
+    DelphiSelfEdx((void *)VA_FORM_DRAG, g_form, 0);
+    *((unsigned char *)g_form + 0xB6) = 0;
+    *((unsigned char *)g_form + 0xC8) = 0;
+    *((unsigned char *)g_form + 0x19) = 1;
+    DarkenFormFill();
+    HideFormCaption();
+    ClampFormPlace();
     DelphiSelfEdx((void *)VA_SET_VISIBLE, g_form, 0);
     Log("native assist form created");
     return 1;
@@ -843,6 +1231,8 @@ void NsNativeWinFocus(void)
 void NsNativeWinTick(void)
 {
     NsServerTipHide();
+    if (g_infoHideUntil && (int)(GetTickCount() - g_infoHideUntil) < 0)
+        NsNativeInfoHide();
     if (!g_inGame)
     {
         if (g_form) DelphiSelfEdx((void *)VA_SET_VISIBLE, g_form, 0);
@@ -854,7 +1244,11 @@ void NsNativeWinTick(void)
     {
         __try
         {
-            EnsureCanvas();
+            if (!EnsureCanvas())
+            {
+                g_canvasTries++;
+                if (g_canvasTries >= 8) g_canvasFailed = 1;
+            }
         }
         __except (DrawFaultFilter(GetExceptionInformation()))
         {
@@ -862,10 +1256,29 @@ void NsNativeWinTick(void)
     }
     if (g_wantShow)
     {
+        /* 畫布未就緒就不要顯示，否則原生表單只剩白底。 */
+        if (!g_canvas)
+        {
+            if (*((unsigned char *)g_form + 0x18))
+                DelphiSelfEdx((void *)VA_SET_VISIBLE, g_form, 0);
+            return;
+        }
+        ClampFormPlace();
+        HideFormCaption();
         if (!*((unsigned char *)g_form + 0x18))
             DelphiSelf((void *)VA_FORM_SHOW, g_form);
         else
             DelphiSelf((void *)VA_BRING_FRONT, g_form);
+        if (!g_loggedPlaceForm)
+        {
+            RECT local;
+            char line[96];
+            WidgetLocal(g_form, &local);
+            sprintf(line, "native assist form place %d,%d %dx%d",
+                local.left, local.top, local.right - local.left, local.bottom - local.top);
+            Log(line);
+            g_loggedPlaceForm = 1;
+        }
     }
     else if (*((unsigned char *)g_form + 0x18))
         DelphiSelfEdx((void *)VA_SET_VISIBLE, g_form, 0);
@@ -893,4 +1306,47 @@ void NsNativeWinWheel(HWND game, int screenX, int screenY, int delta)
     cy = (pt.y - abs.top) * WIN_H / h;
     PostMessage(g_overlay, WM_NSWHEEL, (WPARAM)cx, (LPARAM)delta);
     (void)cy;
+}
+
+int NsNativeWinMouse(HWND game, UINT msg, int x, int y)
+{
+    RECT abs;
+    int w;
+    int h;
+    int cx;
+    int cy;
+    int inside;
+    (void)game;
+    if (!NsNativeWinVisible() || !g_form) return 0;
+    WidgetAbs(g_form, &abs);
+    w = abs.right - abs.left;
+    h = abs.bottom - abs.top;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    inside = x >= abs.left && y >= abs.top && x < abs.right && y < abs.bottom;
+    if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDOWN)
+    {
+        if (!inside) return 0;
+        g_panelHeld = 1;
+    }
+    else if (msg == WM_LBUTTONUP || msg == WM_RBUTTONUP)
+    {
+        /* 按下已在表單內時，放開即使移出也要吞掉，避免傳到後方裝備格。 */
+        if (!g_panelHeld && !g_drag && !inside) return 0;
+        g_panelHeld = 0;
+    }
+    else if (msg == WM_MOUSEMOVE)
+    {
+        if (!g_drag && !g_panelHeld && !inside) return 0;
+    }
+    else if (!inside)
+        return 0;
+    cx = (x - abs.left) * WIN_W / w;
+    cy = (y - abs.top) * WIN_H / h;
+    if (cx < 0) cx = 0;
+    if (cy < 0) cy = 0;
+    if (cx >= WIN_W) cx = WIN_W - 1;
+    if (cy >= WIN_H) cy = WIN_H - 1;
+    HandlePanelMouse(msg, cx, cy, x, y);
+    return 1;
 }

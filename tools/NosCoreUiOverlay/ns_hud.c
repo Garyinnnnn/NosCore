@@ -18,6 +18,7 @@
 #define VA_ROLL_CTOR 0x7708A4
 #define VA_SET_BOUNDS 0x47C888
 #define VA_SET_VISIBLE 0x47CA1C
+#define VA_BRING_FRONT 0x47CDAC
 #define VA_SET_MODE 0x4A4DB0
 #define VA_SET_STATES 0x4A5384
 #define VA_SET_IMAGE 0x4A4D5C
@@ -32,6 +33,8 @@
 #define VA_SET_PIXELFORMAT 0x42CF0C
 #define VA_RELEASE_TEX 0x4071D4
 #define VA_CREATE_TEX 0x47D510
+#define VA_DEVICE_SLOT 0x791ABC
+#define VA_CANVAS_TSS_FLAG 0x78EC88
 
 static void *g_btn;
 static void *g_desc[3];
@@ -53,6 +56,9 @@ static void *g_btnVmt;
 static void *g_oldBtnPaint;
 static int g_iconState = -1;
 static int g_iconFailed;
+static int g_iconTries;
+static unsigned g_btnTexSize;
+static int g_loggedIconTex;
 
 static void DrawDetour(void);
 
@@ -616,19 +622,57 @@ __declspec(naked) static void CreateTex(void *canvas)
     }
 }
 
+/* 畫布建構會把 30×30 收成 32×32。上傳用真實高度，快取最後一列必須對上 32 而不是 30。 */
+static int CanvasBitmapSize(void *canvas, void **bmpOut, int *widthOut, int *heightOut)
+{
+    void *bmp;
+    void *inner;
+    int width;
+    int height;
+    if (!Readable(canvas, 0x2C)) return 0;
+    bmp = *(void **)((char *)canvas + 4);
+    if (!Readable(bmp, 0x30)) return 0;
+    inner = *(void **)((char *)bmp + 0x28);
+    if (!Readable(inner, 0x24)) return 0;
+    width = *(int *)((char *)inner + 0x1C);
+    height = *(int *)((char *)inner + 0x20);
+    if (height < 0) height = -height;
+    if (width < 2 || height < 2 || width > 2048 || height > 2048) return 0;
+    if (bmpOut) *bmpOut = bmp;
+    if (widthOut) *widthOut = width;
+    if (heightOut) *heightOut = height;
+    return 1;
+}
+
+static int CanvasSpanReadable(unsigned char *row0, unsigned char *last, int pitch, int width)
+{
+    unsigned char *lo;
+    unsigned char *hi;
+    int absPitch;
+    SIZE_T bytes;
+    if (!row0 || !last || pitch == 0 || width < 1) return 0;
+    absPitch = pitch < 0 ? -pitch : pitch;
+    if (absPitch < width * 4) return 0;
+    lo = row0 < last ? row0 : last;
+    hi = row0 < last ? last : row0;
+    bytes = (SIZE_T)(hi - lo) + (SIZE_T)absPitch;
+    return Readable(lo, bytes);
+}
+
 /* 格式改完要重寫掃描快取並重建紋理，否則上傳仍走舊的 8 位元緩衝。
    列距必須跟客戶端一樣保留正負號，否則上傳會從錯誤位址搬像素。 */
-static int PrepareCanvas32(void *canvas, int height)
+static int PrepareCanvas32(void *canvas)
 {
     void *bmp;
     unsigned char *row0;
     unsigned char *row1;
     unsigned char *last;
     int pitch;
-    if (!Readable(canvas, 0x2C) || height < 2) return 0;
-    bmp = *(void **)((char *)canvas + 4);
-    if (!Readable(bmp, 0x30)) return 0;
+    int width;
+    int height;
+    if (!CanvasBitmapSize(canvas, &bmp, &width, &height)) return 0;
     SetBitmap32(bmp);
+    if (!CanvasBitmapSize(canvas, &bmp, &width, &height)) return 0;
     *((unsigned char *)canvas + 0x14) = 4;
     row0 = (unsigned char *)ScanLine(bmp, 0);
     row1 = (unsigned char *)ScanLine(bmp, 1);
@@ -637,12 +681,101 @@ static int PrepareCanvas32(void *canvas, int height)
     pitch = (int)(row0 - row1);
     if (pitch == 0) return 0;
     if (last + (height - 1) * pitch != row0) return 0;
+    if (!CanvasSpanReadable(row0, last, pitch, width)) return 0;
     *(void **)((char *)canvas + 8) = last;
     *(int *)((char *)canvas + 0x0C) = pitch;
     ReleaseTex((char *)canvas + 0x10);
     CreateTex(canvas);
     *((unsigned char *)canvas + 0x24) = 1;
     return *(void **)((char *)canvas + 0x10) != NULL;
+}
+
+static int RefreshCanvasCache(void *canvas)
+{
+    void *bmp;
+    unsigned char *row0;
+    unsigned char *row1;
+    unsigned char *last;
+    int pitch;
+    int width;
+    int height;
+    if (!CanvasBitmapSize(canvas, &bmp, &width, &height)) return 0;
+    row0 = (unsigned char *)ScanLine(bmp, 0);
+    row1 = (unsigned char *)ScanLine(bmp, 1);
+    last = (unsigned char *)ScanLine(bmp, height - 1);
+    if (!row0 || !row1 || !last) return 0;
+    pitch = (int)(row0 - row1);
+    if (pitch == 0) return 0;
+    if (last + (height - 1) * pitch != row0) return 0;
+    if (!CanvasSpanReadable(row0, last, pitch, width)) return 0;
+    *(void **)((char *)canvas + 8) = last;
+    *(int *)((char *)canvas + 0x0C) = pitch;
+    return 1;
+}
+
+static void *GameDevice(void)
+{
+    void **slot;
+    void *dev;
+    if (!Readable((void *)VA_DEVICE_SLOT, 4)) return NULL;
+    slot = *(void ***)VA_DEVICE_SLOT;
+    if (!Readable(slot, 4)) return NULL;
+    dev = *slot;
+    if (!Readable(dev, 4)) return NULL;
+    return dev;
+}
+
+static int SetCanvasStage(void *dev, unsigned type, unsigned value)
+{
+    void **vt;
+    HRESULT (__stdcall *setTss)(void *, unsigned, unsigned, unsigned);
+    if (!dev || !Readable(dev, 4)) return 0;
+    vt = *(void ***)dev;
+    if (!Readable(vt, 0x110)) return 0;
+    setTss = (HRESULT (__stdcall *)(void *, unsigned, unsigned, unsigned))vt[0x10C / 4];
+    if (!setTss) return 0;
+    setTss(dev, 0, type, value);
+    return 1;
+}
+
+static unsigned char *CanvasTssFlag(void)
+{
+    unsigned char *flag;
+    if (!Readable((void *)VA_CANVAS_TSS_FLAG, 4)) return NULL;
+    flag = *(unsigned char **)VA_CANVAS_TSS_FLAG;
+    if (!Readable(flag, 1)) return NULL;
+    return flag;
+}
+
+/* 先鎖住 0x47E1A4 旗標，再改 MODULATE，避免 CanvasDraw 重設成白色 TFACTOR。 */
+static void BeginCanvasRgb(void)
+{
+    void *dev = GameDevice();
+    unsigned char *flag = CanvasTssFlag();
+    if (flag) *flag = 2;
+    if (!dev) return;
+    SetCanvasStage(dev, 2, 2);
+    SetCanvasStage(dev, 3, 3);
+    SetCanvasStage(dev, 1, 4);
+    SetCanvasStage(dev, 5, 2);
+    SetCanvasStage(dev, 6, 3);
+    SetCanvasStage(dev, 4, 4);
+}
+
+static void EndCanvasRgb(void)
+{
+    void *dev = GameDevice();
+    unsigned char *flag = CanvasTssFlag();
+    if (dev)
+    {
+        SetCanvasStage(dev, 2, 2);
+        SetCanvasStage(dev, 3, 3);
+        SetCanvasStage(dev, 1, 3);
+        SetCanvasStage(dev, 5, 2);
+        SetCanvasStage(dev, 6, 3);
+        SetCanvasStage(dev, 4, 4);
+    }
+    if (flag) *flag = 2;
 }
 
 /* 把按鈕圖集尺寸清零，mode 0 就唔再畫原本齒輪。 */
@@ -660,7 +793,9 @@ __declspec(naked) static void ClearButtonImage(void *btn)
 static int EnsureIconCanvas(void)
 {
     void *cls;
-    if (g_iconCanvas && Readable(g_iconCanvas, 0x2C)) return 1;
+    int bmpW;
+    int bmpH;
+    if (g_iconCanvas && Readable(g_iconCanvas, 0x2C) && *(void **)((char *)g_iconCanvas + 0x10)) return 1;
     if (g_iconFailed) return 0;
     if (!Readable((void *)VA_CANVAS_CLASS, 4)) return 0;
     cls = *(void **)VA_CANVAS_CLASS;
@@ -669,28 +804,26 @@ static int EnsureIconCanvas(void)
     if (!Readable(g_iconCanvas, 0x2C))
     {
         g_iconCanvas = NULL;
-        g_iconFailed = 1;
         Log("native assist icon canvas failed");
         return 0;
     }
     {
-        void *bmp = *(void **)((char *)g_iconCanvas + 4);
-        if (!Readable(bmp, 0x30))
+        void *bmp = NULL;
+        if (!CanvasBitmapSize(g_iconCanvas, &bmp, &bmpW, &bmpH) || bmpW < HUD_BTN || bmpH < HUD_BTN)
         {
             g_iconCanvas = NULL;
-            g_iconFailed = 1;
             Log("native assist icon bitmap missing");
             return 0;
         }
-        if (!PrepareCanvas32(g_iconCanvas, HUD_BTN))
+        if (!PrepareCanvas32(g_iconCanvas))
         {
             g_iconCanvas = NULL;
-            g_iconFailed = 1;
             Log("native assist icon texture failed");
             return 0;
         }
     }
     g_iconState = -1;
+    g_iconTries = 0;
     Log("native assist icon canvas ready");
     return 1;
 }
@@ -702,11 +835,14 @@ static int UploadIconState(int state)
     unsigned char *row1;
     int pitch;
     int y;
+    int x;
+    int bmpW;
+    int bmpH;
     if (state < 0 || state > 2) state = 0;
     if (!EnsureIconCanvas()) return 0;
     if (g_iconState == state) return 1;
-    bmp = *(void **)((char *)g_iconCanvas + 4);
-    if (!Readable(bmp, 0x30)) return 0;
+    if (!CanvasBitmapSize(g_iconCanvas, &bmp, &bmpW, &bmpH)) return 0;
+    if (bmpW < HUD_BTN || bmpH < HUD_BTN) return 0;
     row0 = (unsigned char *)ScanLine(bmp, 0);
     row1 = (unsigned char *)ScanLine(bmp, 1);
     if (!row0 || !row1) return 0;
@@ -714,48 +850,69 @@ static int UploadIconState(int state)
     if (pitch < 0) pitch = -pitch;
     if (g_iconState < 0)
     {
-        char line[64];
-        sprintf(line, "native assist icon pitch %d", pitch);
+        char line[80];
+        sprintf(line, "native assist icon pitch %d bmp %dx%d", pitch, bmpW, bmpH);
         Log(line);
     }
-    for (y = 0; y < HUD_BTN; y++)
+    if (pitch < bmpW * 4) return 0;
+    for (y = 0; y < bmpH; y++)
     {
         unsigned char *dst = (unsigned char *)ScanLine(bmp, y);
-        const unsigned char *src = g_assistBtnBgra[state] + y * HUD_BTN * 4;
-        int x;
-        if (!dst) return 0;
-        if (pitch >= HUD_BTN * 4)
-            memcpy(dst, src, HUD_BTN * 4);
-        else if (pitch >= HUD_BTN * 2)
+        unsigned *out;
+        if (!dst || !Readable(dst, (SIZE_T)pitch)) return 0;
+        out = (unsigned *)dst;
+        if (y < HUD_BTN)
         {
-            for (x = 0; x < HUD_BTN; x++)
-            {
-                unsigned b = src[x * 4 + 0];
-                unsigned g = src[x * 4 + 1];
-                unsigned r = src[x * 4 + 2];
-                unsigned short px = (unsigned short)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
-                dst[x * 2] = (unsigned char)(px & 0xFF);
-                dst[x * 2 + 1] = (unsigned char)(px >> 8);
-            }
+            const unsigned char *src = g_assistBtnBgra[state] + y * HUD_BTN * 4;
+            memcpy(dst, src, HUD_BTN * 4);
+            for (x = HUD_BTN; x < bmpW; x++) out[x] = 0;
         }
-        else return 0;
+        else
+        {
+            for (x = 0; x < bmpW; x++) out[x] = 0;
+        }
+        for (x = bmpW; x < pitch / 4; x++) out[x] = 0;
     }
+    if (!RefreshCanvasCache(g_iconCanvas)) return 0;
     *((unsigned char *)g_iconCanvas + 0x24) = 1;
     g_iconState = state;
     return 1;
 }
 
-static void DrawAssistIcon(void *btn)
+static int DrawAssistIcon(void *btn)
 {
-    RECT abs;
     int state;
-    if (!btn || btn != g_btn || !Readable(btn, 0x56)) return;
+    int bmpW;
+    int bmpH;
+    void *tex;
+    if (!btn || btn != g_btn || !Readable(btn, 0x56)) return 0;
+    if (!g_iconCanvas || !Readable(g_iconCanvas, 0x2C)) return 0;
+    tex = *(void **)((char *)g_iconCanvas + 0x10);
+    if (!tex) return 0;
     state = *(unsigned short *)((char *)btn + 0x4D);
-    if (!UploadIconState(state)) return;
-    WidgetAbsRect(btn, &abs);
-    *(short *)((char *)g_iconCanvas + 0x28) = (short)abs.left;
-    *(short *)((char *)g_iconCanvas + 0x2A) = (short)abs.top;
+    if (!UploadIconState(state)) return 0;
+    /* 按鈕 paint 原點已在按鈕左上。寫絕對座標會把鐵砧畫出畫面。 */
+    *(short *)((char *)g_iconCanvas + 0x28) = 0;
+    *(short *)((char *)g_iconCanvas + 0x2A) = 0;
+    /* 只畫 30×30。底層 bmp 是 32×32，UV 用 1/32，不要把整張 POT 拉滿按鈕。 */
+    *(short *)((char *)g_iconCanvas + 0x18) = (short)HUD_BTN;
+    *(short *)((char *)g_iconCanvas + 0x1A) = (short)HUD_BTN;
+    if (CanvasBitmapSize(g_iconCanvas, NULL, &bmpW, &bmpH) && bmpW > 0 && bmpH > 0)
+    {
+        *(float *)((char *)g_iconCanvas + 0x1C) = 1.0f / (float)bmpW;
+        *(float *)((char *)g_iconCanvas + 0x20) = 1.0f / (float)bmpH;
+    }
+    BeginCanvasRgb();
     CanvasDraw(g_iconCanvas);
+    EndCanvasRgb();
+    if (!g_loggedIconTex)
+    {
+        char line[80];
+        sprintf(line, "native assist icon tex %p", tex);
+        Log(line);
+        g_loggedIconTex = 1;
+    }
+    return 1;
 }
 
 static int IconFaultFilter(EXCEPTION_POINTERS *info)
@@ -770,20 +927,48 @@ static int IconFaultFilter(EXCEPTION_POINTERS *info)
     }
     sprintf(line, "assist icon exception %08X at %p", code, addr);
     Log(line);
-    g_iconFailed = 1;
     g_iconCanvas = NULL;
+    g_iconReady = 0;
+    g_iconTries++;
+    if (g_iconTries >= 8) g_iconFailed = 1;
     return EXCEPTION_EXECUTE_HANDLER;
+}
+
+static void RestoreButtonImage(void *btn)
+{
+    unsigned size = g_btnTexSize;
+    if (!btn || !Readable(btn, 0x59)) return;
+    if (!size) size = (unsigned)HUD_BTN | ((unsigned)HUD_BTN << 16);
+    DelphiSelfEdx((void *)VA_SET_TEXSIZE, btn, (int)size);
 }
 
 static void PaintAssistButton(void *self)
 {
-    if (g_oldBtnPaint) DelphiSelf(g_oldBtnPaint, self);
-    __try
+    int drawn = 0;
+    /* 畫布成功才跳過原生 paint。失敗就恢復 +0x55，避免按鈕整粒消失。 */
+    if (self == g_btn && g_iconReady)
     {
-        DrawAssistIcon(self);
+        __try
+        {
+            drawn = DrawAssistIcon(self);
+        }
+        __except (IconFaultFilter(GetExceptionInformation()))
+        {
+            drawn = 0;
+        }
+        if (drawn) return;
+        RestoreButtonImage(self);
     }
-    __except (IconFaultFilter(GetExceptionInformation()))
+    if (g_oldBtnPaint) DelphiSelf(g_oldBtnPaint, self);
+    if (self == g_btn && !g_iconReady)
     {
+        __try
+        {
+            DrawAssistIcon(self);
+        }
+        __except (IconFaultFilter(GetExceptionInformation()))
+        {
+        }
     }
 }
 
@@ -822,6 +1007,7 @@ static int ApplyAssistIcon(void *btn)
     if (!btn || !EnsureIconCanvas() || !HookButtonPaint(btn)) return 0;
     /* 像素未寫入前保留原生框，避免按鈕變成空白。 */
     if (!UploadIconState(0)) return 0;
+    if (Readable(btn, 0x59)) g_btnTexSize = *(unsigned *)((char *)btn + 0x55);
     ClearButtonImage(btn);
     if (!g_iconReady)
     {
@@ -965,19 +1151,20 @@ static void PlaceNativeButton(void)
         if (pitch < 28 || pitch > 42) pitch = 32;
     }
     blue = BlueIcon();
-    if (blue)
-    {
-        WidgetAbsRect(blue, &blueRc);
-        /* 優先放在藍色圖示左側空格。 */
-        x = blueRc.left - pitch;
-        y = blueRc.top + ((blueRc.bottom - blueRc.top) - HUD_BTN) / 2;
-    }
-    else if (WidgetVisible(nBtn))
+    memset(&blueRc, 0, sizeof(blueRc));
+    /* 鐵砧固定放在 N 左側，避免跟著藍色圖示跑到 parent 右緣外被裁掉。 */
+    if (WidgetVisible(nBtn))
     {
         WidgetAbsRect(nBtn, &nRc);
-        x = nRc.left;
-        y = nRc.top - pitch;
-        memset(&blueRc, 0, sizeof(blueRc));
+        x = nRc.left - pitch;
+        y = nRc.top + ((nRc.bottom - nRc.top) - HUD_BTN) / 2;
+        if (blue) WidgetAbsRect(blue, &blueRc);
+    }
+    else if (blue)
+    {
+        WidgetAbsRect(blue, &blueRc);
+        x = blueRc.left - pitch;
+        y = blueRc.top + ((blueRc.bottom - blueRc.top) - HUD_BTN) / 2;
     }
     else
     {
@@ -1003,14 +1190,50 @@ static void PlaceNativeButton(void)
         x -= parentRc.left;
         y -= parentRc.top;
     }
+    if (parent)
+    {
+        RECT localParent;
+        int pw;
+        int ph;
+        localParent.left = *(short *)((char *)parent + 0x10);
+        localParent.top = *(short *)((char *)parent + 0x12);
+        localParent.right = *(short *)((char *)parent + 0x14);
+        localParent.bottom = *(short *)((char *)parent + 0x16);
+        pw = localParent.right - localParent.left;
+        ph = localParent.bottom - localParent.top;
+        if (pw > HUD_BTN && x + HUD_BTN > pw) x = pw - HUD_BTN;
+        if (ph > HUD_BTN && y + HUD_BTN > ph) y = ph - HUD_BTN;
+        if (x < 0) x = 0;
+        if (y < 0) y = 0;
+    }
     SetNativeBounds(g_btn, x, y, x + HUD_BTN, y + HUD_BTN);
     DelphiSelfEdx((void *)VA_SET_VISIBLE, g_btn, g_inGame ? 1 : 0);
-    if (!g_loggedPlace)
+    if (g_inGame) DelphiSelf((void *)VA_BRING_FRONT, g_btn);
     {
-        char line[96];
-        sprintf(line, "native assist place %d,%d %dx%d", cand.left, cand.top, HUD_BTN, HUD_BTN);
-        Log(line);
-        g_loggedPlace = 1;
+        static int lastX = 0x7fffffff;
+        static int lastY = 0x7fffffff;
+        static int lastVis = -1;
+        int vis = WidgetVisible(g_btn) ? 1 : 0;
+        int pw = 0;
+        int ph = 0;
+        if (parent)
+        {
+            pw = *(short *)((char *)parent + 0x14) - *(short *)((char *)parent + 0x10);
+            ph = *(short *)((char *)parent + 0x16) - *(short *)((char *)parent + 0x12);
+        }
+        if (!g_loggedPlace || x != lastX || y != lastY || vis != lastVis)
+        {
+            char line[160];
+            sprintf(line, "native assist place final %d,%d %dx%d vis %d parent %d,%d %dx%d n %d,%d",
+                x, y, HUD_BTN, HUD_BTN, vis,
+                parent ? parentRc.left : 0, parent ? parentRc.top : 0, pw, ph,
+                WidgetVisible(nBtn) ? nRc.left : -1, WidgetVisible(nBtn) ? nRc.top : -1);
+            Log(line);
+            g_loggedPlace = 1;
+            lastX = x;
+            lastY = y;
+            lastVis = vis;
+        }
     }
 }
 
@@ -1035,7 +1258,11 @@ static void NativeTick(void)
     {
         __try
         {
-            ApplyAssistIcon(g_btn);
+            if (!ApplyAssistIcon(g_btn))
+            {
+                g_iconTries++;
+                if (g_iconTries >= 8) g_iconFailed = 1;
+            }
         }
         __except (IconFaultFilter(GetExceptionInformation()))
         {
@@ -1050,7 +1277,16 @@ static LRESULT CALLBACK GameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
         NativeTick();
         NsNativeWinTick();
+        /* 表單每幀置頂後再把鐵砧提前，避免大窗蓋住右下角。 */
+        if (g_btn) PlaceNativeButton();
         return 0;
+    }
+    if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_LBUTTONUP
+        || msg == WM_MOUSEMOVE || msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP)
+    {
+        /* 點選背包時先讓背包格處理，避免輔助表單蓋住裝備欄後選不到。 */
+        if (!g_bagPick && NsNativeWinMouse(hwnd, msg, (short)LOWORD(lp), (short)HIWORD(lp)))
+            return 0;
     }
     if (msg == WM_MOUSEWHEEL)
         NsNativeWinWheel(hwnd, (short)LOWORD(lp), (short)HIWORD(lp), GET_WHEEL_DELTA_WPARAM(wp));

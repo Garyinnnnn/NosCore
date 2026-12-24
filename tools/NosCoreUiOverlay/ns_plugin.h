@@ -68,6 +68,8 @@ typedef struct OverlayModel
     int canStart;
     char blockReason[96];
     int selectedSlot;
+    int segmentScrolls;
+    int totalScrolls;
 } OverlayModel;
 
 extern OverlayModel g_model;
@@ -105,6 +107,9 @@ extern int g_editMatch;
 extern char g_matchDraft[8];
 extern int g_editValueRow;
 extern char g_valueDraft[8];
+extern int g_editMaxScrolls;
+extern char g_maxScrollDraft[8];
+extern int g_maxScrolls;
 extern BYTE g_keyWas[256];
 extern int g_editFresh;
 extern int g_dragging;
@@ -161,6 +166,8 @@ extern char g_pickHint[96];
 #define g_canStart g_model.canStart
 #define g_blockReason g_model.blockReason
 #define g_selectedSlot g_model.selectedSlot
+#define g_segmentScrolls g_model.segmentScrolls
+#define g_totalScrolls g_model.totalScrolls
 
 void NsLogInit(HINSTANCE inst);
 void Log(const char *msg);
@@ -183,6 +190,7 @@ void RememberKeepAlive(const unsigned char *src, int len);
 void SendUiText(const char *command);
 
 void SendUi(const char *action, int line);
+void SendUiMaxScrolls(const char *action);
 void SendUiPick(int slot);
 void SendUiPage(const char *action, int line, int page);
 void SendCondition(int page, int row);
@@ -251,12 +259,15 @@ void NsTextHookInstall(void);
 void NsAssistRender(HDC dc);
 void NsServerTipHook(void);
 void NsServerTipHide(void);
+void NsNativeInfoHide(void);
+void NsNativeInfoDismiss(void);
 void NsNativeWinTick(void);
 void NsNativeWinRequestShow(int show);
 void NsNativeWinFocus(void);
 int NsNativeWinActive(void);
 int NsNativeWinVisible(void);
 void NsNativeWinWheel(HWND game, int screenX, int screenY, int delta);
+int NsNativeWinMouse(HWND game, UINT msg, int x, int y);
 void DrawButton(HDC dc, RECT rc, const char *label, COLORREF fill);
 void DrawPanel(HDC dc, RECT rc, COLORREF fill, COLORREF border);
 void DrawTab(HDC dc, int index, const char *label);
@@ -278,6 +289,7 @@ RECT ConfirmRect(void);
 RECT UnlockRect(void);
 RECT StartRect(void);
 RECT CancelRect(void);
+RECT MaxScrollRect(void);
 RECT TargetRect(void);
 RECT RareLockRect(void);
 RECT TargetOptionRect(int rare);
@@ -305,6 +317,9 @@ void CommitValueDraft(void);
 void CommitActiveEdits(void);
 void BeginMatchEdit(HWND hwnd);
 void BeginValueEdit(HWND hwnd, int row);
+void BeginMaxScrollEdit(HWND hwnd);
+void CommitMaxScrollDraft(void);
+int MaxScrollValue(void);
 void PollEditKeys(HWND hwnd);
 void AppendDigit(char *draft, int cap, char digit);
 void BackspaceDraft(char *draft);

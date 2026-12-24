@@ -224,9 +224,11 @@ public sealed class OptionLockOverlayService(
                 await UnlockAsync(session);
                 return;
             case "start":
+                ApplyMaxScrolls(session, packet);
                 await StartAsync(session);
                 return;
             case "resume":
+                ApplyMaxScrolls(session, packet);
                 await ResumeAsync(session);
                 return;
             case "stop":
@@ -480,7 +482,7 @@ public sealed class OptionLockOverlayService(
     private async Task ResumeAsync(ClientSession session)
     {
         var resumeAfterCap = session.OverlayMode == "stopped"
-            && session.AutoBet.Run.StopReason == "MaxAttempts"
+            && session.AutoBet.Run.StopReason is "MaxAttempts" or "MaxScrolls"
             && session.PendingRarify is not null;
         if (!session.PausedForConfirm && !resumeAfterCap)
         {
@@ -619,12 +621,7 @@ public sealed class OptionLockOverlayService(
     {
         var run = session.AutoBet.Run;
         var reason = string.IsNullOrEmpty(run.StopReason) ? "-" : run.StopReason;
-        if (run.Continued)
-        {
-            return $"自動強化完成：本輪沖 {run.SegmentAttempts} 次，使用符咒 {run.SegmentAmuletUses} 次。累計沖 {run.Attempts} 次，使用符咒 {run.AmuletUses} 次。原因 {reason}。";
-        }
-
-        return $"自動強化完成：共沖 {run.SegmentAttempts} 次，使用符咒 {run.SegmentAmuletUses} 次。原因 {reason}。";
+        return $"自動強化完成：本輪沖 {run.SegmentAttempts} 次，消耗符咒 {run.SegmentScrollsUsed} 個。累計沖 {run.Attempts} 次，消耗符咒 {run.ScrollsUsed} 個。原因 {reason}。";
     }
 
     private async Task SendWindow(ClientSession session, WearableInstance gear, string mode)
@@ -720,7 +717,16 @@ public sealed class OptionLockOverlayService(
         packet.GoldSpent = show ? (int)Math.Clamp(run.SegmentGold, 0, int.MaxValue) : 0;
         packet.Consumed = show ? run.ConsumedText() : "-";
         packet.TotalAttempts = show ? run.Attempts : 0;
+        packet.SegmentScrollsUsed = show ? run.SegmentScrollsUsed : 0;
+        packet.ScrollsUsed = show ? run.ScrollsUsed : 0;
         return packet;
+    }
+
+    private static void ApplyMaxScrolls(ClientSession session, NsUiPacket packet)
+    {
+        // 舊客戶端只送 start／resume。沒有 Value 時維持不另限符咒。
+        var requested = packet.Value ?? 0;
+        session.AutoBet.MaxScrolls = requested > 0 ? requested : 0;
     }
 
     private NsUiWindowPacket FillChoices(ClientSession session, NsUiWindowPacket packet)

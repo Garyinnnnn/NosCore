@@ -38,5 +38,8 @@ public sealed class AutoBetSessionState
 
     public bool HasAnyCondition => Pages.Any(page => page.FilledCount > 0);
 
+    // 0 means the player did not set a scroll cap. world.yml MaxAutoRarifyRounds still applies.
+    public int MaxScrolls { get; set; }
+
     public AutoBetRunState Run { get; } = new();
 }

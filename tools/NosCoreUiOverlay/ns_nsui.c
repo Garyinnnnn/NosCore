@@ -8,6 +8,14 @@ void SendUi(const char *action, int line)
     SendUiText(command);
 }
 
+void SendUiMaxScrolls(const char *action)
+{
+    char command[96];
+    /* Value 位放 MaxScrolls。留空或 0 仍送 0，舊伺服器以外的欄位保持相容。 */
+    sprintf(command, "$NsUi %s 0 0 0 0 %d", action, MaxScrollValue());
+    SendUiText(command);
+}
+
 void SendUiPick(int slot)
 {
     char command[96];
@@ -301,6 +309,8 @@ void ParseNsui(const char *text)
     g_blockReason[sizeof(g_blockReason) - 1] = 0;
     CaretToText(g_blockReason);
     g_selectedSlot = n > 26 ? atoi(tok[26]) : -1;
+    g_segmentScrolls = n > 27 ? atoi(tok[27]) : 0;
+    g_totalScrolls = n > 28 ? atoi(tok[28]) : g_segmentScrolls;
     NsGearRememberSelection();
     NsGearSyncSelectedShells();
     /* 停機或結果視窗回來時重拿情報，右方數值與盾效等級不會留在舊快取。 */

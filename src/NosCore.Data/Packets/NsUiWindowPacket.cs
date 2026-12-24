@@ -99,5 +99,13 @@ namespace NosCore.Data.Packets
         // Selected equipment-bag slot, or -1 when nothing is selected.
         [PacketIndex(25, IsOptional = true)]
         public short SelectedSlot { get; set; }
+
+        // Legendary awakening scrolls (4261) actually removed in this segment.
+        [PacketIndex(26, IsOptional = true)]
+        public int SegmentScrollsUsed { get; set; }
+
+        // Legendary awakening scrolls removed across resume segments.
+        [PacketIndex(27, IsOptional = true)]
+        public int ScrollsUsed { get; set; }
     }
 }

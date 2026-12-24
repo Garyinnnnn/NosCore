@@ -50,15 +50,22 @@ static inline RECT NsCalcDropdownRect(RECT anchor, RECT client, int menu_w, int 
 {
     RECT r;
     int x = anchor.left;
-    if (x + menu_w > client.right - 8) x = client.right - 8 - menu_w;
-    if (x < client.left + 8) x = client.left + 8;
+    int below_y;
+    int above_y;
+    int max_bottom;
+    int y;
+    /* 選單只用面板區域座標，緊貼觸發格，不混客戶區或白框原點。 */
+    if (x + menu_w > client.right - 4) x = client.right - 4 - menu_w;
+    if (x < client.left + 4) x = client.left + 4;
 
-    int below_y = anchor.bottom + 2;
-    int above_y = anchor.top - menu_h - 2;
-    int max_bottom = client.bottom - bottom_bar_h - 6;
+    below_y = anchor.bottom;
+    above_y = anchor.top - menu_h;
+    max_bottom = client.bottom - bottom_bar_h - 4;
+    if (max_bottom > client.bottom - 4) max_bottom = client.bottom - 4;
 
-    int y = (below_y + menu_h <= max_bottom) ? below_y : above_y;
-    if (y < client.top + 68) y = client.top + 68;
+    y = (below_y + menu_h <= max_bottom) ? below_y : above_y;
+    if (y + menu_h > client.bottom - 4) y = client.bottom - 4 - menu_h;
+    if (y < client.top + 4) y = client.top + 4;
 
     r.left = x;
     r.top = y;

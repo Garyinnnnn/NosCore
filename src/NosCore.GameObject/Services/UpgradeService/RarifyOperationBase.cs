@@ -138,10 +138,10 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         RecordSpend(session, before);
         var rounds = session.AutoBet.Run.Recording && SpendHappened(session, before) ? 1 : CompletedRound(tracker) ? 1 : 0;
         var maxRounds = worldConfiguration.Value.ClampedMaxAutoRarifyRounds();
-        string? stop = null;
+        string? stop = ScrollCapStop(session);
         for (var round = 1; round < maxRounds; round++)
         {
-            stop = ChainStop(session, packet, startedWithAmulet, tracker);
+            stop ??= ChainStop(session, packet, startedWithAmulet, tracker);
             if (stop is not null)
             {
                 break;
@@ -153,6 +153,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             packets.AddRange(await base.ExecuteAsync(session, packet));
             RecordSpend(session, before);
             rounds++;
+            stop = ScrollCapStop(session);
         }
 
         if (stop is null && rounds >= maxRounds
@@ -701,7 +702,14 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             worn?.ItemInstance.ItemVNum ?? 0,
             worn is null ? 0 : AmuletUses(session, worn),
             RisingCount(session),
-            RisingVNum(session));
+            RisingVNum(session),
+            Count(session, LegendaryScrollVNum));
+    }
+
+    private static string? ScrollCapStop(ClientSession session)
+    {
+        var cap = session.AutoBet.MaxScrolls;
+        return cap > 0 && session.AutoBet.Run.SegmentScrollsUsed >= cap ? "MaxScrolls" : null;
     }
 
     private void RecordSpend(ClientSession session, SpendSnapshot before)
@@ -741,6 +749,14 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             run.AddConsumed(before.RisingVNum, risingUsed);
         }
 
+        // 只在主要格 4261 數量下降時算消耗一粒。啟封後的兩次使用不增加 ScrollsUsed。
+        var scrollsUsed = before.LegendaryScrolls - Count(session, LegendaryScrollVNum);
+        if (scrollsUsed > 0)
+        {
+            run.ScrollsUsed += scrollsUsed;
+            run.SegmentScrollsUsed += scrollsUsed;
+        }
+
         if (gold > 0 || used > 0 || risingUsed > 0)
         {
             run.Attempts++;
@@ -775,6 +791,8 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             .Select(item => item.ItemInstance.ItemVNum)
             .FirstOrDefault();
 
+    private const short LegendaryScrollVNum = 4261;
+
     private static class OptionLockScrolls
     {
         public const short Lock = NosCore.GameObject.Services.OptionLockService.OptionLockService.LockScrollVNum;
@@ -783,7 +801,7 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
 
     private readonly record struct SpendSnapshot(
         long Gold, int Cellon, int Scrolls, int LockScrolls, int UnlockScrolls,
-        short AmuletVNum, int AmuletUses, int Rising, short RisingVNum);
+        short AmuletVNum, int AmuletUses, int Rising, short RisingVNum, int LegendaryScrolls);
 
     private sealed class RarifyRollState
     {

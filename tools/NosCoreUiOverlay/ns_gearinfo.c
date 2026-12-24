@@ -615,6 +615,8 @@ void NsGearInfoEnsure(void)
     NsItemsNoteInspect(1, slot);
     g_silentVnum = vnum;
     g_silentTick = now;
+    /* 回包到達前先關掉殘留情報窗，右方數值仍由接收觀察更新。 */
+    NsNativeInfoDismiss();
     sprintf(command, "eqinfo 1 %d", slot);
     SendUiText(command);
 }
@@ -658,9 +660,18 @@ int NsStripSilentEInfo(char *buf, int len)
         out += in - start + 1;
         in++;
     }
-    if (!dropped || out <= 0) return len;
+    if (!dropped) return len;
+    /* 接收長度 0 會被客戶端當成斷線。整段只有靜默 e_info 時改交一個空分隔，情報窗才不會開。 */
+    if (out <= 0)
+    {
+        buf[0] = (char)0xFF;
+        g_silentVnum = 0;
+        NsNativeInfoDismiss();
+        return 1;
+    }
     memcpy(buf, kept, (size_t)out);
     g_silentVnum = 0;
+    NsNativeInfoDismiss();
     return out;
 }
 

@@ -223,22 +223,22 @@ static void FormatConsumed(char *out, int cap)
 static void DrawStatus(HDC dc)
 {
     char line[240];
-    char items[180];
     RECT rc = { 12, 436, WIN_LEFT - 16, 460 };
-    if (!IsStoppedMode() && strcmp(g_stopReason, "-") == 0) return;
-    if (!g_stopReason[0] || strcmp(g_stopReason, "-") == 0) return;
-    FormatConsumed(items, sizeof(items));
-    if (g_totalAttempts > g_attempts)
-        sprintf(line, "已沖 %d 次｜累計 %d 次｜金幣 %d｜%s｜原因 %s", g_attempts, g_totalAttempts, g_goldSpent, items, g_stopReason);
-    else
-        sprintf(line, "已沖 %d 次｜金幣 %d｜%s｜原因 %s", g_attempts, g_goldSpent, items, g_stopReason);
+    if (!IsStoppedMode() && (!g_stopReason[0] || strcmp(g_stopReason, "-") == 0))
+    {
+        SetTextColor(dc, g_skin.text_hint);
+        DrawUtf8(dc, "狀態：待命", &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        return;
+    }
+    sprintf(line, "本輪沖 %d 次，消耗符咒 %d 個｜累計沖 %d 次，消耗符咒 %d 個｜金幣 %d｜原因 %s",
+        g_attempts, g_segmentScrolls, g_totalAttempts, g_totalScrolls, g_goldSpent, g_stopReason);
     SetTextColor(dc, g_skin.border_gold);
     DrawUtf8(dc, line, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 }
 
 static void DrawResult(HDC dc)
 {
-    RECT box = { 120, 120, 580, 400 };
+    RECT box = { 120, 120, 580, 416 };
     RECT title = { 136, 132, 564, 156 };
     RECT hint = { 136, 156, 564, 178 };
     int i;
@@ -253,13 +253,15 @@ static void DrawResult(HDC dc)
     {
         char stats[220];
         RECT statsRc = { 136, 176, 564, 196 };
-        sprintf(stats, "原因 %s｜已沖 %d 次｜金幣 %d｜%s", g_stopReason, g_attempts, g_goldSpent, g_consumed);
+        sprintf(stats, "本輪沖 %d 次，符咒 %d 個｜累計沖 %d 次，符咒 %d 個｜原因 %s",
+            g_attempts, g_segmentScrolls, g_totalAttempts, g_totalScrolls, g_stopReason);
         DrawUtf8(dc, stats, &statsRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
-    for (i = 0; i < g_count && i < 7; i++)
+    /* 彈窗要列出與右側現時裝備數值相同的完整盾效，不可只畫前 7 條。 */
+    for (i = 0; i < g_count; i++)
     {
         char line[160];
-        RECT row = { 136, 200 + i * 20, 564, 218 + i * 20 };
+        RECT row = { 136, 198 + i * 16, 564, 214 + i * 16 };
         sprintf(line, "%d.  %s  %s  %d", i + 1, LevelText(g_levels[i]), g_names[i], g_values[i]);
         if (g_hitSlot[i]) DrawPanel(dc, row, RGB(72, 56, 28), g_skin.border_gold);
         SetTextColor(dc, g_hitSlot[i] ? g_skin.text_main : g_skin.text_hint);
@@ -370,13 +372,15 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return MA_ACTIVATE;
     case WM_CHAR:
         if (IsResultMode()) return 0;
-        if ((g_editMatch || g_editValueRow >= 0) && g_tab >= 0 && g_tab <= 4)
+        if (g_editMaxScrolls || ((g_editMatch || g_editValueRow >= 0) && g_tab >= 0 && g_tab <= 4))
         {
-            char *draft = g_editMatch ? g_matchDraft : g_valueDraft;
-            int cap = g_editMatch ? (int)sizeof(g_matchDraft) : (int)sizeof(g_valueDraft);
+            char *draft = g_editMaxScrolls ? g_maxScrollDraft : (g_editMatch ? g_matchDraft : g_valueDraft);
+            int cap = g_editMaxScrolls ? (int)sizeof(g_maxScrollDraft) : (g_editMatch ? (int)sizeof(g_matchDraft) : (int)sizeof(g_valueDraft));
+            int digits = g_editMaxScrolls ? 5 : (g_editMatch ? 2 : 4);
             if (wp == '\r')
             {
-                if (g_editMatch) CommitMatchDraft();
+                if (g_editMaxScrolls) CommitMaxScrollDraft();
+                else if (g_editMatch) CommitMatchDraft();
                 else CommitValueDraft();
                 InvalidateRect(hwnd, NULL, FALSE);
                 return 0;
@@ -387,7 +391,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 InvalidateRect(hwnd, NULL, FALSE);
                 return 0;
             }
-            if (wp >= '0' && wp <= '9' && (g_editFresh || (int)strlen(draft) < (g_editMatch ? 2 : 4)))
+            if (wp >= '0' && wp <= '9' && (g_editFresh || (int)strlen(draft) < digits))
             {
                 AppendDigit(draft, cap, (char)wp);
                 InvalidateRect(hwnd, NULL, FALSE);
@@ -410,17 +414,25 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (IsResultMode())
         {
             if (Hit(ResultStopRect(), x, y) || Hit(CloseRect(), x, y)) SendUi("stop", 0);
-            else if (Hit(ResultResumeRect(), x, y)) SendUi("resume", 0);
+            else if (Hit(ResultResumeRect(), x, y)) SendUiMaxScrolls("resume");
             return 0;
         }
         if (Hit(CloseRect(), x, y) || Hit(CancelRect(), x, y))
         {
             g_editMatch = 0;
             g_editValueRow = -1;
+            g_editMaxScrolls = 0;
             NsGearClearSelection();
             SendUi("cancel", 0);
             return 0;
         }
+        if (!IsResultMode() && Hit(MaxScrollRect(), x, y))
+        {
+            BeginMaxScrollEdit(hwnd);
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+        if (g_editMaxScrolls) CommitMaxScrollDraft();
         /* Header drag uses y < 32, which also covers the equipment buttons. Handle those first. */
         if (Hit(BagPickRect(), x, y))
         {
@@ -616,8 +628,12 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 return 0;
             }
             if (!g_canStart) return 0;
-            if (IsStoppedMode() && strcmp(g_stopReason, "MaxAttempts") == 0) SendUi("resume", 0);
-            else SendUi("start", 0);
+            /* 開始前先關原生情報窗。右側現時裝備數值不重畫、也不清選取格。 */
+            NsNativeInfoDismiss();
+            CommitMaxScrollDraft();
+            if (IsStoppedMode() && (strcmp(g_stopReason, "MaxAttempts") == 0 || strcmp(g_stopReason, "MaxScrolls") == 0))
+                SendUiMaxScrolls("resume");
+            else SendUiMaxScrolls("start");
         }
         return 0;
     }
@@ -976,7 +992,20 @@ void NsAssistRender(HDC windowDc)
         }
         if (!IsResultMode())
         {
-            DrawButton(dc, StartRect(), IsStoppedMode() && strcmp(g_stopReason, "MaxAttempts") == 0 ? "繼續沖" : "開始強化",
+            {
+                RECT label = { 12, 492, 88, 518 };
+                RECT box = MaxScrollRect();
+                char shown[16];
+                SetTextColor(dc, g_skin.text_hint);
+                DrawUtf8(dc, "最多符咒", &label, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                DrawPanel(dc, box, RGB(0x1A, 0x16, 0x12), g_editMaxScrolls ? g_skin.border_gold : g_skin.border_dim);
+                if (g_editMaxScrolls) sprintf(shown, "%s|", g_maxScrollDraft);
+                else if (g_maxScrolls > 0) sprintf(shown, "%d", g_maxScrolls);
+                else shown[0] = 0;
+                SetTextColor(dc, g_skin.text_main);
+                DrawUtf8(dc, shown, &box, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+            DrawButton(dc, StartRect(), IsStoppedMode() && (strcmp(g_stopReason, "MaxAttempts") == 0 || strcmp(g_stopReason, "MaxScrolls") == 0) ? "繼續沖" : "開始強化",
                 (g_canStart && !g_gearStale) ? RGB(120, 84, 28) : RGB(48, 48, 48));
             if (g_pickHint[0] || g_gearStale)
             {

@@ -26,6 +26,11 @@ public sealed class AutoBetRunState
 
     public int SegmentAmuletUses { get; set; }
 
+    // Counts of VNum 4261 actually removed. One scroll covers three uses, so this is not Attempts.
+    public int ScrollsUsed { get; set; }
+
+    public int SegmentScrollsUsed { get; set; }
+
     public Dictionary<short, int> Consumed { get; } = [];
 
     public Dictionary<short, int> SegmentConsumed { get; } = [];
@@ -42,6 +47,8 @@ public sealed class AutoBetRunState
         SegmentGold = 0;
         AmuletUses = 0;
         SegmentAmuletUses = 0;
+        ScrollsUsed = 0;
+        SegmentScrollsUsed = 0;
         Consumed.Clear();
         SegmentConsumed.Clear();
     }
@@ -55,6 +62,7 @@ public sealed class AutoBetRunState
         SegmentAttempts = 0;
         SegmentGold = 0;
         SegmentAmuletUses = 0;
+        SegmentScrollsUsed = 0;
         SegmentConsumed.Clear();
     }
 
