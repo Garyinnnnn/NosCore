@@ -18,6 +18,13 @@ public static class NpcBundleExtensions
     public static InPacket GenerateIn(this NpcComponentBundle npc, short? dialog = null)
     {
         var packet = npc.GenerateIn(SpawnEffectType.NoEffect, dialog ?? npc.Dialog ?? 0);
+        if (packet.InNonPlayerSubPacket is { } nameSlot
+            && !string.IsNullOrWhiteSpace(npc.DisplayName))
+        {
+            // Same InNonPlayerSubPacket.Name field mates use for nicknames (NosCore.Packets).
+            nameSlot.Name = npc.DisplayName.Trim();
+        }
+
         if (npc.LeaderId != 0 && packet.InNonPlayerSubPacket is { } nonPlayer)
         {
             nonPlayer.GroupEffect = LedGroupEffect;

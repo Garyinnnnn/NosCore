@@ -59,6 +59,14 @@ namespace NosCore.Database.Entities
 
         public virtual ICollection<Teleporter> Teleporter { get; set; }
 
+        /// <summary>Optional per-MapNpc nameplate. Null/empty = client language-pack name for VNum.</summary>
+        [MaxLength(255)]
+        public string? DisplayName { get; set; }
+
+        /// <summary>Optional shop / overhead title sent in ShopPacket.Name. Null/empty = NpcTalk I18N for Dialog. Does not change Dialog behavior.</summary>
+        [MaxLength(255)]
+        public string? ShopTitle { get; set; }
+
         public virtual NpcTalk? NpcTalk { get; set; }
     }
 }

@@ -408,7 +408,8 @@ namespace NosCore.GameObject.Services.MapInstanceGenerationService
                     x.MapX, x.MapY, x.Direction,
                     x.MapX, x.MapY,
                     x.IsMoving, x.IsDisabled, x.Dialog, x.Effect, x.EffectDelay,
-                    null);
+                    null,
+                    string.IsNullOrWhiteSpace(x.DisplayName) ? null : x.DisplayName.Trim());
                 entries[x.MapNpcId] = new NpcComponentBundle(entity, EcsWorld);
             }
             _npcs = new ConcurrentDictionary<int, NpcComponentBundle>(entries);

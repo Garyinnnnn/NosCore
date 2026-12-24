@@ -2118,6 +2118,14 @@ partial class NosCoreContextModelSnapshot : ModelSnapshot
                 b.Property<int>("MapNpcId")
                     .HasColumnType("integer");
 
+                b.Property<string>("DisplayName")
+                    .HasMaxLength(255)
+                    .HasColumnType("character varying(255)");
+
+                b.Property<string>("ShopTitle")
+                    .HasMaxLength(255)
+                    .HasColumnType("character varying(255)");
+
                 b.Property<short?>("Dialog")
                     .HasColumnType("smallint");
 

@@ -7,7 +7,6 @@
 using NosCore.GameObject.Services.ShopService;
 using NosCore.Data.Enumerations.Interaction;
 using NosCore.Algorithm.DignityService;
-using NosCore.Core.Configuration;
 using NosCore.Data.Enumerations.I18N;
 using NosCore.GameObject.Ecs.Extensions;
 using NosCore.GameObject.Ecs.Interfaces;
@@ -20,7 +19,6 @@ using NosCore.Packets.ClientPackets.Shops;
 using NosCore.Shared.Enumerations;
 using NosCore.Shared.I18N;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -29,7 +27,7 @@ namespace NosCore.PacketHandlers.Shops
     public class ShoppingPacketHandler(ILogger<ShoppingPacketHandler> logger, IDignityService dignityService,
             ILogLanguageLocalizer<LogLanguageKey> logLanguage, ISessionRegistry sessionRegistry,
             INpcDialogService npcDialogService, IFamilyShopService familyShopService,
-            INpcServiceCatalog npcServices, IOptions<WorldConfiguration> worldConfiguration)
+            INpcServiceCatalog npcServices)
         : PacketHandler<ShoppingPacket>, IWorldPacketHandler
     {
         public override async Task ExecuteAsync(ShoppingPacket shoppingPacket, ClientSession clientSession)
@@ -84,8 +82,7 @@ namespace NosCore.PacketHandlers.Shops
             if (aliveEntity.Shop is { ShopItems.IsEmpty: false } shop)
             {
                 npcDialogService.Open(clientSession.Character, aliveEntity, NpcDialogWindow.Shop);
-                await clientSession.SendPacketAsync(aliveEntity.GenerateNInv(shop, percent, shoppingPacket.ShopType,
-                    worldConfiguration.Value.MaxItemAmount));
+                await clientSession.SendPacketAsync(aliveEntity.GenerateNInv(shop, percent, shoppingPacket.ShopType));
             }
         }
     }

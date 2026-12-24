@@ -7,5 +7,6 @@ public record struct NpcStateComponent(
     NpcMonsterDto NpcMonster,
     MapInstance MapInstance,
     short? Dialog,
-    bool IsDisabled
+    bool IsDisabled,
+    string? DisplayName = null
 );

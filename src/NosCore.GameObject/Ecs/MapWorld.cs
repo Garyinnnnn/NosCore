@@ -292,7 +292,8 @@ public class MapWorld : IDisposable
         short? dialog,
         short effect,
         short effectDelay,
-        Shop? shop)
+        Shop? shop,
+        string? displayName = null)
     {
         var now = _clock.GetCurrentInstant();
         using var scope = _sync.EnterScope();
@@ -311,7 +312,7 @@ public class MapWorld : IDisposable
             new SpawnComponent(firstX, firstY, isMoving, npcMonster.IsHostile),
             new EffectComponent(effect, effectDelay),
             new TimingComponent(now, now, Instant.MinValue, Instant.MinValue, Instant.MinValue),
-            new NpcStateComponent(npcMonster, mapInstance, dialog, isDisabled),
+            new NpcStateComponent(npcMonster, mapInstance, dialog, isDisabled, displayName),
             new NpcShopComponent(shop),
             new RecipesComponent(null),
             new BuffStateComponent(new ConcurrentDictionary<short, BuffInstance>()),

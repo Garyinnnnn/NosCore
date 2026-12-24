@@ -45,7 +45,7 @@ namespace NosCore.EndToEnd.Tests.Scenarios
             Type = pocket,
             Slot = slot,
             VNum = vnum,
-            RareAmount = pocket == PocketType.Equipment ? 0 : (short)MostInASlot,
+            RareAmount = pocket == PocketType.Equipment ? 0 : null,
             UpgradeDesign = pocket == PocketType.Equipment ? 0 : null,
             Price = price,
         };

@@ -150,6 +150,15 @@ namespace NosCore.GameObject.Services.MapInstanceGenerationService
                                 dialog = npcTalks.Find(o => o.DialogId == s.Dialog);
                             }
                             bundle.Value.InitializeShop(shopsOfNpc, dialog, dtoShopItems, itemProvider, shopSkills);
+                            // Per-MapNpc shop/overhead title: override ShopPacket.Name without changing Dialog.
+                            if (!string.IsNullOrWhiteSpace(s.ShopTitle) && bundle.Value.Shop is { } titledShop)
+                            {
+                                var title = s.ShopTitle.Trim();
+                                foreach (var key in titledShop.Name.Keys.ToList())
+                                {
+                                    titledShop.Name[key] = title;
+                                }
+                            }
                             if (recipes.TryGetValue(s.MapNpcId, out var npcRecipes))
                             {
                                 var npcBundle = bundle.Value;
