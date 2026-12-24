@@ -14,7 +14,10 @@ void SendUiMaxScrolls(const char *action)
     /* Value 位放 MaxScrolls。留空或 0 仍送 0，舊伺服器以外的欄位保持相容。 */
     sprintf(command, "$NsUi %s 0 0 0 0 %d", action, MaxScrollValue());
     if (action && (strcmp(action, "start") == 0 || strcmp(action, "resume") == 0))
+    {
         g_autoRunning = 1;
+        g_escNotice = 0;
+    }
     SendUiText(command);
 }
 
@@ -25,10 +28,23 @@ int NsAssistRunning(void)
 
 void NsAssistRequestCancel(void)
 {
-    if (!g_autoRunning) return;
+    char line[96];
+    if (!g_autoRunning)
+    {
+        sprintf(line, "esc cancel skipped running=0");
+        Log(line);
+        return;
+    }
+    /* 輸入框若在編輯，先結束草稿，避免 ESC 只被當成離焦。 */
+    CommitActiveEdits();
     g_autoRunning = 0;
+    g_escNotice = 1;
     /* 協定沒有 EscCancel，沿用 cancel；伺服器停止原因是 Cancelled。 */
     SendUi("cancel", 0);
+    sprintf(line, "esc cancel sent running=0 packet=cancel");
+    Log(line);
+    if (g_game) SetFocus(g_game);
+    if (g_overlay) InvalidateRect(g_overlay, NULL, FALSE);
 }
 
 void NsAssistPollEsc(void)
@@ -46,7 +62,14 @@ void NsAssistPollEsc(void)
     if (fg) GetWindowThreadProcessId(fg, &pid);
     if (pid != GetCurrentProcessId()) return;
     down = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) ? 1 : 0;
-    if (down && !escWas) NsAssistRequestCancel();
+    if (down && !escWas)
+    {
+        char line[120];
+        sprintf(line, "esc layer=poll running=%d editMatch=%d fgPid=%lu",
+            g_autoRunning, g_editMatch, (unsigned long)pid);
+        Log(line);
+        NsAssistRequestCancel();
+    }
     escWas = down;
 }
 
@@ -280,9 +303,8 @@ void ParseNsui(const char *text)
     EnterCriticalSection(&g_lock);
     strncpy(g_mode, tok[1], sizeof(g_mode) - 1);
     g_mode[sizeof(g_mode) - 1] = 0;
-    if (strcmp(tok[1], "result") == 0 || strcmp(tok[1], "stopped") == 0
-        || strcmp(tok[1], "rarify") == 0 || strcmp(tok[1], "refresh") == 0
-        || strcmp(tok[1], "shield") == 0)
+    /* 連衝期間若誤送 refresh，不可清掉 Running，否則 ESC 攔不到。 */
+    if (strcmp(tok[1], "result") == 0 || strcmp(tok[1], "stopped") == 0)
         g_autoRunning = 0;
     strncpy(g_gear, tok[9], sizeof(g_gear) - 1);
     g_gear[sizeof(g_gear) - 1] = 0;

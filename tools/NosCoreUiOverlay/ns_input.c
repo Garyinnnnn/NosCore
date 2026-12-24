@@ -27,12 +27,18 @@ static void GrabKeyboard(HWND hwnd)
 {
     DWORD gameThread = 0;
     DWORD ourThread = GetCurrentThreadId();
-    if (g_game) gameThread = GetWindowThreadProcessId(g_game, NULL);
-    if (gameThread && gameThread != ourThread) AttachThreadInput(ourThread, gameThread, TRUE);
-    SetForegroundWindow(hwnd);
-    SetActiveWindow(hwnd);
+    (void)hwnd;
+    /* 畫面在遊戲原生表單上。焦點留在遊戲主視窗，ESC 與數字才進得了 WndProc／輪詢。 */
+    if (g_game)
+    {
+        gameThread = GetWindowThreadProcessId(g_game, NULL);
+        if (gameThread && gameThread != ourThread) AttachThreadInput(ourThread, gameThread, TRUE);
+        SetForegroundWindow(g_game);
+        SetFocus(g_game);
+        if (gameThread && gameThread != ourThread) AttachThreadInput(ourThread, gameThread, FALSE);
+        return;
+    }
     SetFocus(hwnd);
-    if (gameThread && gameThread != ourThread) AttachThreadInput(ourThread, gameThread, FALSE);
 }
 
 static void SyncKeyState(void)
@@ -46,6 +52,9 @@ void BeginMatchEdit(HWND hwnd)
 {
     int filled = FilledOnTab(g_tab);
     int shown;
+    char line[96];
+    sprintf(line, "match begin tab=%d filled=%d enabled=%d already=%d", g_tab, filled, filled > 0, g_editMatch);
+    Log(line);
     if (filled <= 0) return;
     if (g_editValueRow >= 0) CommitValueDraft();
     if (g_editMatch)
@@ -203,6 +212,12 @@ void PollEditKeys(HWND hwnd)
     cap = EditDigitCap() + 1;
     if (KeyPressed(VK_RETURN) || KeyPressed(VK_ESCAPE))
     {
+        if (g_editMatch)
+        {
+            char line[96];
+            sprintf(line, "match edit commit by key running=%d", NsAssistRunning());
+            Log(line);
+        }
         CommitActiveEdits();
         InvalidateRect(hwnd, NULL, FALSE);
         return;

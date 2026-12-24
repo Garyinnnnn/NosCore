@@ -521,15 +521,13 @@ public sealed class OptionLockOverlayService(
     {
         try
         {
-            using (await session.AcquirePacketLockAsync())
+            // 不可整段連衝握著 packet lock，否則 ESC 的 cancel 要等全部輪次結束才讀得到。
+            if (session.IsClosing)
             {
-                if (session.IsClosing)
-                {
-                    return;
-                }
-
-                await RunChainAsync(session);
+                return;
             }
+
+            await RunChainAsync(session);
         }
         catch (Exception)
         {
@@ -540,31 +538,26 @@ public sealed class OptionLockOverlayService(
 
     private async Task RunChainAsync(ClientSession session)
     {
-        if (session.AutoBet.Run.CancelRequested)
+        UpgradePacket packet;
+        IUpgradeOperation operation;
+        using (await session.AcquirePacketLockUnlessHeldAsync())
         {
-            session.AutoBet.Run.StopReason = "Cancelled";
-            await StopAsync(session);
-            return;
-        }
+            if (session.AutoBet.Run.CancelRequested)
+            {
+                session.AutoBet.Run.StopReason = "Cancelled";
+                await StopAsync(session);
+                return;
+            }
 
-        if (session.PendingRarify is not { } packet)
-        {
-            await Fail(session, "沒有等待開始的沖裝。");
-            return;
-        }
+            if (session.PendingRarify is not { } pending)
+            {
+                await Fail(session, "沒有等待開始的沖裝。");
+                return;
+            }
 
-        var operation = operations.FirstOrDefault(o => o.Kind == packet.UpgradeType);
-        if (operation is null)
-        {
-            session.AutoBet.Run.StopReason = "WindowClosed";
-            await StopAsync(session);
-            await Fail(session, "強化視窗已關閉，請重新選擇裝備。");
-            return;
-        }
-
-        if (!worldConfiguration.Value.AllowRemoteAutoRarify)
-        {
-            if (!npcDialogService.IsOpen(session.Character, operation.Window))
+            packet = pending;
+            var found = operations.FirstOrDefault(o => o.Kind == packet.UpgradeType);
+            if (found is null)
             {
                 session.AutoBet.Run.StopReason = "WindowClosed";
                 await StopAsync(session);
@@ -572,79 +565,100 @@ public sealed class OptionLockOverlayService(
                 return;
             }
 
-            if (operation.Service is { } service
-                && (npcDialogService.FindOpenNpc(session.Character, operation.Window) is not { } npc
-                    || !npcServices.Offers(npc, service)))
+            operation = found;
+
+            if (!worldConfiguration.Value.AllowRemoteAutoRarify)
             {
-                session.AutoBet.Run.StopReason = "WindowClosed";
-                await StopAsync(session);
-                await Fail(session, "強化視窗已關閉，請重新選擇裝備。");
-                return;
+                if (!npcDialogService.IsOpen(session.Character, operation.Window))
+                {
+                    session.AutoBet.Run.StopReason = "WindowClosed";
+                    await StopAsync(session);
+                    await Fail(session, "強化視窗已關閉，請重新選擇裝備。");
+                    return;
+                }
+
+                if (operation.Service is { } service
+                    && (npcDialogService.FindOpenNpc(session.Character, operation.Window) is not { } npc
+                        || !npcServices.Offers(npc, service)))
+                {
+                    session.AutoBet.Run.StopReason = "WindowClosed";
+                    await StopAsync(session);
+                    await Fail(session, "強化視窗已關閉，請重新選擇裝備。");
+                    return;
+                }
             }
+
+            if (!session.AutoBet.Run.Recording)
+            {
+                session.AutoBet.Run.BeginSession();
+            }
+
+            session.RarifyOverlayConfirmed = true;
+            session.OverlayVisible = false;
+            await session.SendPacketAsync(ClosePacket());
         }
 
-        if (!session.AutoBet.Run.Recording)
-        {
-            session.AutoBet.Run.BeginSession();
-        }
-
-        session.RarifyOverlayConfirmed = true;
-        session.OverlayVisible = false;
-        await session.SendPacketAsync(ClosePacket());
         var keepOpen = false;
         try
         {
+            // 連衝期間不握整段 packet lock，讓 ESC cancel 能在兩輪之間進來。
             var packets = await operation.ExecuteAsync(session, packet);
-            if (packets.Count > 0)
+            using (await session.AcquirePacketLockUnlessHeldAsync())
             {
-                await session.SendPacketsAsync(packets);
-            }
+                if (packets.Count > 0)
+                {
+                    await session.SendPacketsAsync(packets);
+                }
 
-            // Re-read the current shells. A page match is reported only when that reload confirms it.
-            var gear = FindGear(session);
-            var options = gear is null ? [] : shellOptionService.Load(gear.Id).ToList();
-            var matchedPage = gear is null ? 0 : AutoBetConditionMatcher.FirstMatchedPage(session.AutoBet, options);
-            if (matchedPage > 0)
-            {
-                session.AutoBet.Run.StopReason = $"MatchedPage:{matchedPage}";
-            }
-            else if (session.AutoBet.Run.StopReason.StartsWith("MatchedPage:", StringComparison.Ordinal))
-            {
-                session.AutoBet.Run.StopReason = "RareReached";
-            }
+                // Re-read the current shells. A page match is reported only when that reload confirms it.
+                var gear = FindGear(session);
+                var options = gear is null ? [] : shellOptionService.Load(gear.Id).ToList();
+                var matchedPage = gear is null ? 0 : AutoBetConditionMatcher.FirstMatchedPage(session.AutoBet, options);
+                if (matchedPage > 0)
+                {
+                    session.AutoBet.Run.StopReason = $"MatchedPage:{matchedPage}";
+                }
+                else if (session.AutoBet.Run.StopReason.StartsWith("MatchedPage:", StringComparison.Ordinal))
+                {
+                    session.AutoBet.Run.StopReason = "RareReached";
+                }
 
-            session.AutoBet.Run.EndSegment();
-            await Say(session, Summary(session), matchedPage > 0 ? SayColorType.Green : SayColorType.Yellow);
+                session.AutoBet.Run.EndSegment();
+                await Say(session, Summary(session), matchedPage > 0 ? SayColorType.Green : SayColorType.Yellow);
 
-            if (matchedPage > 0 && gear is not null)
-            {
-                keepOpen = true;
-                session.PausedForConfirm = true;
-                session.RarifyOverlayConfirmed = false;
-                session.OverlayVisible = true;
-                session.OverlayMode = "result";
-                await SendWindow(session, gear, "result");
-            }
-            else if (gear is not null)
-            {
-                keepOpen = true;
-                session.PausedForConfirm = false;
-                session.RarifyOverlayConfirmed = false;
-                session.OverlayVisible = true;
-                session.OverlayMode = "stopped";
-                session.PendingRarify = packet;
-                await SendWindow(session, gear, "stopped");
+                if (matchedPage > 0 && gear is not null)
+                {
+                    keepOpen = true;
+                    session.PausedForConfirm = true;
+                    session.RarifyOverlayConfirmed = false;
+                    session.OverlayVisible = true;
+                    session.OverlayMode = "result";
+                    await SendWindow(session, gear, "result");
+                }
+                else if (gear is not null)
+                {
+                    keepOpen = true;
+                    session.PausedForConfirm = false;
+                    session.RarifyOverlayConfirmed = false;
+                    session.OverlayVisible = true;
+                    session.OverlayMode = "stopped";
+                    session.PendingRarify = packet;
+                    await SendWindow(session, gear, "stopped");
+                }
             }
         }
         finally
         {
-            session.AutoBet.Run.EndSegment();
-            if (!keepOpen)
+            using (await session.AcquirePacketLockUnlessHeldAsync())
             {
-                session.PendingRarify = null;
-                session.OverlayGearId = null;
-                session.PausedForConfirm = false;
-                session.AutoBet.RareLockActive = false;
+                session.AutoBet.Run.EndSegment();
+                if (!keepOpen)
+                {
+                    session.PendingRarify = null;
+                    session.OverlayGearId = null;
+                    session.PausedForConfirm = false;
+                    session.AutoBet.RareLockActive = false;
+                }
             }
         }
     }

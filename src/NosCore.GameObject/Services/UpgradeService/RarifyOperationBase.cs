@@ -144,45 +144,79 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
             return [];
         }
 
-        var before = CaptureSpend(session);
-        var packets = new List<IPacket>(await base.ExecuteAsync(session, packet));
-        RecordSpend(session, before);
-        var rounds = session.AutoBet.Run.Recording && SpendHappened(session, before) ? 1 : CompletedRound(tracker) ? 1 : 0;
+        var packets = new List<IPacket>();
+        var rounds = 0;
         var maxRounds = worldConfiguration.Value.ClampedMaxAutoRarifyRounds();
-        string? stop = ScrollCapStop(session);
-        for (var round = 1; round < maxRounds; round++)
+        string? stop = null;
+        for (var round = 0; round < maxRounds; round++)
         {
-            if (session.AutoBet.Run.CancelRequested)
+            // 每輪自己拿 packet lock，輪與輪之間放開，讓 ESC 的 cancel 進得來。
+            using (await session.AcquirePacketLockUnlessHeldAsync())
             {
-                stop = "Cancelled";
-                break;
+                stop = await RunOneChainRoundAsync(session, packet, packets, tracker, startedWithAmulet, round);
+                if (stop is null)
+                {
+                    rounds++;
+                }
             }
 
-            stop ??= ChainStop(session, packet, startedWithAmulet, tracker);
             if (stop is not null)
             {
                 break;
             }
 
-            // 只保留最後一輪嘅關閉視窗封包。
-            packets.RemoveAll(p => p is ShopEndPacket);
-            before = CaptureSpend(session);
-            packets.AddRange(await base.ExecuteAsync(session, packet));
-            RecordSpend(session, before);
-            rounds++;
-            stop = ScrollCapStop(session);
+            await Task.Yield();
+            if (session.AutoBet.Run.CancelRequested)
+            {
+                stop = "Cancelled";
+                break;
+            }
         }
 
-        if (stop is null && rounds >= maxRounds
-            && ChainStop(session, packet, startedWithAmulet, tracker) is null)
+        using (await session.AcquirePacketLockUnlessHeldAsync())
         {
-            stop = "MaxAttempts";
-        }
+            if (stop is null && rounds >= maxRounds
+                && ChainStop(session, packet, startedWithAmulet, tracker) is null)
+            {
+                stop = "MaxAttempts";
+            }
 
-        stop ??= ChainStop(session, packet, startedWithAmulet, tracker) ?? InferStop(session, packet, tracker, packets);
-        session.AutoBet.Run.StopReason = stop;
+            stop ??= ChainStop(session, packet, startedWithAmulet, tracker) ?? InferStop(session, packet, tracker, packets);
+            session.AutoBet.Run.StopReason = stop;
+        }
 
         return packets;
+    }
+
+    // 回傳停機原因；null 表示還可以再衝下一輪。
+    private async Task<string?> RunOneChainRoundAsync(
+        ClientSession session,
+        UpgradePacket packet,
+        List<IPacket> packets,
+        RoundTracker tracker,
+        bool startedWithAmulet,
+        int round)
+    {
+        if (session.AutoBet.Run.CancelRequested)
+        {
+            return "Cancelled";
+        }
+
+        if (round > 0)
+        {
+            var mid = ChainStop(session, packet, startedWithAmulet, tracker);
+            if (mid is not null)
+            {
+                return mid;
+            }
+
+            packets.RemoveAll(p => p is ShopEndPacket);
+        }
+
+        var before = CaptureSpend(session);
+        packets.AddRange(await base.ExecuteAsync(session, packet));
+        RecordSpend(session, before);
+        return ScrollCapStop(session);
     }
 
     private static bool CompletedRound(RoundTracker tracker) => tracker.Outcome is not null;

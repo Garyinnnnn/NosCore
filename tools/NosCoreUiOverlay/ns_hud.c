@@ -1299,17 +1299,24 @@ static LRESULT CALLBACK GameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         NsAssistPollEsc();
         return 0;
     }
-    /* 自動強化進行中吞掉 ESC，避免開系統選單；非進行中維持原行為。 */
-    if (NsAssistRunning()
-        && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP || msg == WM_CHAR)
-        && (wp == VK_ESCAPE || (msg == WM_CHAR && wp == 27)))
+    /* 自動強化進行中優先取消並吞掉 ESC，避免子視窗漏接或系統選單吃掉。非進行中維持原行為。 */
+    if (((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP)
+            && wp == VK_ESCAPE
+            || msg == WM_CHAR && wp == 27
+            || msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_KEYMENU))
     {
         HWND fg = GetForegroundWindow();
         DWORD pid = 0;
+        int running = NsAssistRunning();
+        char line[140];
         if (fg) GetWindowThreadProcessId(fg, &pid);
-        if (pid == GetCurrentProcessId())
+        sprintf(line, "esc layer=hud msg=%u running=%d editMatch=%d fgPid=%lu",
+            (unsigned)msg, running, g_editMatch, (unsigned long)pid);
+        Log(line);
+        if (running && (!fg || pid == GetCurrentProcessId()))
         {
-            if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) NsAssistRequestCancel();
+            if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_SYSCOMMAND || msg == WM_CHAR)
+                NsAssistRequestCancel();
             return 0;
         }
     }

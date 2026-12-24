@@ -17,7 +17,7 @@
 #define WIN_LEFT 700
 #define WIN_PANEL 292
 #define WIN_W (WIN_LEFT + WIN_PANEL)
-#define WIN_H 560
+#define WIN_H 600
 #define FIT_SCALE_MIN_PERMILLE 750
 #define TAB_SHIELD 5
 #define TAB_RARELOCK 6
@@ -134,6 +134,7 @@ extern int g_fitFormH;
 extern int g_fitClientW;
 extern int g_fitClientH;
 extern volatile int g_autoRunning;
+extern volatile int g_escNotice;
 
 #define g_mode g_model.mode
 #define g_gear g_model.gear
@@ -314,6 +315,9 @@ RECT RareLockRect(void);
 RECT TargetOptionRect(int rare);
 RECT MatchRect(void);
 RECT ClearPageRect(void);
+RECT StatusRect(void);
+RECT HintRect(void);
+RECT MaxScrollLabelRect(void);
 RECT PickerMenuRect(void);
 RECT PickerItemRect(int visible);
 RECT PickerPrevRect(void);

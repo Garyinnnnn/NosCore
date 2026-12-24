@@ -60,6 +60,7 @@ static int g_dragScreenX;
 static int g_dragScreenY;
 static int g_loggedClick;
 static int g_loggedDrag;
+static const char *g_mousePath = "?";
 static int g_loggedPlaceForm;
 static int g_panelHeld;
 static DWORD g_infoHideUntil;
@@ -1030,13 +1031,33 @@ static void HandlePanelMouse(UINT msg, int cx, int cy, int clientX, int clientY)
     {
         /* 上次放開若沒進到表單，先結束殘留拖曳，避免後續點擊仍在拖窗。 */
         if (g_drag) EndPanelDrag();
-        if (!g_loggedClick)
         {
             RECT abs;
-            char line[128];
+            RECT match = MatchRect();
+            RECT scaled;
+            char line[280];
+            int logicalW = NsLogicalW();
+            int formW;
+            int formH;
+            int filled = (g_tab >= 0 && g_tab <= 4) ? FilledOnTab(g_tab) : 0;
+            int hit;
             WidgetAbs(g_form, &abs);
-            sprintf(line, "native assist click %d,%d form %d,%d %dx%d",
-                cx, cy, abs.left, abs.top, abs.right - abs.left, abs.bottom - abs.top);
+            formW = abs.right - abs.left;
+            formH = abs.bottom - abs.top;
+            if (logicalW < 1) logicalW = 1;
+            if (formW < 1) formW = 1;
+            if (formH < 1) formH = 1;
+            scaled.left = match.left * formW / logicalW;
+            scaled.top = match.top * formH / WIN_H;
+            scaled.right = match.right * formW / logicalW;
+            scaled.bottom = match.bottom * formH / WIN_H;
+            hit = Hit(match, cx, cy);
+            sprintf(line,
+                "native assist click path=%s logic %d,%d form %d,%d %dx%d match %d,%d-%d,%d scaled %d,%d-%d,%d filled %d enabled %d hit %d tab %d",
+                g_mousePath, cx, cy, abs.left, abs.top, formW, formH,
+                match.left, match.top, match.right, match.bottom,
+                scaled.left, scaled.top, scaled.right, scaled.bottom,
+                filled, filled > 0, hit, g_tab);
             Log(line);
             g_loggedClick = 1;
         }
@@ -1108,6 +1129,7 @@ static void FormMouse(void *self, UINT msg, int x, int y)
     RECT abs;
     int clientX;
     int clientY;
+    g_mousePath = "vmt";
     if (!MapMouse(self, x, y, &cx, &cy)) return;
     WidgetAbs(self, &abs);
     /* cx／cy 已是邏輯座標；拖曳要用表單上的實際像素。 */
@@ -1451,6 +1473,7 @@ int NsNativeWinMouse(HWND game, UINT msg, int x, int y)
     else if (!inside)
         return 0;
     NsFitMapPoint(x - abs.left, y - abs.top, w, h, &cx, &cy);
+    g_mousePath = "hud";
     HandlePanelMouse(msg, cx, cy, x, y);
     return 1;
 }

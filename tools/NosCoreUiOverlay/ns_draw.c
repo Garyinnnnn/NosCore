@@ -184,19 +184,25 @@ RECT UnlockRect(void)
 
 RECT StartRect(void)
 {
-    RECT rc = { 420, 492, 550, 518 };
+    RECT rc = { 420, 514, 550, 548 };
     return rc;
 }
 
 RECT CancelRect(void)
 {
-    RECT rc = { 560, 492, 684, 518 };
+    RECT rc = { 560, 514, 684, 548 };
     return rc;
 }
 
 RECT MaxScrollRect(void)
 {
-    RECT rc = { 92, 492, 168, 518 };
+    RECT rc = { 92, 514, 176, 548 };
+    return rc;
+}
+
+RECT MaxScrollLabelRect(void)
+{
+    RECT rc = { 12, 514, 88, 548 };
     return rc;
 }
 
@@ -220,13 +226,27 @@ RECT TargetOptionRect(int rare)
 
 RECT MatchRect(void)
 {
-    RECT rc = { 16, 406, 250, 434 };
+    /* 與第 10 列、狀態列、底排拉開，避免「要中 N / M」被字或彈窗壓住。 */
+    RECT rc = { 16, 412, 250, 446 };
     return rc;
 }
 
 RECT ClearPageRect(void)
 {
-    RECT rc = { 258, 406, 370, 434 };
+    RECT rc = { 258, 412, 378, 446 };
+    return rc;
+}
+
+RECT StatusRect(void)
+{
+    /* 只供繪製。點擊不可 Hit 這塊，否則會蓋住「要中」或底排按鈕。 */
+    RECT rc = { 12, 454, WIN_LEFT - 16, 480 };
+    return rc;
+}
+
+RECT HintRect(void)
+{
+    RECT rc = { 12, 484, WIN_LEFT - 16, 508 };
     return rc;
 }
 

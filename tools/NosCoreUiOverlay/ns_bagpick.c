@@ -293,6 +293,24 @@ static LRESULT CALLBACK GameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     int x = (short)LOWORD(lp);
     int y = (short)HIWORD(lp);
+    /* 背包 subclass 在最外層。進行中先攔 ESC，避免後面的 HUD 沒收到。 */
+    if (((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP)
+            && wp == VK_ESCAPE
+            || msg == WM_CHAR && wp == 27
+            || msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_KEYMENU))
+    {
+        int running = NsAssistRunning();
+        char line[120];
+        sprintf(line, "esc layer=bagpick msg=%u running=%d editMatch=%d",
+            (unsigned)msg, running, g_editMatch);
+        Log(line);
+        if (running)
+        {
+            if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_SYSCOMMAND || msg == WM_CHAR)
+                NsAssistRequestCancel();
+            return 0;
+        }
+    }
     if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDOWN)
     {
         int page = PageButtonAt(hwnd, x, y);

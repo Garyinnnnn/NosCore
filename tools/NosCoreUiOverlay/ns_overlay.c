@@ -223,7 +223,14 @@ static void FormatConsumed(char *out, int cap)
 static void DrawStatus(HDC dc)
 {
     char line[240];
-    RECT rc = { 12, 436, WIN_LEFT - 16, 460 };
+    RECT rc = StatusRect();
+    /* 狀態列只畫字，不參與 Hit-test。 */
+    if (g_escNotice)
+    {
+        SetTextColor(dc, g_skin.border_gold);
+        DrawUtf8(dc, "已觸發 ESC 終止", &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        return;
+    }
     if (!IsStoppedMode() && (!g_stopReason[0] || strcmp(g_stopReason, "-") == 0))
     {
         SetTextColor(dc, g_skin.text_hint);
@@ -281,11 +288,59 @@ static void DrawResult(HDC dc)
     DrawButton(dc, ResultResumeRect(), "繼續沖", RGB(120, 84, 28));
 }
 
+static void LogMatchProbe(const char *where, int x, int y, int hit, int entered)
+{
+    RECT rc = MatchRect();
+    RECT scaled;
+    int filled = (g_tab >= 0 && g_tab <= 4) ? FilledOnTab(g_tab) : 0;
+    int enabled = filled > 0;
+    int logicalW = NsLogicalW();
+    int formW = g_fitFormW > 0 ? g_fitFormW : logicalW;
+    int formH = g_fitFormH > 0 ? g_fitFormH : WIN_H;
+    char line[280];
+    if (logicalW < 1) logicalW = 1;
+    /* 縮放後座標：邏輯 rect 乘上目前表單實際寬高。 */
+    scaled.left = rc.left * formW / logicalW;
+    scaled.top = rc.top * formH / WIN_H;
+    scaled.right = rc.right * formW / logicalW;
+    scaled.bottom = rc.bottom * formH / WIN_H;
+    sprintf(line,
+        "match probe %s click %d,%d rect %d,%d-%d,%d scaled %d,%d-%d,%d form %dx%d logical %dx%d filled %d enabled %d hit %d entered %d tab %d edit %d result %d picker %d",
+        where, x, y, rc.left, rc.top, rc.right, rc.bottom,
+        scaled.left, scaled.top, scaled.right, scaled.bottom,
+        formW, formH, logicalW, WIN_H, filled, enabled, hit, entered,
+        g_tab, g_editMatch, IsResultMode(), g_editRow);
+    Log(line);
+}
+
+static int HandleMatchClick(HWND hwnd, int x, int y, const char *where)
+{
+    int filled;
+    int hit;
+    if (g_tab < 0 || g_tab > 4) return 0;
+    hit = Hit(MatchRect(), x, y);
+    if (!hit) return 0;
+    filled = FilledOnTab(g_tab);
+    /* 下拉選單若還開著，先收合，避免「要中」被父層選單吃掉。 */
+    if (g_editRow >= 0)
+    {
+        g_editRow = -1;
+        g_pickerHover = -1;
+    }
+    if (filled > 0) BeginMatchEdit(hwnd);
+    LogMatchProbe(where, x, y, 1, filled > 0 && g_editMatch);
+    InvalidateRect(hwnd, NULL, FALSE);
+    return 1;
+}
+
 static int HandlePickerClick(HWND hwnd, int x, int y)
 {
     int i;
     int shown;
     if (g_editRow < 0 || g_tab < 0 || g_tab > 4) return 0;
+    /* 選單開啟時若點到「要中」，交給 Match 處理，不把這次點擊只當成關閉選單。 */
+    if (Hit(MatchRect(), x, y))
+        return HandleMatchClick(hwnd, x, y, "picker");
     if (Hit(PickerAllRect(), x, y))
     {
         g_pickerFilter = 0;
@@ -380,7 +435,35 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_MOUSEACTIVATE:
         return MA_ACTIVATE;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+        if (wp == VK_ESCAPE)
+        {
+            char line[120];
+            int running = NsAssistRunning();
+            sprintf(line, "esc layer=overlay-keydown running=%d editMatch=%d", running, g_editMatch);
+            Log(line);
+            if (running)
+            {
+                /* 隱藏 overlay 若搶到焦點，ESC 不會進遊戲 WndProc。進行中一律取消。 */
+                NsAssistRequestCancel();
+                return 0;
+            }
+        }
+        break;
     case WM_CHAR:
+        if (wp == 27)
+        {
+            char line[120];
+            int running = NsAssistRunning();
+            sprintf(line, "esc layer=overlay-char running=%d editMatch=%d", running, g_editMatch);
+            Log(line);
+            if (running)
+            {
+                NsAssistRequestCancel();
+                return 0;
+            }
+        }
         if (IsResultMode() && !g_editMatch && g_editValueRow < 0) return 0;
         if (g_editMaxScrolls || ((g_editMatch || g_editValueRow >= 0) && g_tab >= 0 && g_tab <= 4))
         {
@@ -421,6 +504,21 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         int x = (short)LOWORD(lp);
         int y = (short)HIWORD(lp);
         int i;
+        static DWORD lastDownTick;
+        static int lastDownX;
+        static int lastDownY;
+        DWORD nowTick = GetTickCount();
+        /* HUD 與 VMT 若各送一次 DOWN，第二次會把剛進入的「要中」編輯立刻提交。 */
+        if (lastDownTick && nowTick - lastDownTick < 80
+            && abs(x - lastDownX) < 8 && abs(y - lastDownY) < 8)
+        {
+            Log("match probe overlay-down duplicate ignored");
+            return 0;
+        }
+        lastDownTick = nowTick;
+        lastDownX = x;
+        lastDownY = y;
+        LogMatchProbe("overlay-down", x, y, Hit(MatchRect(), x, y), 0);
         if (IsResultMode())
         {
             RECT stop = ResultStopRect();
@@ -510,12 +608,8 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             /* 右側 X 與下方「要中」在彈窗外，暫停時仍可關掉條件 5/7。不開放下拉，避免誤改頁一。 */
             if (g_tab >= 0 && g_tab <= 4)
             {
-                if (Hit(MatchRect(), x, y))
-                {
-                    BeginMatchEdit(hwnd);
-                    InvalidateRect(hwnd, NULL, FALSE);
+                if (HandleMatchClick(hwnd, x, y, "result"))
                     return 0;
-                }
                 if (Hit(ClearPageRect(), x, y))
                 {
                     SendUiPage("clear", 0, g_tab);
@@ -557,6 +651,9 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
         if (g_editMaxScrolls) CommitMaxScrollDraft();
+        /* 「要中」先於下拉、條件列與狀態列處理，避免文字或父容器把點擊吃掉。 */
+        if (HandleMatchClick(hwnd, x, y, "overlay"))
+            return 0;
         /* Header drag uses y < 32, which also covers the equipment buttons. Handle those first. */
         if (Hit(BagPickRect(), x, y))
         {
@@ -666,12 +763,6 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         else
         {
-            if (Hit(MatchRect(), x, y))
-            {
-                BeginMatchEdit(hwnd);
-                InvalidateRect(hwnd, NULL, FALSE);
-                return 0;
-            }
             if (Hit(ClearPageRect(), x, y))
             {
                 SendUiPage("clear", 0, g_tab);
@@ -873,6 +964,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_TIMER:
         PollEditKeys(hwnd);
+        NsAssistPollEsc();
         NsBagPickAttach();
         return 0;
     }
@@ -1046,9 +1138,18 @@ void NsAssistRender(HDC windowDc)
                 DrawButton(dc, del, "X", g_hoverClear == i ? g_skin.danger_hover : RGB(56, 36, 36));
             }
             if (filled <= 0) sprintf(match, "要中 0 / 0");
-            else if (g_editMatch) sprintf(match, "要中 %s / %d", g_matchDraft[0] ? g_matchDraft : "_", filled);
+            else if (g_editMatch) sprintf(match, "要中 %s| / %d", g_matchDraft[0] ? g_matchDraft : "", filled);
             else sprintf(match, "要中 %d / %d", shownK, filled);
-            DrawButton(dc, MatchRect(), match, filled > 0 ? RGB(48, 44, 36) : RGB(36, 36, 36));
+            /* 編輯中加金框與游標，避免「要中 4 / 4」點進去後畫面看起來完全沒變。 */
+            if (g_editMatch && filled > 0)
+            {
+                RECT matchRc = MatchRect();
+                DrawPanel(dc, matchRc, RGB(48, 44, 36), g_skin.border_gold);
+                SetTextColor(dc, g_skin.text_main);
+                DrawUtf8(dc, match, &matchRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+            else
+                DrawButton(dc, MatchRect(), match, filled > 0 ? RGB(48, 44, 36) : RGB(36, 36, 36));
             DrawButton(dc, ClearPageRect(), "清空本頁", RGB(56, 40, 36));
             DrawPicker(dc);
         }
@@ -1118,7 +1219,7 @@ void NsAssistRender(HDC windowDc)
         if (!IsResultMode())
         {
             {
-                RECT label = { 12, 492, 88, 518 };
+                RECT label = MaxScrollLabelRect();
                 RECT box = MaxScrollRect();
                 char shown[16];
                 SetTextColor(dc, g_skin.text_hint);
@@ -1134,13 +1235,13 @@ void NsAssistRender(HDC windowDc)
                 (g_canStart && !g_gearStale) ? RGB(120, 84, 28) : RGB(48, 48, 48));
             if (g_pickHint[0] || g_gearStale)
             {
-                RECT hint = { 12, 464, WIN_LEFT - 16, 486 };
+                RECT hint = HintRect();
                 SetTextColor(dc, g_skin.danger_hover);
                 DrawUtf8(dc, g_gearStale ? "裝備已移動，請重新選裝" : g_pickHint, &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
             else if (!g_canStart && g_blockReason[0] && strcmp(g_blockReason, "-") != 0)
             {
-                RECT hint = { 12, 464, WIN_LEFT - 16, 486 };
+                RECT hint = HintRect();
                 SetTextColor(dc, g_skin.danger_hover);
                 DrawServerText(dc, g_blockReason, &hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }

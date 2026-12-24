@@ -41,3 +41,4 @@ int g_fitFormH = WIN_H;
 int g_fitClientW;
 int g_fitClientH;
 volatile int g_autoRunning;
+volatile int g_escNotice;
