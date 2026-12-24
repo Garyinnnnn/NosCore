@@ -56,6 +56,8 @@ static int g_dragMouseX;
 static int g_dragMouseY;
 static int g_dragLeft;
 static int g_dragTop;
+static int g_dragScreenX;
+static int g_dragScreenY;
 static int g_loggedClick;
 static int g_loggedDrag;
 static int g_loggedPlaceForm;
@@ -76,6 +78,7 @@ static void SetBounds(void *widget, int left, int top, int right, int bottom);
 static void HideFormCaption(void);
 static void ClampFormPlace(void);
 static void HandlePanelMouse(UINT msg, int cx, int cy, int clientX, int clientY);
+static void PollPanelDrag(void);
 static void EndPanelDrag(void);
 
 static int Readable(const void *p, SIZE_T n)
@@ -400,17 +403,8 @@ static void DarkenFormFill(void)
 
 static int ParentSpan(int *widthOut, int *heightOut)
 {
-    void *parent;
-    RECT local;
     RECT client;
-    parent = g_form ? WidgetParent(g_form) : NULL;
-    if (parent && Readable(parent, 0x18))
-    {
-        WidgetLocal(parent, &local);
-        *widthOut = local.right - local.left;
-        *heightOut = local.bottom - local.top;
-        if (*widthOut >= WIN_W && *heightOut >= WIN_H) return 1;
-    }
+    /* 以遊戲 ClientRect 為準，視窗化與切換解析度才會立刻重算。 */
     if (g_game && GetClientRect(g_game, &client))
     {
         *widthOut = client.right - client.left;
@@ -453,6 +447,43 @@ static int ToolbarTop(void)
     return top;
 }
 
+int NsInfoCollapsed(void)
+{
+    return g_infoCollapsed;
+}
+
+int NsInfoCanToggle(void)
+{
+    return g_fitClientW > 0 && (g_fitClientW <= 1024 || g_fitClientH <= 768);
+}
+
+void NsInfoToggle(void)
+{
+    if (!NsInfoCanToggle()) return;
+    g_infoUserOpen = g_infoCollapsed ? 1 : 0;
+    g_infoCollapsed = g_infoUserOpen ? 0 : 1;
+    ClampFormPlace();
+}
+
+int NsLogicalW(void)
+{
+    return g_fitLogicalW > 0 ? g_fitLogicalW : WIN_W;
+}
+
+void NsFitMapPoint(int px, int py, int formW, int formH, int *cx, int *cy)
+{
+    int logicalW = NsLogicalW();
+    int logicalH = WIN_H;
+    if (formW < 1) formW = 1;
+    if (formH < 1) formH = 1;
+    *cx = px * logicalW / formW;
+    *cy = py * logicalH / formH;
+    if (*cx < 0) *cx = 0;
+    if (*cy < 0) *cy = 0;
+    if (*cx >= logicalW) *cx = logicalW - 1;
+    if (*cy >= logicalH) *cy = logicalH - 1;
+}
+
 static void ClampFormPlace(void)
 {
     RECT local;
@@ -462,6 +493,15 @@ static void ClampFormPlace(void)
     int parentH;
     int maxBottom;
     int toolbar;
+    int logicalW;
+    int availW;
+    int availH;
+    int scaleW;
+    int scaleH;
+    int scale;
+    int formW;
+    int formH;
+    int smallClient;
     if (!g_form || !Readable(g_form, 0x18)) return;
     WidgetLocal(g_form, &local);
     left = local.left;
@@ -469,19 +509,56 @@ static void ClampFormPlace(void)
     parentW = WIN_W;
     parentH = WIN_H;
     ParentSpan(&parentW, &parentH);
+    g_fitClientW = parentW;
+    g_fitClientH = parentH;
     maxBottom = parentH;
     toolbar = ToolbarTop();
-    /* 只移動位置，高度永遠維持 WIN_H，不可壓成橫條。 */
+    /* 底部快捷列與右下角鐵砧以上才是安全區。 */
     if (toolbar > 80 && toolbar - 8 < maxBottom) maxBottom = toolbar - 8;
-    else if (parentH > WIN_H + 72) maxBottom = parentH - 72;
-    if (left + WIN_W > parentW) left = parentW - WIN_W;
-    if (top + WIN_H > maxBottom) top = maxBottom - WIN_H;
+    else if (parentH > 72) maxBottom = parentH - 72;
+    smallClient = parentW <= 1024 || parentH <= 768;
+    if (!smallClient) g_infoUserOpen = 0;
+    g_infoCollapsed = smallClient && !g_infoUserOpen;
+    logicalW = g_infoCollapsed ? WIN_LEFT : WIN_W;
+    availW = parentW - 8;
+    availH = maxBottom - 4;
+    if (availW < 1) availW = 1;
+    if (availH < 1) availH = 1;
+    scaleW = availW * 1000 / logicalW;
+    scaleH = availH * 1000 / WIN_H;
+    scale = scaleW < scaleH ? scaleW : scaleH;
+    if (scale > 1000) scale = 1000;
+    if (scale < FIT_SCALE_MIN_PERMILLE) scale = FIT_SCALE_MIN_PERMILLE;
+    /* 保底解析度仍要讓出快捷列；若下限仍放不下，再降到剛好塞進安全區。 */
+    formW = logicalW * scale / 1000;
+    formH = WIN_H * scale / 1000;
+    if (formW > availW || formH > availH)
+    {
+        scaleW = availW * 1000 / logicalW;
+        scaleH = availH * 1000 / WIN_H;
+        scale = scaleW < scaleH ? scaleW : scaleH;
+        if (scale < 1) scale = 1;
+        formW = logicalW * scale / 1000;
+        formH = WIN_H * scale / 1000;
+    }
+    if (formW < 1) formW = 1;
+    if (formH < 1) formH = 1;
+    g_fitLogicalW = logicalW;
+    g_fitFormW = formW;
+    g_fitFormH = formH;
+    if (left + formW > parentW) left = parentW - formW;
+    if (top + formH > maxBottom) top = maxBottom - formH;
     if (left < 0) left = 0;
     if (top < 0) top = 0;
     if (left == local.left && top == local.top
-        && local.right - local.left == WIN_W && local.bottom - local.top == WIN_H)
+        && local.right - local.left == formW && local.bottom - local.top == formH)
         return;
-    SetBounds(g_form, left, top, left + WIN_W, top + WIN_H);
+    SetBounds(g_form, left, top, left + formW, top + formH);
+}
+
+void NsNativeWinRefit(void)
+{
+    ClampFormPlace();
 }
 
 static void *BottomUi(void)
@@ -808,13 +885,18 @@ static void DrawCanvasOnForm(void)
     /* 表單 paint 已把原點移到表單左上。再寫絕對座標會把畫布再偏一次，左上露出白底。 */
     *(short *)((char *)g_canvas + 0x28) = 0;
     *(short *)((char *)g_canvas + 0x2A) = 0;
-    /* 畫布貼齊表單繪製原點與 992×560。UV 用真實 1024×1024。 */
-    *(short *)((char *)g_canvas + 0x18) = (short)WIN_W;
-    *(short *)((char *)g_canvas + 0x1A) = (short)WIN_H;
-    if (CanvasBitmapSize(g_canvas, NULL, &bmpW, &bmpH) && bmpW > 0 && bmpH > 0)
+    /* 畫布顯示尺寸跟縮放後的表單一致；UV 只取目前可視的邏輯寬度。 */
     {
-        *(float *)((char *)g_canvas + 0x1C) = 1.0f / (float)bmpW;
-        *(float *)((char *)g_canvas + 0x20) = 1.0f / (float)bmpH;
+        int logicalW = NsLogicalW();
+        int formW = g_fitFormW > 0 ? g_fitFormW : logicalW;
+        int formH = g_fitFormH > 0 ? g_fitFormH : WIN_H;
+        *(short *)((char *)g_canvas + 0x18) = (short)formW;
+        *(short *)((char *)g_canvas + 0x1A) = (short)formH;
+        if (CanvasBitmapSize(g_canvas, NULL, &bmpW, &bmpH) && bmpW > 0 && bmpH > 0 && formW > 0 && formH > 0)
+        {
+            *(float *)((char *)g_canvas + 0x1C) = (float)logicalW / ((float)formW * (float)bmpW);
+            *(float *)((char *)g_canvas + 0x20) = (float)WIN_H / ((float)formH * (float)bmpH);
+        }
     }
     BeginCanvasRgb();
     CanvasDraw(g_canvas);
@@ -912,8 +994,7 @@ static int MapMouse(void *self, int x, int y, int *outX, int *outY)
         x -= abs.left;
         y -= abs.top;
     }
-    *outX = x * WIN_W / w;
-    *outY = y * WIN_H / h;
+    NsFitMapPoint(x, y, w, h, outX, outY);
     return 1;
 }
 
@@ -928,6 +1009,7 @@ static void EndPanelDrag(void)
     RECT now;
     if (!g_drag) return;
     g_drag = 0;
+    /* 舊版曾 SetCapture；若殘留擷取，放開以免另一個客戶端收不到滑鼠。 */
     if (g_game && GetCapture() == g_game)
         ReleaseCapture();
     if (!g_form) return;
@@ -960,15 +1042,21 @@ static void HandlePanelMouse(UINT msg, int cx, int cy, int clientX, int clientY)
         }
         /* 標題列拖曳改用客戶區座標，避免區域座標隨表單移動而抵消。 */
         if (cy < 32 && !Hit(CloseRect(), cx, cy)
-            && !Hit(GearPickRectNative(), cx, cy) && !Hit(BagPickRectNative(), cx, cy))
+            && !Hit(GearPickRectNative(), cx, cy) && !Hit(BagPickRectNative(), cx, cy)
+            && !(NsInfoCanToggle() && Hit(InfoToggleRect(), cx, cy)))
         {
             g_drag = 1;
             g_dragMouseX = clientX;
             g_dragMouseY = clientY;
             g_dragLeft = local.left;
             g_dragTop = local.top;
-            /* 擷取遊戲視窗滑鼠，拖出表單或放開時仍能收到移動與放開。 */
-            if (g_game) SetCapture(g_game);
+            /* 不 SetCapture：擷取是桌面全域的，按住拖曳時另一個遊戲客戶端會點不到。改由計時器跟游標。 */
+            {
+                POINT pt;
+                GetCursorPos(&pt);
+                g_dragScreenX = pt.x;
+                g_dragScreenY = pt.y;
+            }
             if (!g_loggedDrag)
             {
                 Log("native assist drag start");
@@ -994,7 +1082,7 @@ static void HandlePanelMouse(UINT msg, int cx, int cy, int clientX, int clientY)
             }
             left = g_dragLeft + (clientX - g_dragMouseX);
             top = g_dragTop + (clientY - g_dragMouseY);
-            SetBounds(g_form, left, top, left + WIN_W, top + WIN_H);
+            SetBounds(g_form, left, top, left + g_fitFormW, top + g_fitFormH);
             ClampFormPlace();
             return;
         }
@@ -1022,8 +1110,9 @@ static void FormMouse(void *self, UINT msg, int x, int y)
     int clientY;
     if (!MapMouse(self, x, y, &cx, &cy)) return;
     WidgetAbs(self, &abs);
-    clientX = abs.left + cx;
-    clientY = abs.top + cy;
+    /* cx／cy 已是邏輯座標；拖曳要用表單上的實際像素。 */
+    clientX = abs.left + (g_fitFormW > 0 ? cx * (abs.right - abs.left) / NsLogicalW() : cx);
+    clientY = abs.top + (g_fitFormH > 0 ? cy * (abs.bottom - abs.top) / WIN_H : cy);
     HandlePanelMouse(msg, cx, cy, clientX, clientY);
 }
 
@@ -1195,6 +1284,7 @@ static int CreateForm(void)
         top = 90;
     }
     SetBounds(g_form, left, top, left + WIN_W, top + WIN_H);
+    ClampFormPlace();
     /* 鎖死尺寸，關掉原生拖曳與縮放，避免 Resize 露出白底。 */
     DelphiSelfEdx((void *)VA_FORM_DRAG, g_form, 0);
     *((unsigned char *)g_form + 0xB6) = 0;
@@ -1228,9 +1318,29 @@ void NsNativeWinFocus(void)
     g_wantShow = 1;
 }
 
+static void PollPanelDrag(void)
+{
+    POINT pt;
+    int left;
+    int top;
+    if (!g_drag || !g_form) return;
+    /* 游標離開本遊戲窗時仍要能結束拖曳，且不可佔用其他行程的滑鼠。 */
+    if (!(GetAsyncKeyState(VK_LBUTTON) & 0x8000))
+    {
+        EndPanelDrag();
+        return;
+    }
+    GetCursorPos(&pt);
+    left = g_dragLeft + (pt.x - g_dragScreenX);
+    top = g_dragTop + (pt.y - g_dragScreenY);
+    SetBounds(g_form, left, top, left + g_fitFormW, top + g_fitFormH);
+    ClampFormPlace();
+}
+
 void NsNativeWinTick(void)
 {
     NsServerTipHide();
+    PollPanelDrag();
     if (g_infoHideUntil && (int)(GetTickCount() - g_infoHideUntil) < 0)
         NsNativeInfoHide();
     if (!g_inGame)
@@ -1302,8 +1412,7 @@ void NsNativeWinWheel(HWND game, int screenX, int screenY, int delta)
     h = abs.bottom - abs.top;
     if (w < 1) w = 1;
     if (h < 1) h = 1;
-    cx = (pt.x - abs.left) * WIN_W / w;
-    cy = (pt.y - abs.top) * WIN_H / h;
+    NsFitMapPoint(pt.x - abs.left, pt.y - abs.top, w, h, &cx, &cy);
     PostMessage(g_overlay, WM_NSWHEEL, (WPARAM)cx, (LPARAM)delta);
     (void)cy;
 }
@@ -1341,12 +1450,7 @@ int NsNativeWinMouse(HWND game, UINT msg, int x, int y)
     }
     else if (!inside)
         return 0;
-    cx = (x - abs.left) * WIN_W / w;
-    cy = (y - abs.top) * WIN_H / h;
-    if (cx < 0) cx = 0;
-    if (cy < 0) cy = 0;
-    if (cx >= WIN_W) cx = WIN_W - 1;
-    if (cy >= WIN_H) cy = WIN_H - 1;
+    NsFitMapPoint(x - abs.left, y - abs.top, w, h, &cx, &cy);
     HandlePanelMouse(msg, cx, cy, x, y);
     return 1;
 }

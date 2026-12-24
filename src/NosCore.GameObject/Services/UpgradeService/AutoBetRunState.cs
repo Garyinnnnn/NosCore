@@ -8,6 +8,9 @@ public sealed class AutoBetRunState
 {
     public bool Recording { get; set; }
 
+    // ESC／取消在連衝中先立旗，等目前這一輪扣料結束後再停。同一連線的下一幀要等目前封包處理完才讀得到。
+    public volatile bool CancelRequested;
+
     public bool MuteRoundMessages { get; set; }
 
     public bool Continued { get; set; }
@@ -40,6 +43,7 @@ public sealed class AutoBetRunState
         Recording = true;
         MuteRoundMessages = true;
         Continued = false;
+        CancelRequested = false;
         StopReason = "-";
         Attempts = 0;
         SegmentAttempts = 0;
@@ -58,6 +62,7 @@ public sealed class AutoBetRunState
         Recording = true;
         MuteRoundMessages = true;
         Continued = Attempts > 0;
+        CancelRequested = false;
         StopReason = "-";
         SegmentAttempts = 0;
         SegmentGold = 0;

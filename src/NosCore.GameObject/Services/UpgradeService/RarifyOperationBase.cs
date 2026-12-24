@@ -33,6 +33,7 @@ using NosCore.Packets.ServerPackets.Shop;
 using NosCore.Packets.ServerPackets.UI;
 using NosCore.Shared.I18N;
 using NosCore.GameObject.Services.BattleService;
+using NosCore.GameObject.Services.MapInstanceGenerationService;
 using NosCore.GameObject.Services.ShellOptionService;
 
 namespace NosCore.GameObject.Services.UpgradeService;
@@ -128,11 +129,21 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
 
     // 玩家按一次就連續衝，直至 rare 達到下限先停；毀裝、買唔起材料／金幣、護符用完且無自動補上、或被護符規則拒絕都會停。
     // 每輪都係完整一輪（扣料、扣金、骰點），只係唔使玩家逐次再按。
-    public override async Task<IReadOnlyList<IPacket>> ExecuteAsync(ClientSession session, UpgradePacket packet)
+    public override Task<IReadOnlyList<IPacket>> ExecuteAsync(ClientSession session, UpgradePacket packet) =>
+        // 連衝最多 MaxAutoRarifyRounds 輪。若一直握著地圖執行器，同圖其他玩家的走路與 $NsUi 都會卡住。
+        MapExecutor.StepAwayAsync(() => ExecuteChainAsync(session, packet));
+
+    private async Task<IReadOnlyList<IPacket>> ExecuteChainAsync(ClientSession session, UpgradePacket packet)
     {
         var startedWithAmulet = WornBettingAmulet(session) is not null;
         var tracker = new RoundTracker();
         LastRound.Value = tracker;
+        if (session.AutoBet.Run.CancelRequested)
+        {
+            session.AutoBet.Run.StopReason = "Cancelled";
+            return [];
+        }
+
         var before = CaptureSpend(session);
         var packets = new List<IPacket>(await base.ExecuteAsync(session, packet));
         RecordSpend(session, before);
@@ -141,6 +152,12 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
         string? stop = ScrollCapStop(session);
         for (var round = 1; round < maxRounds; round++)
         {
+            if (session.AutoBet.Run.CancelRequested)
+            {
+                stop = "Cancelled";
+                break;
+            }
+
             stop ??= ChainStop(session, packet, startedWithAmulet, tracker);
             if (stop is not null)
             {
@@ -182,6 +199,12 @@ public abstract class RarifyOperationBase(IRandomProvider random, IGameLanguageL
     private string? ChainStop(ClientSession session, UpgradePacket packet, bool startedWithAmulet, RoundTracker tracker)
     {
         var auto = session.AutoBet;
+        // 客戶端 ESC 走現有 cancel，停止原因沿用 Cancelled，不改 $NsUi index 0–16。
+        if (auto.Run.CancelRequested)
+        {
+            return "Cancelled";
+        }
+
         var overlayFloor = auto.TargetRareSpecified || auto.TargetRare > 0 || auto.HasAnyCondition || auto.RareLockActive;
         if (worldConfiguration.Value.MinRareOnNpcUpgrade == 0 && !overlayFloor)
         {

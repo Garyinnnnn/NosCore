@@ -101,6 +101,14 @@ public class WorldPacketHandlingStrategy(ILogger<WorldPacketHandlingStrategy> lo
         }
 
         var started = Stopwatch.GetTimestamp();
+        // 連衝期間下一幀要等 start 處理完才讀得到。旗標先立下，目前這一輪結束後 ChainStop 才停。
+        if (processedPacket is NsUiPacket { Action: "cancel" or "stop" }
+            && session.HasSelectedCharacter
+            && session.AutoBet.Run.Recording)
+        {
+            session.AutoBet.Run.CancelRequested = true;
+        }
+
         if (await ExecuteHandlerAsync(handler, processedPacket, session, isFromNetwork, attr))
         {
             var header = new KeyValuePair<string, object?>("packet.header", packetHeader);

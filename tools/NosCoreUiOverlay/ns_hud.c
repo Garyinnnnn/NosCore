@@ -270,6 +270,18 @@ static void PlaceTip(int show)
         g_tipOn = 0;
         return;
     }
+    /* 提示是 HWND_TOPMOST。前台若是另一個客戶端，不要蓋住對方視窗。 */
+    {
+        HWND fg = GetForegroundWindow();
+        DWORD fgPid = 0;
+        if (fg) GetWindowThreadProcessId(fg, &fgPid);
+        if (fgPid != GetCurrentProcessId())
+        {
+            if (g_tipOn) ShowWindow(g_hudTip, SW_HIDE);
+            g_tipOn = 0;
+            return;
+        }
+    }
     WidgetAbsRect(g_btn, &btn);
     origin.x = 0;
     origin.y = 0;
@@ -1273,13 +1285,33 @@ static void NativeTick(void)
 
 static LRESULT CALLBACK GameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    if (msg == WM_SIZE)
+    {
+        /* 解析度或視窗化改變後立刻重算，避免輔助窗蓋住快捷列。 */
+        NsNativeWinRefit();
+    }
     if (msg == WM_TIMER && wp == HUD_TIMER)
     {
         NativeTick();
         NsNativeWinTick();
         /* 表單每幀置頂後再把鐵砧提前，避免大窗蓋住右下角。 */
         if (g_btn) PlaceNativeButton();
+        NsAssistPollEsc();
         return 0;
+    }
+    /* 自動強化進行中吞掉 ESC，避免開系統選單；非進行中維持原行為。 */
+    if (NsAssistRunning()
+        && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP || msg == WM_CHAR)
+        && (wp == VK_ESCAPE || (msg == WM_CHAR && wp == 27)))
+    {
+        HWND fg = GetForegroundWindow();
+        DWORD pid = 0;
+        if (fg) GetWindowThreadProcessId(fg, &pid);
+        if (pid == GetCurrentProcessId())
+        {
+            if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) NsAssistRequestCancel();
+            return 0;
+        }
     }
     if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_LBUTTONUP
         || msg == WM_MOUSEMOVE || msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP)

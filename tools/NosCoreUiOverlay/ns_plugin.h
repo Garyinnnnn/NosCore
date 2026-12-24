@@ -18,6 +18,7 @@
 #define WIN_PANEL 292
 #define WIN_W (WIN_LEFT + WIN_PANEL)
 #define WIN_H 560
+#define FIT_SCALE_MIN_PERMILLE 750
 #define TAB_SHIELD 5
 #define TAB_RARELOCK 6
 #define TAB_COUNT 7
@@ -125,6 +126,14 @@ extern int g_bagPage;
 extern int g_gearHover;
 extern int g_gearStale;
 extern char g_pickHint[96];
+extern int g_infoCollapsed;
+extern int g_infoUserOpen;
+extern int g_fitLogicalW;
+extern int g_fitFormW;
+extern int g_fitFormH;
+extern int g_fitClientW;
+extern int g_fitClientH;
+extern volatile int g_autoRunning;
 
 #define g_mode g_model.mode
 #define g_gear g_model.gear
@@ -191,6 +200,9 @@ void SendUiText(const char *command);
 
 void SendUi(const char *action, int line);
 void SendUiMaxScrolls(const char *action);
+int NsAssistRunning(void);
+void NsAssistRequestCancel(void);
+void NsAssistPollEsc(void);
 void SendUiPick(int slot);
 void SendUiPage(const char *action, int line, int page);
 void SendCondition(int page, int row);
@@ -262,6 +274,12 @@ void NsServerTipHide(void);
 void NsNativeInfoHide(void);
 void NsNativeInfoDismiss(void);
 void NsNativeWinTick(void);
+void NsNativeWinRefit(void);
+int NsInfoCollapsed(void);
+int NsInfoCanToggle(void);
+void NsInfoToggle(void);
+int NsLogicalW(void);
+void NsFitMapPoint(int px, int py, int formW, int formH, int *cx, int *cy);
 void NsNativeWinRequestShow(int show);
 void NsNativeWinFocus(void);
 int NsNativeWinActive(void);
@@ -276,6 +294,7 @@ int IsResultMode(void);
 int IsStoppedMode(void);
 RECT TabRect(int index);
 RECT CloseRect(void);
+RECT InfoToggleRect(void);
 RECT PageHeaderRect(void);
 RECT PageRowRect(int index);
 RECT PageLevelRect(int index);
@@ -303,6 +322,8 @@ RECT PickerAllRect(void);
 RECT PickerPvpRect(void);
 RECT ResultStopRect(void);
 RECT ResultResumeRect(void);
+RECT ResultBoxRect(void);
+RECT ResultRowRect(int index);
 int FilledOnTab(int tab);
 int FilteredPoolCount(void);
 int FilteredPoolIndex(int visible);

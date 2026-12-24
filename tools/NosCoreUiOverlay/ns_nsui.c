@@ -13,7 +13,41 @@ void SendUiMaxScrolls(const char *action)
     char command[96];
     /* Value 位放 MaxScrolls。留空或 0 仍送 0，舊伺服器以外的欄位保持相容。 */
     sprintf(command, "$NsUi %s 0 0 0 0 %d", action, MaxScrollValue());
+    if (action && (strcmp(action, "start") == 0 || strcmp(action, "resume") == 0))
+        g_autoRunning = 1;
     SendUiText(command);
+}
+
+int NsAssistRunning(void)
+{
+    return g_autoRunning;
+}
+
+void NsAssistRequestCancel(void)
+{
+    if (!g_autoRunning) return;
+    g_autoRunning = 0;
+    /* 協定沒有 EscCancel，沿用 cancel；伺服器停止原因是 Cancelled。 */
+    SendUi("cancel", 0);
+}
+
+void NsAssistPollEsc(void)
+{
+    static int escWas;
+    int down;
+    HWND fg;
+    DWORD pid = 0;
+    if (!g_autoRunning)
+    {
+        escWas = 0;
+        return;
+    }
+    fg = GetForegroundWindow();
+    if (fg) GetWindowThreadProcessId(fg, &pid);
+    if (pid != GetCurrentProcessId()) return;
+    down = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) ? 1 : 0;
+    if (down && !escWas) NsAssistRequestCancel();
+    escWas = down;
 }
 
 void SendUiPick(int slot)
@@ -228,7 +262,10 @@ void ParseNsui(const char *text)
     if (n < 2 || strcmp(tok[0], "nsui") != 0) return;
     if (strcmp(tok[1], "close") == 0)
     {
-        PostMessage(g_overlay ? g_overlay : HWND_BROADCAST, WM_NSUI, 0, 0);
+        /* 只關本進程的隱藏訊息窗。HWND_BROADCAST 會把 WM_NSUI 送到另一個客戶端，對方輔助窗會被關掉或用不了。 */
+        if (g_overlay) PostMessage(g_overlay, WM_NSUI, 0, 0);
+        else NsNativeWinRequestShow(0);
+        /* 開始強化也會 close。進行中不要清掉，否則 ESC 攔不到。 */
         return;
     }
     /* nsui mode ... pool [ranges hitKind hitPages hitSlots] */
@@ -243,6 +280,10 @@ void ParseNsui(const char *text)
     EnterCriticalSection(&g_lock);
     strncpy(g_mode, tok[1], sizeof(g_mode) - 1);
     g_mode[sizeof(g_mode) - 1] = 0;
+    if (strcmp(tok[1], "result") == 0 || strcmp(tok[1], "stopped") == 0
+        || strcmp(tok[1], "rarify") == 0 || strcmp(tok[1], "refresh") == 0
+        || strcmp(tok[1], "shield") == 0)
+        g_autoRunning = 0;
     strncpy(g_gear, tok[9], sizeof(g_gear) - 1);
     g_gear[sizeof(g_gear) - 1] = 0;
     CaretToText(g_gear);

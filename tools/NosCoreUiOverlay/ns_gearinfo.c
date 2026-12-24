@@ -678,7 +678,7 @@ int NsStripSilentEInfo(char *buf, int len)
 int NsGearInfoWheel(int x, int delta)
 {
     int visible;
-    if (x < WIN_LEFT) return 0;
+    if (NsInfoCollapsed() || x < WIN_LEFT) return 0;
     BuildLines();
     visible = (WIN_H - 168) / 18;
     if (visible < 4) visible = 4;
@@ -691,6 +691,14 @@ int NsGearInfoWheel(int x, int delta)
 void NsDrawGearInfo(HDC dc)
 {
     RECT panel = { WIN_LEFT + 4, 34, WIN_W - 8, WIN_H - 8 };
+    if (NsInfoCollapsed())
+    {
+        RECT tab = InfoToggleRect();
+        DrawPanel(dc, tab, RGB(0x12, 0x10, 0x0E), g_skin.border_gold);
+        SetTextColor(dc, g_skin.border_gold);
+        DrawUtf8(dc, "展開", &tab, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        return;
+    }
     RECT title = { panel.left + 8, panel.top + 6, panel.right - 8, panel.top + 28 };
     RECT iconBox = { panel.left + 10, panel.top + 32, panel.left + 46, panel.top + 68 };
     int slot = g_selectedSlot;
@@ -700,6 +708,8 @@ void NsDrawGearInfo(HDC dc)
     DrawPanel(dc, panel, RGB(0x12, 0x10, 0x0E), g_skin.border_gold);
     SetTextColor(dc, g_skin.border_gold);
     DrawUtf8(dc, "現時裝備數值", &title, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    if (NsInfoCanToggle())
+        DrawButton(dc, InfoToggleRect(), "收合", RGB(48, 44, 36));
     BuildLines();
     if (slot >= 0 && NsBagVnum(slot) > 0)
     {

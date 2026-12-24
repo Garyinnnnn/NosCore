@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Options;
 using NosCore.Core.Configuration;
@@ -239,11 +240,7 @@ public sealed class OptionLockOverlayService(
                 await SetConditionAsync(session, packet);
                 return;
             case "match" when packet.Page is { } page && packet.Line is { } count:
-                if (await RejectWhilePaused(session))
-                {
-                    return;
-                }
-
+                // 暫停確認時仍允許改「要中 N / M」，否則條件 5/7 關不掉。不重骰、不改其他頁。
                 SetMatch(session, page, count);
                 await RefreshAsync(session);
                 return;
@@ -267,11 +264,6 @@ public sealed class OptionLockOverlayService(
                 await RefreshAsync(session);
                 return;
             case "clear" when packet.Page is { } clearPage:
-                if (await RejectWhilePaused(session))
-                {
-                    return;
-                }
-
                 ClearPage(session, clearPage);
                 await RefreshAsync(session);
                 return;
@@ -283,11 +275,7 @@ public sealed class OptionLockOverlayService(
 
     private async Task SetConditionAsync(ClientSession session, NsUiPacket packet)
     {
-        if (await RejectWhilePaused(session))
-        {
-            return;
-        }
-
+        // 只改封包指定的那一頁那一列。彈窗盾效列不可走這條，避免把頁一條件覆寫掉。
         if (packet.Page is not { } page || packet.Line is not { } row
             || page >= session.AutoBet.Pages.Length || row >= 10)
         {
@@ -393,7 +381,8 @@ public sealed class OptionLockOverlayService(
         await Say(session, result.Message, result.Ok ? SayColorType.Green : SayColorType.Red);
         if (result.Ok)
         {
-            await SendWindow(session, gear, "shield");
+            // 暫停中鎖定只改鎖定欄，視窗維持 result，避免離開確認態後誤按開始又洗走其他盾效。
+            await SendWindow(session, gear, session.PausedForConfirm ? "result" : "shield");
         }
     }
 
@@ -409,7 +398,7 @@ public sealed class OptionLockOverlayService(
         await Say(session, result.Message, result.Ok ? SayColorType.Green : SayColorType.Red);
         if (result.Ok)
         {
-            await SendWindow(session, gear, "shield");
+            await SendWindow(session, gear, session.PausedForConfirm ? "result" : "shield");
         }
     }
 
@@ -476,7 +465,7 @@ public sealed class OptionLockOverlayService(
         }
 
         session.AutoBet.Run.BeginSession();
-        await RunChainAsync(session);
+        QueueChain(session);
     }
 
     private async Task ResumeAsync(ClientSession session)
@@ -492,7 +481,7 @@ public sealed class OptionLockOverlayService(
 
         session.PausedForConfirm = false;
         session.AutoBet.Run.BeginSegment();
-        await RunChainAsync(session);
+        QueueChain(session);
     }
 
     private async Task StopAsync(ClientSession session)
@@ -510,11 +499,54 @@ public sealed class OptionLockOverlayService(
         }
 
         session.AutoBet.Run.EndSegment();
+        session.AutoBet.Run.CancelRequested = false;
         await session.SendPacketAsync(ClosePacket());
+    }
+
+    // start／resume 若在封包處理裡等完整段連衝，同一連線下一幀（含 ESC 的 cancel）讀不到。
+    private void QueueChain(ClientSession session)
+    {
+        var flow = ExecutionContext.SuppressFlow();
+        try
+        {
+            _ = Task.Run(() => RunDetachedChainAsync(session));
+        }
+        finally
+        {
+            flow.Undo();
+        }
+    }
+
+    private async Task RunDetachedChainAsync(ClientSession session)
+    {
+        try
+        {
+            using (await session.AcquirePacketLockAsync())
+            {
+                if (session.IsClosing)
+                {
+                    return;
+                }
+
+                await RunChainAsync(session);
+            }
+        }
+        catch (Exception)
+        {
+            session.AutoBet.Run.CancelRequested = false;
+            session.AutoBet.Run.EndSegment();
+        }
     }
 
     private async Task RunChainAsync(ClientSession session)
     {
+        if (session.AutoBet.Run.CancelRequested)
+        {
+            session.AutoBet.Run.StopReason = "Cancelled";
+            await StopAsync(session);
+            return;
+        }
+
         if (session.PendingRarify is not { } packet)
         {
             await Fail(session, "沒有等待開始的沖裝。");

@@ -87,9 +87,23 @@ RECT TabRect(int index)
 
 RECT CloseRect(void)
 {
-    RECT rc = { WIN_W - 28, 6, WIN_W - 8, 26 };
-    /* 關閉鈕留在加寬後的外框右上，左欄按鈕仍以 WIN_LEFT 定位。 */
+    int right = NsLogicalW();
+    RECT rc = { right - 28, 6, right - 8, 26 };
+    /* 關閉鈕跟著目前可視寬度，收合右側數值後仍留在外框右上。 */
     return rc;
+}
+
+RECT InfoToggleRect(void)
+{
+    if (NsInfoCollapsed())
+    {
+        RECT rc = { WIN_LEFT - 40, 214, WIN_LEFT - 2, 246 };
+        return rc;
+    }
+    {
+        RECT rc = { WIN_W - 78, 36, WIN_W - 16, 58 };
+        return rc;
+    }
 }
 
 RECT PageHeaderRect(void)
@@ -268,6 +282,19 @@ RECT ResultStopRect(void)
 RECT ResultResumeRect(void)
 {
     RECT rc = { 370, 368, 532, 400 };
+    return rc;
+}
+
+RECT ResultBoxRect(void)
+{
+    /* 底邊停在 404，讓下方「要中 N / M」仍看得到、點得到。 */
+    RECT rc = { 120, 120, 580, 404 };
+    return rc;
+}
+
+RECT ResultRowRect(int index)
+{
+    RECT rc = { 136, 198 + index * 16, 564, 214 + index * 16 };
     return rc;
 }
 

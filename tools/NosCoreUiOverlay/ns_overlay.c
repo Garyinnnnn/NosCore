@@ -238,11 +238,21 @@ static void DrawStatus(HDC dc)
 
 static void DrawResult(HDC dc)
 {
-    RECT box = { 120, 120, 580, 416 };
+    RECT box = ResultBoxRect();
     RECT title = { 136, 132, 564, 156 };
     RECT hint = { 136, 156, 564, 178 };
     int i;
     if (!IsResultMode()) return;
+    /* 切到盾鎖時收起清單，讓鎖定列可點；保留停止／繼續，避免暫停態無法收尾。 */
+    if (g_tab == TAB_SHIELD)
+    {
+        /* 盾鎖確認鈕在 y=396，停止／繼續下移，避免蓋住鎖定操作。 */
+        RECT stop = { 168, 430, 330, 458 };
+        RECT resume = { 370, 430, 532, 458 };
+        DrawButton(dc, stop, "保留並停止", RGB(64, 40, 40));
+        DrawButton(dc, resume, "繼續沖", RGB(120, 84, 28));
+        return;
+    }
     DrawPanel(dc, box, RGB(0x12, 0x10, 0x0E), g_skin.border_gold);
     SetTextColor(dc, g_skin.border_gold);
     DrawUtf8(dc, "條件已達成，已暫停強化", &title, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -261,7 +271,7 @@ static void DrawResult(HDC dc)
     for (i = 0; i < g_count; i++)
     {
         char line[160];
-        RECT row = { 136, 198 + i * 16, 564, 214 + i * 16 };
+        RECT row = ResultRowRect(i);
         sprintf(line, "%d.  %s  %s  %d", i + 1, LevelText(g_levels[i]), g_names[i], g_values[i]);
         if (g_hitSlot[i]) DrawPanel(dc, row, RGB(72, 56, 28), g_skin.border_gold);
         SetTextColor(dc, g_hitSlot[i] ? g_skin.text_main : g_skin.text_hint);
@@ -371,7 +381,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_MOUSEACTIVATE:
         return MA_ACTIVATE;
     case WM_CHAR:
-        if (IsResultMode()) return 0;
+        if (IsResultMode() && !g_editMatch && g_editValueRow < 0) return 0;
         if (g_editMaxScrolls || ((g_editMatch || g_editValueRow >= 0) && g_tab >= 0 && g_tab <= 4))
         {
             char *draft = g_editMaxScrolls ? g_maxScrollDraft : (g_editMatch ? g_matchDraft : g_valueDraft);
@@ -413,8 +423,122 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         int i;
         if (IsResultMode())
         {
-            if (Hit(ResultStopRect(), x, y) || Hit(CloseRect(), x, y)) SendUi("stop", 0);
-            else if (Hit(ResultResumeRect(), x, y)) SendUiMaxScrolls("resume");
+            RECT stop = ResultStopRect();
+            RECT resume = ResultResumeRect();
+            if (g_tab == TAB_SHIELD)
+            {
+                stop.top = 430; stop.bottom = 458;
+                resume.top = 430; resume.bottom = 458;
+                if (Hit(ConfirmRect(), x, y) && g_locked == 0 && g_pick > 0)
+                {
+                    SendUi("lock", g_pick);
+                    return 0;
+                }
+                if (Hit(UnlockRect(), x, y) && g_locked > 0)
+                {
+                    SendUi("unlock", 0);
+                    return 0;
+                }
+            }
+            if (Hit(stop, x, y) || Hit(CloseRect(), x, y))
+            {
+                SendUi("stop", 0);
+                return 0;
+            }
+            if (Hit(resume, x, y))
+            {
+                SendUiMaxScrolls("resume");
+                return 0;
+            }
+            if (NsInfoCanToggle() && Hit(InfoToggleRect(), x, y))
+            {
+                NsInfoToggle();
+                InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
+            }
+            for (i = 0; i < TAB_COUNT; i++)
+            {
+                if (Hit(TabRect(i), x, y))
+                {
+                    g_tab = i;
+                    g_editRow = -1;
+                    g_targetMenu = 0;
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+            }
+            /* 彈窗盾效列只帶到盾鎖分頁並選取該條，不送 set，避免覆寫頁一條件。 */
+            if (g_tab != TAB_SHIELD)
+            {
+                for (i = 0; i < g_count; i++)
+                {
+                    if (Hit(ResultRowRect(i), x, y))
+                    {
+                        g_tab = TAB_SHIELD;
+                        g_pick = i + 1;
+                        InvalidateRect(hwnd, NULL, FALSE);
+                        return 0;
+                    }
+                }
+            }
+            else
+            {
+                if (g_locked == 0)
+                {
+                    for (i = 0; i < g_count; i++)
+                    {
+                        if (Hit(ShieldRowRect(i), x, y))
+                        {
+                            g_pick = i + 1;
+                            InvalidateRect(hwnd, NULL, FALSE);
+                            return 0;
+                        }
+                    }
+                }
+                if (Hit(ConfirmRect(), x, y) && g_locked == 0 && g_pick > 0)
+                {
+                    SendUi("lock", g_pick);
+                    return 0;
+                }
+                if (Hit(UnlockRect(), x, y) && g_locked > 0)
+                {
+                    SendUi("unlock", 0);
+                    return 0;
+                }
+                return 0;
+            }
+            /* 右側 X 與下方「要中」在彈窗外，暫停時仍可關掉條件 5/7。不開放下拉，避免誤改頁一。 */
+            if (g_tab >= 0 && g_tab <= 4)
+            {
+                if (Hit(MatchRect(), x, y))
+                {
+                    BeginMatchEdit(hwnd);
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+                if (Hit(ClearPageRect(), x, y))
+                {
+                    SendUiPage("clear", 0, g_tab);
+                    return 0;
+                }
+                for (i = 0; i < MAX_ROWS; i++)
+                {
+                    if (Hit(PageClearRect(i), x, y) && g_condType[g_tab][i] > 0)
+                    {
+                        g_condLevel[g_tab][i] = 0;
+                        g_condType[g_tab][i] = 0;
+                        g_condValue[g_tab][i] = -1;
+                        SendCondition(g_tab, i);
+                        return 0;
+                    }
+                }
+            }
+            return 0;
+        }
+        if (NsInfoCanToggle() && Hit(InfoToggleRect(), x, y))
+        {
+            NsInfoToggle();
+            InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
         if (Hit(CloseRect(), x, y) || Hit(CancelRect(), x, y))
@@ -482,7 +606,7 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_dragging = 1;
             g_dragDx = pt.x - now.left;
             g_dragDy = pt.y - now.top;
-            SetCapture(hwnd);
+            /* 不擷取滑鼠，避免同機另一個客戶端在拖曳期間點不到。 */
             return 0;
         }
         if (g_tab == TAB_SHIELD)
@@ -737,7 +861,8 @@ static LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             RECT game;
             RECT now;
             g_dragging = 0;
-            ReleaseCapture();
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
             if (g_game && GetWindowRect(g_game, &game) && GetWindowRect(hwnd, &now))
             {
                 g_offX = now.left - game.left;
